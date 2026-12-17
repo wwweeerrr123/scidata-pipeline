@@ -74,6 +74,8 @@ scidata-pipeline/
 │   ├── clean.py               # 数值化 / 缺失填充 / IQR 截断
 │   ├── metrics.py             # 样本数、均值、标准差、平均耗时
 │   └── run_batch.py           # CLI 入口：读配置 -> 清洗 -> 汇总 -> 落盘
+├── tests/
+│   └── test_pipeline.py       # unittest 冒烟测试（清洗 / 汇总 / 端到端）
 ├── docs/
 │   └── data_dictionary.md     # 数据字典与清洗口径
 ├── examples/
@@ -104,6 +106,41 @@ from clean import clean_dataframe
 
 这样无论 `cd` 到哪个目录执行都不会 `ModuleNotFoundError`。
 
+## 测试
+
+仓库只带一个冒烟测试文件，覆盖清洗、汇总、端到端三条主链路，用标准库 `unittest`，不额外引入依赖：
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+预期 5 个用例全部通过（`OK`）。覆盖点：
+
+| 用例 | 验证内容 |
+| --- | --- |
+| `test_missing_value_filled` | 缺失值被中位数填充，且不删行（`rows_dropped` 为 0） |
+| `test_outlier_clipped_to_iqr_bound` | 异常大值被截断到 IQR 上界，而不是删除 |
+| `test_input_frame_not_mutated` | 清洗过程不修改入参 DataFrame |
+| `test_summary_is_json_serializable` | `summary` 可直接 `json.dump`，不含 `NaN` |
+| `test_single_sample_std_is_zero` | 单样本时标准差兜底为 `0.0`（`ddof=1` 会算出 NaN） |
+| `test_pipeline_on_temp_dir` | 临时目录跑完整 `run()`，校验产物文件与审计字段 |
+
+测试全部使用 `tempfile.TemporaryDirectory()`，不会覆盖 `examples/` 下的示例产物。
+
+## 审计字段说明
+
+`summary.json` 里的 `cleaning` 是给复核用的，不是装饰：
+
+| 字段 | 含义 | 怎么用 |
+| --- | --- | --- |
+| `cleaning.rows_in` / `rows_out` | 清洗前后行数 | 两者相等说明没有丢样本（本项目只截断不删行） |
+| `cleaning.filled.<col>` | 该列被填充的缺失个数 | 与原始数据的空值数量对照，能确认填充是否漏做 |
+| `cleaning.clip.<col>.low` / `high` | 该列 IQR 截断的上下界 | 报告里可直接引用"异常值截断区间" |
+| `cleaning.clip.<col>.clipped` | 被截断的样本个数 | 大于 0 时要能指出具体是哪些行 |
+
+示例数据跑完应为 `filled.value=1`、`clip.value.clipped=1`，与 `docs/data_dictionary.md`
+第 4 节埋的两处构造一一对应。
+
 ## 数据字典
 
 字段含义、清洗口径、示例数据里故意埋的缺失值与异常值位置，见
@@ -125,6 +162,6 @@ from clean import clean_dataframe
 
 - 只有 IQR 一种异常判定方式，未做分布拟合或 MAD 等稳健替代；
 - 单文件读入内存，未做分块处理，十万行以上的日志需要改造 `read_csv` 的 chunksize；
-- 没有单元测试，验证依赖人工核对控制台输出与 JSON 审计字段。
+- 测试只覆盖清洗与汇总的主链路，非数值字符串、整列全空、IQR 退化为零这些边界尚未写成用例。
 
 这几条也是后续可以继续补的地方。
