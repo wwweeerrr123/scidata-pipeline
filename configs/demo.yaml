@@ -1,0 +1,27 @@
+# SciData-Pipeline 演示配置
+# 所有相对路径均以“项目根目录”为基准，因此在任意目录下执行 run_batch.py 都能正常工作。
+
+# 输入：仿真 / 实验原始日志
+input: examples/sample_raw.csv
+
+# 输出：清洗后的明细表与批量指标汇总
+output_cleaned: examples/cleaned.csv
+output_summary: examples/summary.json
+
+# 需要做数值化 + 缺失填充 + IQR 截断的指标列
+value_columns:
+  - value
+
+# 耗时列：只做数值化与缺失填充，参与“平均耗时”统计
+cost_column: cost_ms
+
+# 分组字段：用于统计批次数，不参与数值计算
+id_columns:
+  - sim_id
+  - step
+
+# IQR 截断系数：下界 Q1 - k*IQR，上界 Q3 + k*IQR
+iqr_k: 1.5
+
+# 缺失值填充策略：median | mean
+fill_strategy: median
