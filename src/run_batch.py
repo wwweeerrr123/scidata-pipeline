@@ -86,6 +86,8 @@ def run(config_path: Path) -> dict:
         cost_column=config.get("cost_column", "cost_ms"),
         iqr_k=float(config.get("iqr_k", 1.5)),
         fill_strategy=str(config.get("fill_strategy", "median")),
+        outlier_method=str(config.get("outlier_method", "iqr")),
+        mad_k=float(config.get("mad_k", 3.0)),
     )
     filled_total = sum(clean_report["filled"].values())  # type: ignore[union-attr]
     clipped_total = sum(
