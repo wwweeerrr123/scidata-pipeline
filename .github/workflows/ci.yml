@@ -7,7 +7,8 @@ on:
 jobs:
   test:
     name: test (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # 固定 24.04：ubuntu-latest 已指向 26.04，而 setup-python 仍无 3.9 在该镜像上的构建
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
