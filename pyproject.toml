@@ -58,7 +58,9 @@ Homepage = "https://github.com/wwweeerrr123/scidata-pipeline"
 Repository = "https://github.com/wwweeerrr123/scidata-pipeline"
 Issues = "https://github.com/wwweeerrr123/scidata-pipeline/issues"
 Changelog = "https://github.com/wwweeerrr123/scidata-pipeline/blob/main/CHANGELOG.md"
-Documentation = "https://github.com/wwweeerrr123/scidata-pipeline/tree/main/docs"
+Documentation = "https://wwweeerrr123.github.io/scidata-pipeline/"
+Discussions = "https://github.com/wwweeerrr123/scidata-pipeline/discussions"
+Releases = "https://github.com/wwweeerrr123/scidata-pipeline/releases"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

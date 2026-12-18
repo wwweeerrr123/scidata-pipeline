@@ -4,7 +4,7 @@
 [![Python 3.9–3.13](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/wwweeerrr123/scidata-pipeline?label=release)](https://github.com/wwweeerrr123/scidata-pipeline/releases)
-[![Docs](https://img.shields.io/badge/docs-mkdocs--material-4B8BBE)](docs/index.md)
+[![Docs](https://img.shields.io/badge/docs-mkdocs--material-4B8BBE)](https://wwweeerrr123.github.io/scidata-pipeline/)
 [![Reproducible](https://img.shields.io/badge/reproducible-manifest%20%2B%20SHA256-2E7D32)](docs/reproducibility.md)
 
 面向**科研仿真 / 实验原始日志**的轻量清洗与批量评测工具链：把采集下来的 CSV / JSONL / Parquet
@@ -139,6 +139,13 @@ Python 3.9–3.13，并额外跑 CodeQL、sdist/wheel 构建与"装完 wheel 再
 贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，
 安全策略见 [SECURITY.md](SECURITY.md)。
 
+### 社区 / Community
+
+- 用法提问、分享清洗口径、贴 benchmark 结果：去 [Discussions](https://github.com/wwweeerrr123/scidata-pipeline/discussions)
+- 确认是 bug 或要提功能：按模板开 [Issue](https://github.com/wwweeerrr123/scidata-pipeline/issues/new/choose)，请附可复现的最小数据
+- 安全问题：走 [私密报告](https://github.com/wwweeerrr123/scidata-pipeline/security/advisories/new)，不要开公开 issue
+- 想改代码：先看 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [.github/GOOD_FIRST_ISSUES.md](.github/GOOD_FIRST_ISSUES.md)
+
 ### 已知局限
 
 - 分块模式仍需要把**数值列**整列拿在内存里（IQR / MAD / 分位数要完整分布），所以不是常数内存；
@@ -224,13 +231,20 @@ Chunked mode still holds numeric columns in memory (IQR/MAD/percentiles need the
 distribution); `zscore` has a low breakdown point; `outlier_chain` is an intersection, not a
 cascade. No PyPI release, no fabricated metrics — stars only come from real users.
 
+### Community
+
+Questions and cleaning-strategy discussion go to [Discussions](https://github.com/wwweeerrr123/scidata-pipeline/discussions);
+bugs and feature requests via the [issue templates](https://github.com/wwweeerrr123/scidata-pipeline/issues/new/choose);
+security reports privately through [advisories](https://github.com/wwweeerrr123/scidata-pipeline/security/advisories/new).
+
 ### License
 
 [MIT](LICENSE), Copyright (c) 2026 费清风 (Fei Qingfeng).
 
 ---
 
-文档站（本地 `mkdocs serve`）：[docs/index.md](docs/index.md) ·
+文档站：[https://wwweeerrr123.github.io/scidata-pipeline/](https://wwweeerrr123.github.io/scidata-pipeline/)（本地预览 `mkdocs serve`）·
+讨论区：[Discussions](https://github.com/wwweeerrr123/scidata-pipeline/discussions) ·
 架构：[docs/architecture.md](docs/architecture.md) ·
 复现指南：[docs/reproducibility.md](docs/reproducibility.md) ·
 FAQ：[docs/faq.md](docs/faq.md) ·
