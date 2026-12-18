@@ -9,7 +9,8 @@
 缺失值填充、异常值截断，再批量汇总成一份可直接写进报告的 JSON 指标。
 
 定位很明确——它是**数据处理与批量评测的辅助脚本**，不是算法框架，也不是某个大型项目的核心组件。
-核心代码约 340 行（含 1 个测试文件），依赖只有 pandas / numpy / PyYAML，适合作为实验流程中的一个小环节长期使用。
+核心代码约 400 行（含 1 个测试文件），运行时依赖只有 pandas / numpy / PyYAML，开发期可选 ruff 做风格检查，
+已支持 `pip install -e .` 与 `scidata-pipeline --config ...` 命令行入口，适合作为实验流程中的一个小环节长期使用。
 
 ## 解决什么问题
 
@@ -29,10 +30,12 @@
 - 目标列数值化：非数值内容统一转 NaN，不抛异常中断流程
 - 缺失值填充：默认中位数（小样本比均值稳健），可切换均值
 - 异常值处理：IQR 规则截断到 `[Q1-1.5IQR, Q3+1.5IQR]`，保留样本不删行
+- **v0.3.0 新增 MAD 口径**：以中位数为中心、`1.4826×MAD` 为尺度截断，配置 `outlier_method: mad` 切换，默认仍是 `iqr`，旧配置不用改
 - 批量指标汇总：样本数、均值、样本标准差、最小/最大值、平均耗时、中位耗时
-- 清洗审计信息：每列填充个数、截断个数、IQR 上下界
+- 清洗审计信息：每列填充个数、截断个数、所用口径（`method`）、上下界
 - 配置驱动：换数据集只改 YAML，不改代码
 - 路径健壮：相对路径以项目根目录为基准，在任意目录执行都能跑通
+- **v0.3.0 新增打包与命令行**：`pyproject.toml` 声明依赖与 `scidata-pipeline` 入口，`pip install -e .` 后可直接当命令用
 
 ## 快速开始
 
@@ -51,6 +54,15 @@ pip install -r requirements.txt
 
 python src/run_batch.py --config configs/demo.yaml
 ```
+
+或者装成命令行工具（v0.3.0 起）：
+
+```bash
+pip install -e .
+scidata-pipeline --config configs/demo.yaml
+```
+
+两者输出完全一致，`pip install -e .` 只是额外把 `scidata-pipeline` 注册到环境里，方便在别的目录调用。
 
 预期输出：
 
@@ -72,6 +84,7 @@ python src/run_batch.py --config configs/demo.yaml
 scidata-pipeline/
 ├── README.md
 ├── requirements.txt
+├── pyproject.toml             # 包元数据 + `scidata-pipeline` 命令行入口 + ruff 配置
 ├── .gitignore
 ├── LICENSE                    # MIT
 ├── CITATION.cff               # 引用元数据（CFF 1.2.0）
@@ -98,7 +111,7 @@ scidata-pipeline/
 
 | 模块 | 关键函数 | 职责 |
 | --- | --- | --- |
-| `src/clean.py` | `clean_dataframe()` | 串起数值化 → 填充 → 截断，返回 `(cleaned_df, report)`；另有 `to_numeric` / `fill_missing` / `iqr_bounds` / `clip_outliers` 可单独复用 |
+| `src/clean.py` | `clean_dataframe()` | 串起数值化 → 填充 → 截断，返回 `(cleaned_df, report)`；另有 `to_numeric` / `fill_missing` / `iqr_bounds` / `mad_bounds` / `clip_outliers` 可单独复用 |
 | `src/metrics.py` | `summarize()` | 输出 `{samples, metrics, cost_ms, cleaning}` 等纯 Python 结构，可直接 `json.dump` |
 | `src/run_batch.py` | `main()` | `argparse` 接收 `--config`，`yaml.safe_load` 读配置，调用上面两个模块并落盘 |
 
@@ -116,23 +129,55 @@ from clean import clean_dataframe
 
 这样无论 `cd` 到哪个目录执行都不会 `ModuleNotFoundError`。
 
+## 异常值策略：IQR 与 MAD
+
+v0.3.0 把"怎么判定异常"抽成了一个可选项，由配置里的 `outlier_method` 控制，默认 `iqr`。
+
+| 策略 | 区间 | 系数 | 适用情况 |
+| --- | --- | --- | --- |
+| `iqr`（默认） | `[Q1 - k·IQR, Q3 + k·IQR]` | `iqr_k`，默认 1.5 | 样本量小、分布未知时的通用箱子法 |
+| `mad` | `[M - k·1.4826·MAD, M + k·1.4826·MAD]` | `mad_k`，默认 3.0 | 日志里混入少数明显错误读数（溢出值、9999 占位） |
+
+```yaml
+outlier_method: mad   # iqr | mad
+mad_k: 3.0
+```
+
+`1.4826` 是正态分布下 MAD 到标准差的换算系数，乘上去之后 `mad_k` 的量纲和"几倍标准差"接近，写报告时更好解释。
+
+两个口径的真实差别，不是"MAD 区间更窄"，而是**区间中心更稳**：IQR 的上下界由四分位数决定，
+`mad` 的中心是中位数、尺度是绝对偏差的中位数，把同一个异常值从 9999 放大到 1e9，
+`mad` 的区间几乎不动（有对应的单元测试），这对"数值越界但不知道具体算法"的日志更省心。
+
+已知退化情况：当超过半数样本完全相同时 `MAD = 0`，区间会收缩成一条线把正常样本一起截断，
+此时代码自动回退到 IQR 区间，行为写在 `clean.py:mad_bounds()` 的 docstring 里，也有测试覆盖。
+
 ## 测试
 
-仓库只带一个冒烟测试文件，覆盖清洗、汇总、端到端三条主链路，用标准库 `unittest`，不额外引入依赖：
+仓库只带一个测试文件，用标准库 `unittest`，不额外引入依赖：
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-预期 6 个用例全部通过（`OK`）。覆盖点：
+预期 15 个用例全部通过（`OK`），v0.3.0 新增了 MAD 口径与 CLI 层的用例：
 
 | 用例 | 验证内容 |
 | --- | --- |
 | `test_missing_value_filled` | 缺失值被中位数填充，且不删行（`rows_dropped` 为 0） |
 | `test_outlier_clipped_to_iqr_bound` | 异常大值被截断到 IQR 上界，而不是删除 |
 | `test_input_frame_not_mutated` | 清洗过程不修改入参 DataFrame |
+| `test_mad_clips_outlier` | `mad` 策略同样截断异常值，且报告里 `method` 为 `mad`、区间与 `mad_bounds()` 一致 |
+| `test_mad_interval_is_centered_on_median` | MAD 区间以中位数为中心、上下对称 |
+| `test_mad_center_is_robust_to_outlier_magnitude` | 异常值从 9999 放大到 1e9，MAD 区间中心不动 |
+| `test_mad_falls_back_to_iqr_when_mad_is_zero` | `MAD = 0` 时回退 IQR，不把正常样本一起截断 |
+| `test_unknown_method_raises` | 策略名写错直接抛 `ValueError`，不静默退回默认值 |
 | `test_summary_is_json_serializable` | `summary` 可直接 `json.dump`，不含 `NaN` |
+| `test_summary_field_set` | `samples` / `metrics` / `groups` 等对外字段不缺失 |
 | `test_single_sample_std_is_zero` | 单样本时标准差兜底为 `0.0`（`ddof=1` 会算出 NaN） |
+| `test_parse_args_reads_config_flag` | `--config` 参数被正确解析 |
+| `test_cli_runs_with_config_file` | 通过 `main(["--config", ...])` 走一遍 CLI，用 `mad` 口径校验产物与审计字段 |
+| `test_cli_returns_1_on_missing_config` | 配置不存在时返回退出码 1，不抛堆栈 |
 | `test_pipeline_on_temp_dir` | 临时目录跑完整 `run()`，校验产物文件与审计字段 |
 
 测试全部使用 `tempfile.TemporaryDirectory()`，不会覆盖 `examples/` 下的示例产物。
@@ -145,7 +190,9 @@ python -m unittest discover -s tests -v
 | --- | --- | --- |
 | `cleaning.rows_in` / `rows_out` | 清洗前后行数 | 两者相等说明没有丢样本（本项目只截断不删行） |
 | `cleaning.filled.<col>` | 该列被填充的缺失个数 | 与原始数据的空值数量对照，能确认填充是否漏做 |
-| `cleaning.clip.<col>.low` / `high` | 该列 IQR 截断的上下界 | 报告里可直接引用"异常值截断区间" |
+| `cleaning.outlier_method` | 本次用的异常值口径（`iqr` / `mad`） | 换口径后指标会变，报告里必须写清楚用的是哪个 |
+| `cleaning.clip.<col>.method` | 该列实际生效的口径 | 与全局字段对照，便于发现配置没传进去的情况 |
+| `cleaning.clip.<col>.low` / `high` | 该列截断区间的上下界 | 报告里可直接引用"异常值截断区间" |
 | `cleaning.clip.<col>.clipped` | 被截断的样本个数 | 大于 0 时要能指出具体是哪些行 |
 
 示例数据跑完应为 `filled.value=1`、`clip.value.clipped=1`，与 `docs/data_dictionary.md`
@@ -164,7 +211,9 @@ python -m unittest discover -s tests -v
 4. 打开 `examples/summary.json`，核对 `samples` 为 30、`cleaning.filled.value` 为 1、
    `cleaning.clip.value.clipped` 为 1；
 5. 打开 `examples/cleaned.csv`，确认 `S02/step=3` 的 `value` 已被中位数填充、`S05/step=1` 的
-   `9999.0` 已被截断到 IQR 上界。
+   `9999.0` 已被截断到 IQR 上界；
+6. 想对照 MAD 口径：把 `configs/demo.yaml` 里的 `outlier_method` 改成 `mad` 再跑一次，
+   `summary.json` 的 `cleaning.outlier_method` 会变成 `mad`，控制台四行输出格式不变。
 
 换自己的数据：复制 `configs/demo.yaml`，改 `input` 和列名即可，代码无需改动。
 
@@ -181,7 +230,7 @@ BibTeX：
   title        = {SciData-Pipeline: A Lightweight Data Cleaning and Batch
                   Metrics Pipeline for Simulation/Experiment Logs},
   year         = {2026},
-  version      = {0.2.0},
+  version      = {0.3.0},
   license      = {MIT},
   url          = {https://github.com/wwweeerrr123/scidata-pipeline}
 }
@@ -190,7 +239,7 @@ BibTeX：
 纯文本：
 
 > 费清风 (Fei Qingfeng). SciData-Pipeline: A Lightweight Data Cleaning and Batch Metrics
-> Pipeline for Simulation/Experiment Logs (v0.2.0). 2026.
+> Pipeline for Simulation/Experiment Logs (v0.3.0). 2026.
 > https://github.com/wwweeerrr123/scidata-pipeline
 
 ## 许可
@@ -199,8 +248,12 @@ BibTeX：
 
 ## 已知局限
 
-- 只有 IQR 一种异常判定方式，未做分布拟合或 MAD 等稳健替代；
+- 异常值判定只有 IQR 与 MAD 两种，未做分布拟合（如对数正态拟合）或时间序列层面的突变检测；
+- MAD 在小样本（< 10）下本身也不稳，`mad_k` 默认 3.0 只是一个通用起点，真要写进报告得按各自数据的量级调；
 - 单文件读入内存，未做分块处理，十万行以上的日志需要改造 `read_csv` 的 chunksize；
-- 测试只覆盖清洗与汇总的主链路，非数值字符串、整列全空、IQR 退化为零这些边界尚未写成用例。
+- 打包只做到"可安装、可当命令用"，没有发布到 PyPI，也没有锁文件；`src/` 仍是扁平模块布局，
+  所以安装后在别的项目里 `import clean` 有重名风险（这是刻意不做包重命名的取舍）；
+- 非 editable 安装时，配置里的相对路径仍以源码目录为基准，跨目录使用时建议一律写绝对路径；
+- 测试覆盖了清洗、汇总、两种口径与 CLI，但非数值字符串列、整列全空、多列同时截断这些边界还没写成用例。
 
 这几条也是后续可以继续补的地方。
