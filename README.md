@@ -91,15 +91,39 @@ scidata report --config my.yaml       # 生成 Markdown / HTML 报告
 [demo] 产物目录: ...\scidata-demo
 ```
 
-`summary.json` 关键字段（同一份数据，任何人跑出来都是这几个数）：
+`summary.json` 关键字段（同一份数据，任何人跑出来都是这几个数，节选自真实产物）：
 
 ```json
-{"samples": 30},
-"mean": 100.6625,
-"std": 1.5768,
-"cleaning": {
-  "filled": {"value": 1, "cost_ms": 0},
-  "clip": {"value": {"method": "iqr", "methods": ["iqr"], "low": 96.875, "high": 104.475, "clipped": 1, "bounds_scope": "column"}}
+{
+  "samples": 30,
+  "metrics": {
+    "value": {"count": 30, "mean": 100.6625, "std": 1.5768, "min": 97.6, "max": 104.475}
+  },
+  "cost_ms": {"count": 30, "mean": 121.3667, "p50": 121.0, "max": 131.0},
+  "cleaning": {
+    "rows_in": 30,
+    "rows_out": 30,
+    "rows_dropped": 0,
+    "fill_strategy": "median",
+    "filled": {"value": 1, "cost_ms": 0},
+    "clip": {
+      "value": {
+        "method": "iqr",
+        "methods": ["iqr"],
+        "low": 96.875,
+        "high": 104.475,
+        "clipped": 1,
+        "bounds_scope": "column"
+      }
+    }
+  },
+  "manifest": {
+    "tool": "scidata-pipeline",
+    "version": "1.0.1",
+    "inputs": [{"name": "sample_raw.csv", "sha256": "612be6eb14afecf2b7d3986c69c883ad249899cb6fd7d7cdbdde71397b914948"}],
+    "git": {"commit": "<运行时的 commit>"},
+    "runtime": {"python": "3.13.16", "pandas": "2.3.3", "platform": "Windows-11-10.0.26200-SP0"}
+  }
 }
 ```
 
