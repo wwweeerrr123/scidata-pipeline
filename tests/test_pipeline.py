@@ -139,9 +139,13 @@ class OutlierMethodTestCase(unittest.TestCase):
         self.assertAlmostEqual(float(cleaned["value"].max()), expected_high, places=6)
 
     def test_unknown_method_raises(self):
-        """策略名写错要直接报错，而不是悄悄退回默认值。"""
+        """策略名写错要直接报错，而不是悄悄退回默认值。
+
+        注意：v1.0 起 zscore / percentile 是内置策略，所以这里必须用一个
+        真的不存在的名字，不能拿"历史上不存在"的策略名当反例。
+        """
         with self.assertRaises(ValueError):
-            clean_dataframe(self.df, value_columns=["value"], outlier_method="zscore")
+            clean_dataframe(self.df, value_columns=["value"], outlier_method="not_a_strategy")
 
 
 class MetricsTestCase(unittest.TestCase):

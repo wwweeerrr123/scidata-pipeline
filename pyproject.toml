@@ -4,27 +4,33 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scidata-pipeline"
-version = "0.3.0"
-description = "Lightweight cleaning and batch metrics aggregation for simulation / experiment logs"
+version = "1.0.0"
+description = "Lightweight, reproducible cleaning and batch metrics toolkit for simulation / experiment logs"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "费清风 (Fei Qingfeng)" }]
 keywords = [
     "data cleaning",
+    "data quality",
     "batch metrics",
     "simulation logs",
     "reproducibility",
+    "scientific computing",
 ]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering",
+    "Environment :: Console",
 ]
 dependencies = [
     "pandas>=2.0,<3.0",
@@ -33,28 +39,72 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["ruff>=0.6"]
+dev = [
+    "ruff>=0.6",
+    "mypy>=1.8",
+    "coverage[toml]>=7.4",
+    "build>=1.0",
+    "pytest>=7.4",
+]
+docs = ["mkdocs-material>=9.5", "mkdocs>=1.6"]
+parquet = ["pyarrow>=14.0"]
 
 [project.scripts]
+scidata = "scidata_pipeline.cli:main"
 scidata-pipeline = "run_batch:main"
 
 [project.urls]
 Homepage = "https://github.com/wwweeerrr123/scidata-pipeline"
 Repository = "https://github.com/wwweeerrr123/scidata-pipeline"
 Issues = "https://github.com/wwweeerrr123/scidata-pipeline/issues"
+Changelog = "https://github.com/wwweeerrr123/scidata-pipeline/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/wwweeerrr123/scidata-pipeline/tree/main/docs"
 
-# 源码仍保持 src/ 下的扁平模块布局（脚本级项目，不做重命名式重构），
-# 因此这里显式声明三个顶层模块，装成 wheel 后 `import clean` 可直接用。
 [tool.setuptools]
 package-dir = { "" = "src" }
+# 兼容 v0.1–v0.3 的顶层模块入口（clean / metrics / run_batch 现在是薄壳）
 py-modules = ["clean", "metrics", "run_batch"]
 
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["scidata_pipeline*"]
+
+[tool.setuptools.package-data]
+scidata_pipeline = ["data/*.csv", "py.typed"]
+
 [tool.ruff]
-# 只开最基础的两组规则：E（pycodestyle 错误）+ F（pyflakes 未定义名/未使用导入）。
-# 行宽放宽到 100，避免为了 CI 把已有中文注释强行折行。
 line-length = 100
 target-version = "py39"
+exclude = [".venv", "build", "dist", "site", "examples/generated"]
 
 [tool.ruff.lint]
 select = ["E", "F"]
 ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = false
+warn_redundant_casts = false
+no_implicit_optional = true
+check_untyped_defs = false
+files = ["src/scidata_pipeline"]
+exclude = ["build/", "dist/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["scidata_pipeline"]
+branch = false
+
+[tool.coverage.report]
+skip_empty = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+    "raise NotImplementedError",
+]
+
+
