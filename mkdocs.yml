@@ -1,0 +1,70 @@
+site_name: SciData-Pipeline
+site_description: 科研仿真 / 实验日志的清洗与批量评测工具链
+site_url: https://wwweeerrr123.github.io/scidata-pipeline/
+repo_url: https://github.com/wwweeerrr123/scidata-pipeline
+repo_name: wwweeerrr123/scidata-pipeline
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  language: zh
+  logo: logo.svg
+  favicon: logo.svg
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: 切到深色
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: 切到浅色
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight
+  - pymdownx.details
+
+extra_javascript:
+  - https://polyfill.io/v3/polyfill.min.js?features=es6
+  - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js
+  - https://unpkg.com/mermaid@10/dist/mermaid.min.js
+
+nav:
+  - 首页: index.md
+  - 快速开始: quickstart.md
+  - 安装: install.md
+  - 配置参考: configuration.md
+  - 清洗口径（数学定义）: cleaning-math.md
+  - CLI 参考: cli.md
+  - API: api.md
+  - 架构: architecture.md
+  - 数据字典: data_dictionary.md
+  - 性能与分块: performance.md
+  - 复现实验: reproducibility.md
+  - 迁移指南: migration.md
+  - 故障排查: troubleshooting.md
+  - FAQ: faq.md
+
+strict: false

@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 520" width="960" height="520" role="img" aria-label="SciData-Pipeline architecture">
+  <title>SciData-Pipeline v1.0 architecture</title>
+  <desc>Entry points feed pipeline.run, which orchestrates config, io, schema, cleaning, metrics, report and manifest; cleaning uses the strategy registry.</desc>
+  <defs>
+    <style>
+      .box { fill: #F4F8F7; stroke: #2E7D6F; stroke-width: 2; rx: 10; }
+      .accent { fill: #E8F3F0; stroke: #2E7D6F; stroke-width: 2; rx: 10; }
+      .out { fill: #FDF3DE; stroke: #D98E15; stroke-width: 2; rx: 10; }
+      .t { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 15px; fill: #10231F; }
+      .ts { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 12px; fill: #43625C; }
+      .th { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; font-size: 17px; font-weight: 600; fill: #0F4C45; }
+      .flow { stroke: #2E7D6F; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .flow2 { stroke: #D98E15; stroke-width: 2; fill: none; marker-end: url(#arrow2); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#2E7D6F"/>
+    </marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#D98E15"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="520" fill="#FFFFFF"/>
+
+  <!-- 入口 -->
+  <text x="40" y="46" class="th">入口层</text>
+  <rect x="40" y="60" width="200" height="52" class="box"/>
+  <text x="58" y="92" class="t">scidata &lt;subcommand&gt;</text>
+  <rect x="40" y="124" width="200" height="52" class="box"/>
+  <text x="58" y="156" class="t">python -m scidata_pipeline</text>
+  <rect x="40" y="188" width="200" height="52" class="box"/>
+  <text x="58" y="210" class="t">src/run_batch.py</text>
+  <text x="58" y="228" class="ts">兼容薄壳（v0.1–v0.3）</text>
+
+  <!-- 编排 -->
+  <text x="360" y="46" class="th">编排层</text>
+  <rect x="330" y="60" width="230" height="180" class="accent"/>
+  <text x="352" y="92" class="t">pipeline.run()</text>
+  <text x="352" y="122" class="ts">单遍：读全表 → 清洗 → 汇总</text>
+  <text x="352" y="146" class="ts">分块：两遍扫描</text>
+  <text x="352" y="168" class="ts">① 算全局填充值与边界</text>
+  <text x="352" y="190" class="ts">② 套用边界 + 流式汇总</text>
+  <text x="352" y="216" class="ts">write_outputs / manifest</text>
+
+  <!-- 服务模块 -->
+  <text x="650" y="46" class="th">能力层</text>
+  <g>
+    <rect x="640" y="60"  width="130" height="42" class="box"/><text x="656" y="86"  class="ts">config</text>
+    <rect x="786" y="60"  width="130" height="42" class="box"/><text x="802" y="86"  class="ts">io (csv/jsonl/parquet)</text>
+    <rect x="640" y="114" width="130" height="42" class="box"/><text x="656" y="140" class="ts">schema / quality</text>
+    <rect x="786" y="114" width="130" height="42" class="box"/><text x="802" y="140" class="ts">cleaning</text>
+    <rect x="640" y="168" width="130" height="42" class="box"/><text x="656" y="194" class="ts">metrics</text>
+    <rect x="786" y="168" width="130" height="42" class="box"/><text x="802" y="194" class="ts">report</text>
+    <rect x="640" y="222" width="130" height="42" class="box"/><text x="656" y="248" class="ts">manifest</text>
+    <rect x="786" y="222" width="130" height="42" class="box"/><text x="802" y="248" class="ts">registry</text>
+  </g>
+
+  <!-- 策略 -->
+  <text x="360" y="300" class="th">策略层（可插件扩展）</text>
+  <rect x="330" y="314" width="270" height="70" class="box"/>
+  <text x="348" y="340" class="ts">填充：median / mean / ffill / bfill / constant</text>
+  <text x="348" y="362" class="ts">+ register_fill("自定义")</text>
+  <rect x="620" y="314" width="270" height="70" class="box"/>
+  <text x="638" y="340" class="ts">异常：iqr / mad / zscore / percentile</text>
+  <text x="638" y="362" class="ts">+ outlier_chain（区间取交集）</text>
+
+  <!-- 产物 -->
+  <text x="40" y="300" class="th">产物</text>
+  <rect x="40" y="314" width="230" height="150" class="out"/>
+  <text x="58" y="342" class="ts">cleaned.csv</text>
+  <text x="58" y="366" class="ts">summary.json（含 cleaning 审计）</text>
+  <text x="58" y="390" class="ts">manifest.json（SHA256/git/环境）</text>
+  <text x="58" y="414" class="ts">report.md / report.html</text>
+  <text x="58" y="444" class="ts">终端四行进度</text>
+
+  <!-- 连线 -->
+  <path class="flow" d="M240 86 H330"/>
+  <path class="flow" d="M240 150 H330"/>
+  <path class="flow" d="M240 214 H330"/>
+  <path class="flow" d="M560 110 H640"/>
+  <path class="flow" d="M560 150 H640"/>
+  <path class="flow" d="M560 196 H640"/>
+  <path class="flow" d="M560 240 H640"/>
+  <path class="flow" d="M380 240 V314"/>
+  <path class="flow" d="M380 384 H640"/>
+  <path class="flow2" d="M330 400 H270 V380" transform="translate(0,0)"/>
+  <path class="flow2" d="M560 400 H600 V404 H300 V464 H270"/>
+
+  <text x="700" y="470" class="ts">v1.0.0 · MIT · 71 tests · CI: 3 OS × Python 3.9–3.13</text>
+  <text x="700" y="492" class="ts">无外部服务依赖，manifest 记录输入 SHA256 与 git commit</text>
+</svg>

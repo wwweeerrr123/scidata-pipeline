@@ -1,0 +1,52 @@
+name: Bug 报告
+description: 报一个能复现的问题
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先看 [troubleshooting](../blob/main/docs/troubleshooting.md) 与 [FAQ](../blob/main/docs/faq.md)。
+        安全问题请不要用本模板，见 SECURITY.md。
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 期望行为 vs 实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 最小命令 + 最小数据（可脱敏，别贴真实实验数据）
+      placeholder: |
+        1. scidata clean --config x.yaml
+        2. 看到 ...
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: 原始报错
+      description: 整段复制，不要截图或省略
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: scidata version 输出
+      placeholder: scidata-pipeline 1.0.0 / python 3.12.4 / pandas 2.2.3
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统
+      placeholder: Windows 11 / Ubuntu 24.04 / macOS 15
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: 相关配置片段
+      render: yaml
