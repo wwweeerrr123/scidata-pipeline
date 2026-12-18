@@ -1,5 +1,7 @@
 site_name: SciData-Pipeline
-site_description: 科研仿真 / 实验日志的清洗与批量评测工具链
+site_description: >-
+  Scientific data cleaning and batch metrics for simulation logs — a reproducible pandas pipeline
+  with audit manifests. 科研仿真 / 实验日志的清洗与批量评测工具链（可复现 manifest + 审计）。
 site_url: https://wwweeerrr123.github.io/scidata-pipeline/
 repo_url: https://github.com/wwweeerrr123/scidata-pipeline
 repo_name: wwweeerrr123/scidata-pipeline
@@ -56,6 +58,7 @@ nav:
   - 快速开始: quickstart.md
   - 安装: install.md
   - 配置参考: configuration.md
+  - 对比说明: comparison.md
   - 清洗口径（数学定义）: cleaning-math.md
   - CLI 参考: cli.md
   - API: api.md
