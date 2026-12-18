@@ -34,3 +34,17 @@ A：v1.0.0 没发。打包元数据与 `python -m build` 已验证，发布属�
 
 **Q：能引用吗？**
 A：可以，见 [CITATION.cff](../CITATION.cff) 与 README 的 BibTeX。没有 DOI，别写不存在的 DOI。
+
+**Q：和直接写一段 pandas 脚本比，多花了什么、省了什么？**
+A：多花的是一次读配置的成本（10 分钟）；省下的是口径漂移、手写 manifest、手写分块一致性校验、
+报告拼装和 CI 门禁。逐项对照见 [对比说明](comparison.md)。一次性分析用 pandas 更省事。
+
+**Q：能处理多大数据量？**
+A：本机（Windows 11 / Python 3.13 / pandas 2.3.3）20 万行单遍 0.379 s，分块（chunk=50000）0.426 s，
+两者结果一致；测到几百万行没问题。但**分块不是 O(1) 内存**：IQR/MAD/分位数要完整分布，
+数值列仍在内存里。复现命令 `scidata benchmark --rows 200000 --chunksize 50000`。
+
+**Q：Windows 控制台中文乱码 / `UnicodeEncodeError` 怎么办？**
+A：v1.0 起包内做了 UTF-8 兜底（`console.ensure_utf8_streams()`），CI 在 windows-latest 上跑同一套用例。
+如果是**输入文件**是 GBK 编码，目前需要先转成 UTF-8（`iconv` 或 pandas 读进来再写 CSV），
+编码自动探测列在 [ROADMAP](../ROADMAP.md) 的 v1.1 里。

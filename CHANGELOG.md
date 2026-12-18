@@ -7,6 +7,35 @@
 
 （暂无计划中的破坏性变更，见 [ROADMAP.md](ROADMAP.md)）
 
+## [1.0.1] - 2026-12-18
+
+展示面、可发现性与文档补全版本。**没有改动清洗/统计逻辑**，1.0.0 的配置与产物完全兼容。
+
+### Added
+
+- `docs/comparison.md`：与"直接写 pandas 脚本"、数据质量断言框架、数据剖析工具、版本/编排工具、
+  GUI 清洗工具的逐项对比，并明确写出不适用的场景
+- README 新增"为什么用它 / 与直接 pandas 的区别 / 30 秒快速体验 / 真实输出示例 / 适用与不适用"五个区块，
+  中英双语，首屏用一张 4 行表格回答"解决什么问题、给谁用、怎么跑、有什么效果"
+- 文档站首页补齐快速开始、配置参考（最小可用 YAML）、方法说明（口径摘要表）、FAQ 精选、对比说明入口，
+  并在正文与 `site_description` 中自然覆盖 scientific data cleaning / simulation logs /
+  reproducible research / pandas pipeline / research data quality 等关键词
+- README 徽章补 CodeQL 与 coverage（数值为本机 `coverage report` 实测 91%，非估算）
+- `RELEASE_NOTES_v1.0.1.md`：面向使用者的发布说明（适合谁、装法、有什么变化、没有做什么）
+- FAQ 新增 3 条：与 pandas 脚本的取舍、能处理多大数据量、Windows 控制台/GBK 编码怎么办
+
+### Changed
+
+- 版本号 `1.0.0` → `1.0.1`（`pyproject.toml`、`__version__`、`CITATION.cff`、manifest 断言同步）
+- README 测试数从过期的 71 修正为实测 74，文档站架构图页脚同步为 `v1.0.1 · 74 tests`
+- 文档站 `site_description` 改为中英双语 + 关键词，供搜索引擎与社交抓取使用
+
+### Fixed
+
+- README 中"30 秒跑通"的真实输出块补上实际会打印的 `[info] 质量规则全部通过` 一行，
+  避免读者以为自己的输出少了东西
+- 示例配置、构建产物文件名等处的版本号与当前版本对齐（`1.0.1`）
+
 ## [1.0.0] - 2026-12-18
 
 ### Added

@@ -1,31 +1,128 @@
 # SciData-Pipeline
 
+**把科研仿真 / 实验日志一键清洗成"论文里敢写、评审能复现"的指标。**
+*One YAML in, one auditable summary out — cleaning + batch metrics for simulation logs.*
+
 [![CI](https://github.com/wwweeerrr123/scidata-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/wwweeerrr123/scidata-pipeline/actions/workflows/ci.yml)
-[![Python 3.9–3.13](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![CodeQL](https://github.com/wwweeerrr123/scidata-pipeline/actions/workflows/codeql.yml/badge.svg)](https://github.com/wwweeerrr123/scidata-pipeline/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/v/release/wwweeerrr123/scidata-pipeline?label=release)](https://github.com/wwweeerrr123/scidata-pipeline/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Python 3.9–3.13](https://img.shields.io/badge/python-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue)](https://www.python.org/)
 [![Docs](https://img.shields.io/badge/docs-mkdocs--material-4B8BBE)](https://wwweeerrr123.github.io/scidata-pipeline/)
-[![Reproducible](https://img.shields.io/badge/reproducible-manifest%20%2B%20SHA256-2E7D32)](docs/reproducibility.md)
+[![Coverage](https://img.shields.io/badge/coverage-91%25-brightgreen)](docs/reproducibility.md)
 
-面向**科研仿真 / 实验原始日志**的轻量清洗与批量评测工具链：把采集下来的 CSV / JSONL / Parquet
-日志做数值化、缺失填充、异常截断，再汇总成可追溯的指标 + 审计 manifest。
+> 覆盖率 91% 是本机 `coverage report` 实测值（`pytest` / `unittest` 共 74 个用例），CI 每轮跑同一条命令；下方徽章全部指向真实的 workflow 与 release，没有任何编造数字。
 
-A lightweight, reproducible cleaning and batch-metrics toolkit for simulation and
-experiment logs. Clean once, get a summary you can defend in a paper.
-
-- 运行时依赖只有 `pandas` / `numpy` / `PyYAML`，Python 3.9 起可用
-- 旧入口 `python src/run_batch.py --config ...` **保持兼容**，v0.1 → v0.3 的脚本和测试不用改
-- 每次运行都写一份 `manifest`：输入 SHA256、配置快照、git commit、运行环境、时间戳
+| 5 秒版 | 说明 |
+| --- | --- |
+| **解决什么问题** | 仿真日志里有缺失值、有 `9999` 这类溢出值，几十个批次后还要手算均值/耗时，而且每次口径都不一样，写进报告说不清清洗过程 |
+| **给谁用** | 跑仿真 / 对照实验的研究生与工程同学；需要把指标写进论文、报告、答辩材料，并且要能被别人复现的人 |
+| **怎么跑** | `pip install -e .` → `scidata demo`（或 `python -m scidata_pipeline demo`），30 行示例数据端到端出 cleaned / summary / manifest / report |
+| **有什么效果** | 一条命令完成清洗 + 汇总 + 报告，产物里有 `cleaning`（填充几个、截断几个、区间多少）和 `manifest`（输入 SHA256、配置快照、git commit、运行环境） |
 
 ---
 
-## 中文
+## 为什么用它，而不是直接写一段 pandas 脚本
+
+一次性脚本当然更快。差别在"第二个人、第二次、半年后"还能不能复现：
+
+| 维度 | 直接写 pandas 脚本 | SciData-Pipeline |
+| --- | --- | --- |
+| 清洗口径 | 散在代码里，换人重写就漂移 | 固定在 YAML（列、填充策略、异常策略、`iqr_k`），同一份配置复跑结果逐位一致 |
+| 可追溯性 | 要自己补哈希、版本、时间戳 | 每次运行自动写 `manifest`：输入 SHA256、配置快照、git commit、Python/pandas 版本、UTC 时间 |
+| 异常处理 | 删行还是截断，各人各说 | 默认截断不删行（`rows_in == rows_out` 可当审计条件），区间写进 summary |
+| 大文件 | 要么整表读入，要么自己写分块 | `chunksize` 两遍扫描，分块与单遍结果严格一致（有测试钉住） |
+| 质量门禁 | 无 | `scidata validate` 跑 schema 与规则（必需列、最小值行数、缺失比例、取值范围、唯一性），可当 CI 门禁 |
+| 代价 | 零依赖、写什么都行 | 需要按配置结构组织；**50 行以内的一次性分析，直接 pandas 更省事**，这个工具是给"要重复跑、要交付"的场景用的 |
+
+依赖只有 `pandas` / `numpy` / `PyYAML`，不引入 Spark、Dask、数据库。
+
+## 30 秒快速体验
+
+```bash
+git clone https://github.com/wwweeerrr123/scidata-pipeline.git
+cd scidata-pipeline
+python -m venv .venv
+.venv\Scripts\activate            # Windows；macOS / Linux: source .venv/bin/activate
+pip install -e ".[dev]"           # 只要运行能力：pip install -e .
+scidata demo                      # 等价写法：python -m scidata_pipeline demo
+```
+
+想用自己的数据，先造一批示例日志（固定随机种子，可复现）：
+
+```bash
+python examples/synthetic_data.py --rows 20000 --out demo_raw.csv --seed 7
+```
+
+最小可用配置（复制成 `my.yaml`，把路径指到你的日志）：
+
+```yaml
+input: demo_raw.csv
+output_cleaned: out/cleaned.csv
+output_summary: out/summary.json
+value_columns: [value]        # 要做缺失填充 + 异常截断的指标列
+cost_column: cost_ms          # 耗时列
+id_columns: [sim_id, step]    # 分组字段，不参与数值计算
+fill_strategy: median         # median | mean | ffill | bfill | constant
+outlier_method: iqr           # iqr | mad | zscore | percentile，或 outlier_chain
+iqr_k: 1.5
+```
+
+```bash
+scidata clean --config my.yaml        # 只清洗
+scidata summarize --config my.yaml    # 只汇总
+scidata validate --config my.yaml     # 只跑质量规则（CI 门禁用，不写产物）
+scidata report --config my.yaml       # 生成 Markdown / HTML 报告
+```
+
+> **关于 `pip install`**：本版本**没有发布到 PyPI**，所以 `pip install scidata-pipeline` 现在装不到东西（装到的是别人的同名包）。
+> 可用的是 `pip install -e .`（源码可编辑安装）或 `pip install "scidata-pipeline @ git+https://github.com/wwweeerrr123/scidata-pipeline"`。
+> 打包元数据与 `python -m build` 已验证，发不发 PyPI 由维护者决定，不在这里假装已发布。
+
+## 真实输出（本机 Windows 11 / Python 3.13 / pandas 2.3.3 实跑）
+
+```text
+> scidata demo
+[1/4] 读取原始数据: sample_raw.csv (30 行, 4 列)
+[info] 质量规则全部通过
+[2/4] 清洗完成: 填充缺失 1 个, 截断异常 1 个
+[3/4] 指标汇总完成: 样本数 30
+[4/4] 结果已保存: ...\scidata-demo\cleaned.csv | ...\scidata-demo\summary.json
+[demo] 产物目录: ...\scidata-demo
+```
+
+`summary.json` 关键字段（同一份数据，任何人跑出来都是这几个数）：
+
+```json
+{"samples": 30},
+"mean": 100.6625,
+"std": 1.5768,
+"cleaning": {
+  "filled": {"value": 1, "cost_ms": 0},
+  "clip": {"value": {"method": "iqr", "methods": ["iqr"], "low": 96.875, "high": 104.475, "clipped": 1, "bounds_scope": "column"}}
+}
+```
+
+"填充缺失 1 个，截断异常 1 个，样本数 30"这三个数字是验收点：CI 在 Ubuntu / Windows / macOS × Python 3.9–3.13 上每次都断言。
+
+## 适用 / 不适用
+
+| 适合 | 不适合 |
+| --- | --- |
+| 几十行到几百万行的仿真 / 实验日志（CSV、JSONL、Parquet） | 流式无限数据（分块仍需把数值列放内存，不是 O(1)） |
+| 要把均值、标准差、平均耗时写进论文 / 报告 / 答辩材料 | 时序建模、预测、机器学习训练（这里不做模型） |
+| 多批次、多人跑同一套实验，需要统一口径 | 数据已经在数仓里（那就在 SQL 层算，别搬出来） |
+| 需要给别人复现你的数字（附 manifest 就能查） | 只想画图看分布（用 pandas-profiling / seaborn 更直接） |
+
+---
+
+## 中文详解
 
 ### 这个项目解决什么问题
 
 跑仿真或对照实验时，日志通常是这样的：某一列偶尔是空值，某一次迭代因为数值溢出冒出一个
 `9999`，几十个批次跑完后还要手工统计均值和耗时。这些活重复、易错，而且每次口径不一致，
-写报告时说不清洗过程是怎么来的。
+写报告时说不清清洗过程是怎么来的。
 
 SciData-Pipeline 把这段流程固定下来：
 
@@ -45,22 +142,6 @@ pip install -e ".[dev]"
 ```
 
 可选 extras：`.[parquet]`（Parquet 读写）、`.[docs]`（本地构建文档站）。
-
-### 30 秒跑通
-
-```bash
-python src/run_batch.py --config configs/demo.yaml    # 老入口，行为与 v0.3.0 完全一致
-scidata demo                                          # 新版子命令，产物含报告与 manifest
-```
-
-预期输出（这两个个数字是本项目自带的验收点，CI 里也断言了）：
-
-```text
-[1/4] 读取原始数据: sample_raw.csv (30 行, 4 列)
-[2/4] 清洗完成: 填充缺失 1 个, 截断异常 1 个
-[3/4] 指标汇总完成: 样本数 30
-[4/4] 结果已保存: ...\examples\cleaned.csv | ...\examples\summary.json
-```
 
 ### CLI 子命令
 
@@ -84,7 +165,8 @@ scidata demo                                          # 新版子命令，产物
 | 读取格式 | `csv` `jsonl` / `ndjson` / `json` `parquet`（需 pyarrow） | 按扩展名推断 |
 | 分块 | `chunksize` 两遍扫描，全局填充值与全局边界 | 不分块 |
 
-数学定义、公式与边界情况见 [docs/cleaning-math.md](docs/cleaning-math.md)。
+数学定义、公式与边界情况见 [docs/cleaning-math.md](docs/cleaning-math.md)；
+与 pandas 脚本和其他工具的逐项对比见 [docs/comparison.md](docs/comparison.md)。
 
 ### 实测性能（本机 Windows 11 / Python 3.13 / pandas 2.3.3）
 
@@ -99,15 +181,16 @@ scidata demo                                          # 新版子命令，产物
 ### 测试与质量门禁
 
 ```bash
-python -m unittest discover -s tests -v   # 71 个用例
+python -m unittest discover -s tests -v   # 74 个用例
 ruff check .                              # 0 issue
-mypy src                                  # 0 error
+mypy src                                  # 17 个文件 0 error
 python -m coverage run --source=src/scidata_pipeline -m unittest discover -s tests
+python -m coverage report                 # 91%
 python -m build                           # sdist + wheel
 ```
 
-本地实测覆盖率 91%（`coverage report`），CI 矩阵覆盖 Ubuntu 24.04 / Windows / macOS ×
-Python 3.9–3.13，并额外跑 CodeQL、sdist/wheel 构建与"装完 wheel 再跑 console script"的 smoke。
+CI 矩阵覆盖 Ubuntu 24.04 / Windows / macOS × Python 3.9–3.13，共 17 个 job，外加 CodeQL、
+Dependabot、pre-commit 与"装完 wheel 再跑 console script"的 smoke。
 
 ### 引用 / Citation
 
@@ -119,7 +202,7 @@ Python 3.9–3.13，并额外跑 CodeQL、sdist/wheel 构建与"装完 wheel 再
   title        = {SciData-Pipeline: A Lightweight Data Cleaning and Batch
                   Metrics Pipeline for Simulation/Experiment Logs},
   year         = {2026},
-  version      = {1.0.0},
+  version      = {1.0.1},
   license      = {MIT},
   url          = {https://github.com/wwweeerrr123/scidata-pipeline}
 }
@@ -136,6 +219,7 @@ Python 3.9–3.13，并额外跑 CodeQL、sdist/wheel 构建与"装完 wheel 再
 - 多语言报告模板、Jupyter 集成、更多 schema 规则（唯一性、外键、时间单调）
 - 文档里的算例与失败案例补充；发现口径写错的地方直接开 issue
 
+新手可先看 [.github/GOOD_FIRST_ISSUES.md](.github/GOOD_FIRST_ISSUES.md)（9 个范围明确的小任务），
 贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，行为准则见 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)，
 安全策略见 [SECURITY.md](SECURITY.md)。
 
@@ -144,7 +228,6 @@ Python 3.9–3.13，并额外跑 CodeQL、sdist/wheel 构建与"装完 wheel 再
 - 用法提问、分享清洗口径、贴 benchmark 结果：去 [Discussions](https://github.com/wwweeerrr123/scidata-pipeline/discussions)
 - 确认是 bug 或要提功能：按模板开 [Issue](https://github.com/wwweeerrr123/scidata-pipeline/issues/new/choose)，请附可复现的最小数据
 - 安全问题：走 [私密报告](https://github.com/wwweeerrr123/scidata-pipeline/security/advisories/new)，不要开公开 issue
-- 想改代码：先看 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [.github/GOOD_FIRST_ISSUES.md](.github/GOOD_FIRST_ISSUES.md)
 
 ### 已知局限
 
@@ -163,31 +246,67 @@ Python 3.9–3.13，并额外跑 CodeQL、sdist/wheel 构建与"装完 wheel 再
 
 ## English
 
-### What it does
+**Clean simulation/experiment logs into metrics you can defend and a reviewer can reproduce.**
 
-Simulation and experiment logs arrive messy: a column has occasional blanks, one iteration
-overflows into `9999`, and after dozens of batches you still have to hand-compute means and
-runtime. SciData-Pipeline fixes that loop:
+### Who it's for
 
-1. one YAML declares metric columns, cost column, missing-value strategy and outlier strategy;
+Graduate students and engineers running simulation or ablation studies: your logs have blanks, an
+occasional `9999` from a numeric overflow, and after dozens of batches you still hand-compute means
+and runtime — with a slightly different recipe each time, which makes the numbers hard to defend.
+
+### What you get
+
+1. one YAML declares metric columns, cost column, fill strategy and outlier strategy;
 2. one command cleans, summarises and renders a report;
-3. `summary.json` carries a `cleaning` audit block plus a `manifest` with input SHA256,
-   config snapshot, git commit and runtime versions — so a reviewer can re-derive the numbers.
+3. `summary.json` carries a `cleaning` audit block plus a `manifest` with input SHA256, config
+   snapshot, git commit and runtime versions — a reviewer can re-derive every number.
 
-### Install
+### Why not just a pandas script
+
+A throwaway script is faster for a throwaway job. The difference shows up on the second run, the
+second person, and six months later: the cleaning recipe lives in YAML instead of drifting across
+scripts, every run writes an auditable manifest, and `chunksize` mode reproduces single-pass results
+bit-for-bit (asserted in tests). The trade-off is real — for a one-off 50-line analysis, plain pandas
+is the better tool.
+
+### Install & quick start
 
 ```bash
-pip install -e ".[dev]"      # extras: .[parquet] .[docs]
+git clone https://github.com/wwweeerrr123/scidata-pipeline.git
+cd scidata-pipeline
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+scidata demo                                        # or: python -m scidata_pipeline demo
 ```
 
-### Quick start
+Generate reproducible sample data: `python examples/synthetic_data.py --rows 20000 --out demo_raw.csv --seed 7`
 
-```bash
-python src/run_batch.py --config configs/demo.yaml   # legacy entry point, behaviour unchanged
-scidata demo                                         # modern subcommand with report + manifest
+> `pip install scidata-pipeline` does **not** work yet — the package is not on PyPI. Use
+> `pip install -e .` or `pip install "scidata-pipeline @ git+https://github.com/wwweeerrr123/scidata-pipeline"`.
+
+### Real output (Windows 11 / Python 3.13 / pandas 2.3.3)
+
+```text
+> scidata demo
+[1/4] 读取原始数据: sample_raw.csv (30 行, 4 列)
+[info] 质量规则全部通过
+[2/4] 清洗完成: 填充缺失 1 个, 截断异常 1 个
+[3/4] 指标汇总完成: 样本数 30
+[4/4] 结果已保存: ...\scidata-demo\cleaned.csv | ...\scidata-demo\summary.json
 ```
 
-Expected console output: 30 rows in, 1 missing value filled, 1 outlier clipped, 30 samples out.
+30 rows in, 1 missing value filled, 1 outlier clipped, 30 samples out, mean 100.6625, std 1.5768.
+These numbers are asserted on Ubuntu / Windows / macOS × Python 3.9–3.13 in CI.
+
+### When it fits, when it doesn't
+
+Fits: simulation/experiment logs from dozens to millions of rows (CSV, JSONL, Parquet), metrics that
+end up in a paper or report, multi-batch runs that need one consistent recipe, results others must
+reproduce.
+
+Doesn't fit: unbounded streaming data (chunked mode still holds numeric columns in memory — not
+O(1)), time-series modelling or ML (no models here), warehouse-resident data (compute in SQL), or
+pure distribution plotting (use pandas-profiling / seaborn).
 
 ### CLI
 
@@ -203,12 +322,13 @@ Expected console output: 30 rows in, 1 missing value filled, 1 outlier clipped, 
 | Formats | `csv` `jsonl`/`ndjson`/`json` `parquet` | inferred from suffix |
 | Chunked read | `chunksize`, two-pass with global fill values and global bounds | off |
 
-Formal definitions: [docs/cleaning-math.md](docs/cleaning-math.md).
+Formal definitions: [docs/cleaning-math.md](docs/cleaning-math.md) ·
+Side-by-side comparison with pandas scripts and other tools: [docs/comparison.md](docs/comparison.md).
 
 ### Quality gates
 
-71 unit tests, `ruff` clean, `mypy` clean, 91% statement coverage locally, CI on
-Ubuntu 24.04 / Windows / macOS × Python 3.9–3.13, plus CodeQL, `python -m build`, and a
+74 unit tests, `ruff` clean, `mypy` clean across 17 files, 91% statement coverage measured locally,
+CI on Ubuntu 24.04 / Windows / macOS × Python 3.9–3.13 plus CodeQL, `python -m build`, and a
 wheel-install smoke test of the console script.
 
 ### Citation
@@ -219,7 +339,7 @@ wheel-install smoke test of the console script.
   title   = {SciData-Pipeline: A Lightweight Data Cleaning and Batch Metrics Pipeline
              for Simulation/Experiment Logs},
   year    = {2026},
-  version = {1.0.0},
+  version = {1.0.1},
   license = {MIT},
   url     = {https://github.com/wwweeerrr123/scidata-pipeline}
 }
@@ -245,6 +365,7 @@ security reports privately through [advisories](https://github.com/wwweeerrr123/
 
 文档站：[https://wwweeerrr123.github.io/scidata-pipeline/](https://wwweeerrr123.github.io/scidata-pipeline/)（本地预览 `mkdocs serve`）·
 讨论区：[Discussions](https://github.com/wwweeerrr123/scidata-pipeline/discussions) ·
+对比说明：[docs/comparison.md](docs/comparison.md) ·
 架构：[docs/architecture.md](docs/architecture.md) ·
 复现指南：[docs/reproducibility.md](docs/reproducibility.md) ·
 FAQ：[docs/faq.md](docs/faq.md) ·
