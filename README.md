@@ -1,5 +1,10 @@
 # SciData-Pipeline
 
+[![CI](https://github.com/wwweeerrr123/scidata-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/wwweeerrr123/scidata-pipeline/actions/workflows/ci.yml)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/wwweeerrr123/scidata-pipeline?label=release)](https://github.com/wwweeerrr123/scidata-pipeline/releases)
+
 一个用于**科研仿真 / 实验原始日志**的轻量数据处理脚本集：把采集下来的 CSV 日志做数值化、
 缺失值填充、异常值截断，再批量汇总成一份可直接写进报告的 JSON 指标。
 
@@ -68,6 +73,11 @@ scidata-pipeline/
 ├── README.md
 ├── requirements.txt
 ├── .gitignore
+├── LICENSE                    # MIT
+├── CITATION.cff               # 引用元数据（CFF 1.2.0）
+├── .github/
+│   └── workflows/
+│       └── ci.yml             # CI：Python 3.9 / 3.11 / 3.13 跑测试与 demo
 ├── configs/
 │   └── demo.yaml              # 演示配置：输入输出、目标列、IQR 系数
 ├── src/
@@ -157,6 +167,35 @@ python -m unittest discover -s tests -v
    `9999.0` 已被截断到 IQR 上界。
 
 换自己的数据：复制 `configs/demo.yaml`，改 `input` 和列名即可，代码无需改动。
+
+## 引用 / Citation
+
+如果这个脚本在你的论文、课程报告或项目文档里帮你处理过数据，可以按下面任一方式引用。
+机器可读的元数据在 [CITATION.cff](CITATION.cff)，GitHub 侧边栏会据此显示 "Cite this repository"。
+
+BibTeX：
+
+```bibtex
+@software{fei2026scidata,
+  author       = {Fei, Qingfeng and {费清风}},
+  title        = {SciData-Pipeline: A Lightweight Data Cleaning and Batch
+                  Metrics Pipeline for Simulation/Experiment Logs},
+  year         = {2026},
+  version      = {0.2.0},
+  license      = {MIT},
+  url          = {https://github.com/wwweeerrr123/scidata-pipeline}
+}
+```
+
+纯文本：
+
+> 费清风 (Fei Qingfeng). SciData-Pipeline: A Lightweight Data Cleaning and Batch Metrics
+> Pipeline for Simulation/Experiment Logs (v0.2.0). 2026.
+> https://github.com/wwweeerrr123/scidata-pipeline
+
+## 许可
+
+本项目采用 [MIT License](LICENSE)，Copyright (c) 2026 费清风 (Fei Qingfeng)。
 
 ## 已知局限
 
