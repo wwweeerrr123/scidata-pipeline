@@ -23,5 +23,10 @@ id_columns:
 # IQR 截断系数：下界 Q1 - k*IQR，上界 Q3 + k*IQR
 iqr_k: 1.5
 
+# 异常值策略（v0.3.0 新增）：iqr | mad
+# iqr 用上面的 iqr_k；mad 用下面的 mad_k（默认 3.0，约等于 3 倍标准差）
+outlier_method: iqr
+mad_k: 3.0
+
 # 缺失值填充策略：median | mean
 fill_strategy: median
