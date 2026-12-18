@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: test (Python ${{ matrix.python-version }})
+    # 固定 24.04：ubuntu-latest 已指向 26.04，而 setup-python 仍无 3.9 在该镜像上的构建
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.13"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Run demo pipeline
+        run: python src/run_batch.py --config configs/demo.yaml
+
+      - name: Verify audit output
+        run: |
+          python -c "import json; d = json.load(open('examples/summary.json', encoding='utf-8')); assert d['samples'] == 30, d['samples']; assert d['cleaning']['filled']['value'] == 1, d['cleaning']['filled']; assert d['cleaning']['clip']['value']['clipped'] == 1, d['cleaning']['clip']; print('audit ok: samples=%d filled=%d clipped=%d' % (d['samples'], d['cleaning']['filled']['value'], d['cleaning']['clip']['value']['clipped']))"
