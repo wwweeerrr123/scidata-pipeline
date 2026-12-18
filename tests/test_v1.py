@@ -520,3 +520,49 @@ if __name__ == "__main__":
     unittest.main()
 
 
+
+class ConsoleCompatTestCase(unittest.TestCase):
+    """Windows 非 UTF-8 控制台下，打印中文不能把流程打挂（CI 上真实踩过）。"""
+
+    def test_safe_print_falls_back_on_encoding_error(self):
+        import io
+
+        from scidata_pipeline.console import safe_print
+
+        class NarrowStream(io.StringIO):
+            encoding = "cp1252"
+
+            def write(self, text):  # 模拟 charmap 编码失败
+                text.encode("cp1252")
+                return super().write(text)
+
+        buffer = NarrowStream()
+        safe_print("填充缺失 1 个", file=buffer)  # 不应抛异常
+        self.assertTrue(buffer.getvalue())
+
+    def test_ensure_utf8_streams_switches_encoding(self):
+        import io
+
+        from scidata_pipeline.console import ensure_utf8_streams
+
+        fake = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        original_out, original_err = sys.stdout, sys.stderr
+        try:
+            sys.stdout = fake
+            sys.stderr = fake
+            ensure_utf8_streams()
+            self.assertEqual(sys.stdout.encoding.lower(), "utf-8")
+        finally:
+            sys.stdout, sys.stderr = original_out, original_err
+
+    def test_ensure_utf8_streams_tolerates_plain_stream(self):
+        import io
+
+        from scidata_pipeline.console import ensure_utf8_streams
+
+        original_out = sys.stdout
+        try:
+            sys.stdout = io.StringIO()  # 没有 reconfigure 的对象
+            ensure_utf8_streams()       # 不应抛异常
+        finally:
+            sys.stdout = original_out

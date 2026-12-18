@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import __version__
+from .console import ensure_utf8_streams, safe_print
 from .config import load_config
 from .io import read_table
 from .manifest import runtime_info
@@ -254,17 +255,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    ensure_utf8_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
     except (FileNotFoundError, KeyError, ValueError, ImportError) as exc:
-        print(f"[error] {exc}", file=sys.stderr)
+        safe_print(f"[error] {exc}", file=sys.stderr)
         return 1
 
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())
+
 
 
 

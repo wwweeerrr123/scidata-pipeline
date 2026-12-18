@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 import pandas as pd
 
 from .cleaning import clean_dataframe, clip_outliers, fill_missing, resolve_bounds
+from .console import safe_print
 from .config import load_config, PipelineConfig
 from .io import read_table, write_json, write_table
 from .manifest import build_manifest
@@ -69,7 +70,7 @@ def run(
     write_cleaned: bool = True,
 ) -> Dict[str, Any]:
     """执行一次完整流程，返回 {summary, manifest, paths}。"""
-    say: Printer = printer or (lambda msg: print(msg) if not quiet else None)
+    say: Printer = printer or (lambda msg: safe_print(msg) if not quiet else None)
     cfg = load_config(config_path)
     if cfg.unknown_keys:
         say(f"[warn] 配置中有未识别字段（忽略）: {', '.join(cfg.unknown_keys)}")
@@ -365,6 +366,7 @@ def _validate(cfg: PipelineConfig, df: pd.DataFrame, say: Printer) -> None:
         if not quality["ok"]:
             raise ValueError("质量规则未通过: " + "; ".join(quality["failures"]))
         say("[info] 质量规则全部通过")
+
 
 
 

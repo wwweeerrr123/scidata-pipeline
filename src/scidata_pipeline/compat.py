@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .config import PROJECT_ROOT
+from .console import ensure_utf8_streams, safe_print
 from .pipeline import run as _run_pipeline
 
 SRC_DIR = PROJECT_ROOT / "src"
@@ -48,6 +49,7 @@ def run(config_path: Path) -> Dict[str, Any]:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    ensure_utf8_streams()
     args = parse_args(argv)
     config_path = Path(args.config).expanduser()
     if not config_path.is_absolute():
@@ -55,6 +57,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         run(config_path)
     except Exception as exc:  # 旧行为：统一提示，不抛长堆栈
-        print(f"[error] 运行失败: {exc}", file=sys.stderr)
+        safe_print(f"[error] 运行失败: {exc}", file=sys.stderr)
         return 1
     return 0
