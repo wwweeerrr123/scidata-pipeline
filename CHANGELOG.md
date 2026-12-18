@@ -1,0 +1,68 @@
+# Changelog
+
+本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+（暂无计划中的破坏性变更，见 [ROADMAP.md](ROADMAP.md)）
+
+## [1.0.0] - 2026-12-18
+
+### Added
+
+- **src-layout 包化**：实现迁到 `src/scidata_pipeline/`，`src/clean.py`、`src/metrics.py`、
+  `src/run_batch.py` 保留为 re-export 薄壳，旧命令与旧 API 继续可用
+- **CLI 子命令**：`demo` `clean` `summarize` `validate` `report` `benchmark` `version`；
+  `scidata` console script 与 `python -m scidata_pipeline` 等价
+- **填充策略**：`ffill` `bfill` `constant`（原有 `median` `mean`），支持按列指定
+- **异常策略**：`mad` `zscore` `percentile`（原有 `iqr`），新增 `outlier_chain` 多策略取交集
+- **多格式 IO**：CSV / JSONL / NDJSON / JSON / Parquet（Parquet 需 `.[parquet]`）
+- **分块读取**：`chunksize` 两遍扫描，全局填充值 + 全局边界，结果与单遍严格一致
+- **schema 与质量规则**：必需列、数值可解析性、`min_rows`、`max_missing_ratio`、`value_range`、`unique`
+- **审计 manifest**：输入 SHA256、配置快照、git commit/dirty、运行环境、UTC 时间戳
+- **报告**：Markdown 与 HTML（HTML 做转义），新增 `output_report` / `output_html` / `output_manifest`
+- **插件机制**：`register_fill` / `register_outlier` / `load_plugins`，附示例自定义方法
+- **测试**：15 → 71 个用例，覆盖策略矩阵、分块一致性、报告、CLI、错误输入、边界值
+- **工程**：ruff + mypy 通过、coverage 报告、`python -m build` 构建验证、
+  CI 矩阵（Ubuntu 24.04 / Windows / macOS × Python 3.9–3.13）、CodeQL、Dependabot、pre-commit
+- **文档**：MkDocs Material 站点（快速开始 / 配置 / 清洗口径数学定义 / API / CLI / 架构 / 数据字典 /
+  FAQ / 迁移 / 排错 / 性能 / 复现实验），原创 SVG logo 与架构图
+- **可运行示例**：合成数据生成器、端到端脚本、基准脚本与实测结果表、失败案例
+- **容器**：`Dockerfile` 与 `.devcontainer/devcontainer.json`
+
+### Changed
+
+- `outlier_chain` 语义由"按顺序级联截断"改为"各策略区间取交集"，结果不再依赖列出顺序
+- `clean_dataframe` 新增 `bounds` 参数；报告新增 `bounds_scope`、`methods` 字段
+- `clip[col].clipped` 现在统计"最终区间外的样本数"，不再是把每步计数相加
+- `pyproject.toml` 升到 1.0.0，新增 extras `dev` / `docs` / `parquet` 与 `scidata` 入口
+- `license` 字段改为 SPDX 标识 `MIT` + `license-files`，去掉已弃用的 License 分类器
+- 未知配置字段不再报错，收进 `config.unknown_keys` 并在 CLI 提示
+
+### Fixed
+
+- 分块模式与单遍结果不一致（原先按块算填充值与边界，结果随 `chunksize` 漂移）
+- 旧测试 `test_unknown_method_raises` 用 `zscore` 当非法策略名（v1.0 起 zscore 合法），改用 `not_a_strategy`
+- `zscore` 在小样本 + 单极端值下不截断的行为被测试与文档明确记录（不是修成"能截"，而是说清楚局限）
+
+## [0.3.0] - 2026-12-17
+
+### Added
+
+- MAD 异常值策略（`outlier_method: mad`），默认仍为 `iqr`，旧配置兼容
+- `pyproject.toml` 基础打包与 `scidata-pipeline` 命令行入口
+- 测试扩充（含 MAD 口径、CLI 层用例）
+
+## [0.2.0] - 2026-12-17
+
+### Added
+
+- MIT LICENSE、CITATION.cff（CFF 1.2.0）
+- GitHub Actions CI、README 徽章与引用章节
+
+## [0.1.0] - 2026-12-17
+
+### Added
+
+- 首个可用版本：数值化 / 中位数填充 / IQR 截断 / 批量指标汇总 / 配置驱动 CLI

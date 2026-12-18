@@ -1,0 +1,14 @@
+# 故意写错的配置：schema.required 里要一个不存在的列
+input: examples/sample_raw.csv
+value_columns: [value]
+cost_column: cost_ms
+id_columns: [sim_id]
+output_cleaned: /tmp/failing_cleaned.csv
+output_summary: /tmp/failing_summary.json
+
+schema:
+  required: [sim_id, step, value, cost_ms, does_not_exist]
+quality:
+  min_rows: 10
+  value_range:
+    value: [0, 100]

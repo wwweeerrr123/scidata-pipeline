@@ -1,21 +1,25 @@
 cff-version: 1.2.0
-message: "If you use SciData-Pipeline in your work, please cite it as below."
+message: "If you use SciData-Pipeline in your research, please cite it as below."
 title: "SciData-Pipeline: A Lightweight Data Cleaning and Batch Metrics Pipeline for Simulation/Experiment Logs"
 abstract: >-
-  A small Python pipeline for cleaning raw simulation and experiment logs
-  (numeric coercion, median imputation, IQR clipping) and aggregating batch
-  metrics into a JSON summary with traceable cleaning audit fields.
+  A lightweight, reproducible cleaning and batch-metrics toolkit for simulation and
+  experiment logs: numeric coercion, configurable missing-value filling, robust outlier
+  clipping (IQR / MAD / z-score / percentile), streaming summary and an auditable
+  manifest with input SHA256, config snapshot and git commit.
+type: software
 authors:
-  - family-names: "Fei"
-    given-names: "Qingfeng"
-    alias: "费清风"
-version: 0.3.0
+  - family-names: Fei
+    given-names: Qingfeng
+    alias: 费清风
+version: 1.0.0
 date-released: 2026-12-18
 license: MIT
 repository-code: "https://github.com/wwweeerrr123/scidata-pipeline"
+url: "https://github.com/wwweeerrr123/scidata-pipeline"
 keywords:
   - data cleaning
-  - batch metrics
-  - simulation logs
+  - data quality
   - reproducibility
+  - simulation logs
+  - scientific computing
   - pandas

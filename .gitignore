@@ -19,3 +19,27 @@ examples/summary.json
 .vscode/
 .DS_Store
 Thumbs.db
+# 覆盖率 / 类型检查缓存
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.pytest_cache/
+
+# 文档站构建产物
+site/
+
+# 基准与示例运行明细（可重新生成）
+examples/benchmark_results.json
+examples/report.md
+examples/report.html
+examples/manifest.json
+scidata-demo/
+out/
+
+# 本地密钥（永不入库）
+*.pem
+*.key
+.env
+.env.*
