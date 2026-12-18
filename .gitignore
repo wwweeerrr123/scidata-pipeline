@@ -43,3 +43,6 @@ out/
 *.key
 .env
 .env.*
+
+# 运行时生成的报告（demo 默认输出到当前目录）
+/report.md
