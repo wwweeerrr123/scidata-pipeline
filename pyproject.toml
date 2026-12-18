@@ -1,0 +1,60 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scidata-pipeline"
+version = "0.3.0"
+description = "Lightweight cleaning and batch metrics aggregation for simulation / experiment logs"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "费清风 (Fei Qingfeng)" }]
+keywords = [
+    "data cleaning",
+    "batch metrics",
+    "simulation logs",
+    "reproducibility",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.13",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = [
+    "pandas>=2.0,<3.0",
+    "numpy>=1.23,<3.0",
+    "PyYAML>=6.0,<7.0",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.6"]
+
+[project.scripts]
+scidata-pipeline = "run_batch:main"
+
+[project.urls]
+Homepage = "https://github.com/wwweeerrr123/scidata-pipeline"
+Repository = "https://github.com/wwweeerrr123/scidata-pipeline"
+Issues = "https://github.com/wwweeerrr123/scidata-pipeline/issues"
+
+# 源码仍保持 src/ 下的扁平模块布局（脚本级项目，不做重命名式重构），
+# 因此这里显式声明三个顶层模块，装成 wheel 后 `import clean` 可直接用。
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = ["clean", "metrics", "run_batch"]
+
+[tool.ruff]
+# 只开最基础的两组规则：E（pycodestyle 错误）+ F（pyflakes 未定义名/未使用导入）。
+# 行宽放宽到 100，避免为了 CI 把已有中文注释强行折行。
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F"]
+ignore = ["E501"]

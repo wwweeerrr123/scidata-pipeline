@@ -4,6 +4,12 @@ __pycache__/
 .venv/
 venv/
 
+# 打包产物
+build/
+dist/
+*.egg-info/
+.ruff_cache/
+
 # 批量运行产生的示例输出（可随时重新生成）
 examples/cleaned.csv
 examples/summary.json
