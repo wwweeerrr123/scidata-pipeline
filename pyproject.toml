@@ -31,6 +31,7 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering",
     "Environment :: Console",
+    "Typing :: Typed",
 ]
 dependencies = [
     "pandas>=2.0,<3.0",
@@ -87,6 +88,8 @@ select = ["E", "F", "I", "B", "C4", "RUF"]
 ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]
+# 目标版本写 3.10 而不是包声明的最低 3.9：mypy 2.x 已不支持 --python-version 3.9。
+# 真正的 3.9 兼容性由 CI 里 Python 3.9 的 test job 保证。
 python_version = "3.10"
 ignore_missing_imports = true
 warn_unused_ignores = true
@@ -113,5 +116,3 @@ exclude_lines = [
     "if __name__ == .__main__.:",
     "raise NotImplementedError",
 ]
-
-
