@@ -46,3 +46,9 @@ out/
 
 # 运行时生成的报告（demo 默认输出到当前目录）
 /report.md
+
+# DSH 插件（dsh-plugin）构建/测试产物与临时派生配置
+dsh-plugin/node_modules/
+dsh-plugin/lib/
+dsh-plugin/coverage/
+.dsh-scidata-*.yaml

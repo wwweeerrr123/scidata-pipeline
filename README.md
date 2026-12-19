@@ -79,6 +79,29 @@ scidata report --config my.yaml       # 生成 Markdown / HTML 报告
 > 可用的是 `pip install -e .`（源码可编辑安装）或 `pip install "scidata-pipeline @ git+https://github.com/wwweeerrr123/scidata-pipeline"`。
 > 打包元数据与 `python -m build` 已验证，发不发 PyPI 由维护者决定，不在这里假装已发布。
 
+## DSH 插件（可选适配层）
+
+`dsh-plugin/` 是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。
+
+- 插件包名 `dsh-scidata-plugin`，提供 `scidata_demo`、`scidata_run`、`scidata_validate` 三个工具，参数使用 DSH 的 `ParameterSchemaSpec`，输出为统一的严格 JSON 对象并渲染为文本块。
+- `execute` 用异步 `child_process.spawn`（无 `spawnSync`、无 shell 字符串拼接）调用 Python，转发 `exec.signal`，支持可配置超时（默认 60s）、捕获 `stderr`、原样映射退出码，并在插件卸载时清理子进程。
+- `v1.0.3` 没有 `run` 子命令：`scidata_run` 会先尝试 `run`，再回退到现有 `clean --config`；`validate` 在 CLI 不可用时只做显式标记的存在性检查，不等价于完整校验；`demo` 的 Python 包不可用时回退到 `src/run_batch.py --config`。参数覆盖会生成临时派生 YAML，不改源配置。
+- 路径安全：`workdir` / `configPath` 经词法 + realpath 校验，必须位于 `projectRoot` 内；YAML 内容里引用的输入/输出路径仍由 Python 按其原有规则解析，插件不提供 Python 沙箱，详见 [dsh-plugin/README.md](dsh-plugin/README.md)。
+
+```bash
+# 构建与测试（在 dsh-plugin 目录）
+pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run build && pnpm test
+
+# 仅静态检查 patch 被 DSH 组合器识别（不加载 JS）
+dsh --profile web --patch ./dsh-plugin/cordis.patch.yml --dump-config
+
+# 本地 profile 安装/启用（在具备 DSH profile 的环境；真实工具激活需将包安装到该 profile）
+dsh plugin --profile <你的profile> add <dsh-plugin 的绝对或相对路径>
+dsh --profile <你的profile> --patch ./dsh-plugin/cordis.patch.yml
+```
+
+DSH Desktop 可在 **Plugins → Add plugin** 选择本地的 `dsh-plugin` 目录安装启用。插件目录结构、配置项、工具参数示例、常见错误（`SPAWN_EPERM`、CLI 不存在、超时等）与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)。本次适配未执行 `npm pack` 或发布。
+
 ## 真实输出（本机 Windows 11 / Python 3.13 / pandas 2.3.3 实跑）
 
 ```text
