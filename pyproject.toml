@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scidata-pipeline"
-version = "1.0.2"
+version = "1.0.3"
 description = "Lightweight, reproducible cleaning and batch metrics toolkit for simulation / experiment logs"
 readme = "README.md"
 requires-python = ">=3.9"

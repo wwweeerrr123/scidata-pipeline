@@ -71,8 +71,8 @@ def write_config(tmp_dir: Path, frame: pd.DataFrame, **overrides) -> Path:
 
 
 class PackageApiTestCase(unittest.TestCase):
-    def test_version_is_1_0_2(self):
-        self.assertEqual(pkg_version, "1.0.2")
+    def test_version_is_1_0_3(self):
+        self.assertEqual(pkg_version, "1.0.3")
 
     def test_public_api_surface(self):
         pkg = sys.modules["scidata_pipeline"]
@@ -378,7 +378,7 @@ class PipelineTestCase(unittest.TestCase):
             manifest = result["manifest"]
             for key in ("tool", "version", "generated_at", "inputs", "config", "git", "runtime", "cleaning"):
                 self.assertIn(key, manifest)
-            self.assertEqual(manifest["version"], "1.0.2")
+            self.assertEqual(manifest["version"], "1.0.3")
             raw = tmp_dir / "raw.csv"
             self.assertEqual(manifest["inputs"][0]["sha256"], sha256_file(raw))
             self.assertEqual(manifest["inputs"][0]["bytes"], raw.stat().st_size)

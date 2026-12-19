@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-19
+
+文档与工程卫生补丁版。**清洗/统计口径零改动**，`summary.json` / `manifest.json` 字段不变
+（只有 `manifest.version` 从 `1.0.2` 变成 `1.0.3`），1.0.0–1.0.2 的配置文件与产物继续可用。
+
 ### Docs
 
 - FAQ 每条问题改成独立二级标题，`docs/troubleshooting.md` 里原本指向不存在锚点的跳转现在能落到具体问题
@@ -23,6 +28,9 @@
   删除 4 处失效的 `# type: ignore`
 - 刻意不启用 pyupgrade（`UP`）：`X | None`、`list[str]` 在 Python 3.9 上需要 `from __future__`
   才安全，现在改是 170+ 处纯风格改动，收益不抵风险
+- 打包元数据补 `Typing :: Typed` 分类器（包里本来就带 `py.typed`，之前元数据看不出来），
+  并在 `pyproject.toml` 注明 mypy 目标写 3.10 的原因（mypy 2.x 不再支持 `--python-version 3.9`，
+  3.9 兼容性由 CI 的 py3.9 job 保证）
 
 ## [1.0.2] - 2026-12-19
 
