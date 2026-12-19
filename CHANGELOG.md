@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### Docs
+
+- FAQ 每条问题改成独立二级标题，`docs/troubleshooting.md` 里原本指向不存在锚点的跳转现在能落到具体问题
+- 修掉 FAQ 里两个在文档站上会 404 的链接（`../CITATION.cff`、`../ROADMAP.md` 改为 GitHub 绝对地址）
+- 文档站开启 `mkdocs.yml` 的 `strict: true`：内部链接或页面缺失会直接把构建打红，而不是静默上线
+
 ### Changed
 
 - 静态检查收紧：ruff 规则集从 `E,F` 扩到 `E,F,I,B,C4,RUF`（忽略中文全角标点相关的
