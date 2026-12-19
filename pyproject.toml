@@ -103,6 +103,8 @@ branch = false
 
 [tool.coverage.report]
 skip_empty = true
+# 覆盖率下限：低于 85% 直接失败（CI 同样用 --fail-under=85）
+fail_under = 85
 exclude_lines = [
     "pragma: no cover",
     "if __name__ == .__main__.:",

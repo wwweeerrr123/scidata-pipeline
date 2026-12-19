@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- 覆盖率下限门禁：`coverage report --fail-under=85`（当前 91%），本地 `pyproject.toml` 与 CI 同步生效
+- `.gitattributes`：统一 `eol=lf` 并把图片/压缩包标记为 binary，避免 Windows 检出后出现整文件 diff
+
 ### Fixed
 
 - 消除两处循环导入（`registry` ↔ `cleaning`、`cleaning` ← `registry` 的运行期反向 import）：
