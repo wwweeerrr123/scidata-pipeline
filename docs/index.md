@@ -3,7 +3,7 @@
 **Scientific data cleaning for simulation logs — reproducible, auditable, pandas-based.**
 面向科研仿真 / 实验日志的清洗与批量评测工具链：一份 YAML，一条命令，一份能被评审复现的指标。
 
-当前版本 1.0.2 · Python 3.9+ · 依赖仅 `pandas` / `numpy` / `PyYAML` · MIT
+当前版本 1.0.3 · Python 3.9+ · 依赖仅 `pandas` / `numpy` / `PyYAML` · MIT
 
 > **关键词**：scientific data cleaning · simulation logs · reproducible research ·
 > pandas pipeline · research data quality · batch metrics · audit manifest

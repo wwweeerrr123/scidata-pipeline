@@ -119,7 +119,7 @@ scidata report --config my.yaml       # 生成 Markdown / HTML 报告
   },
   "manifest": {
     "tool": "scidata-pipeline",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "inputs": [{"name": "sample_raw.csv", "sha256": "612be6eb14afecf2b7d3986c69c883ad249899cb6fd7d7cdbdde71397b914948"}],
     "git": {"commit": "<运行时的 commit>"},
     "runtime": {"python": "3.13.16", "pandas": "2.3.3", "platform": "Windows-11-10.0.26200-SP0"}
@@ -226,7 +226,7 @@ Dependabot、pre-commit 与"装完 wheel 再跑 console script"的 smoke。
   title        = {SciData-Pipeline: A Lightweight Data Cleaning and Batch
                   Metrics Pipeline for Simulation/Experiment Logs},
   year         = {2026},
-  version      = {1.0.2},
+  version      = {1.0.3},
   license      = {MIT},
   url          = {https://github.com/wwweeerrr123/scidata-pipeline}
 }
@@ -363,7 +363,7 @@ wheel-install smoke test of the console script.
   title   = {SciData-Pipeline: A Lightweight Data Cleaning and Batch Metrics Pipeline
              for Simulation/Experiment Logs},
   year    = {2026},
-  version = {1.0.2},
+  version = {1.0.3},
   license = {MIT},
   url     = {https://github.com/wwweeerrr123/scidata-pipeline}
 }

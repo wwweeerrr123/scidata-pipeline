@@ -18,8 +18,8 @@ pip install -e ".[dev]"
 ### 2. 从本地构建的 wheel 装
 
 ```bash
-python -m build                       # 产出 dist/scidata_pipeline-1.0.2-py3-none-any.whl
-pip install dist/scidata_pipeline-1.0.2-py3-none-any.whl
+python -m build                       # 产出 dist/scidata_pipeline-1.0.3-py3-none-any.whl
+pip install dist/scidata_pipeline-1.0.3-py3-none-any.whl
 scidata version
 ```
 
