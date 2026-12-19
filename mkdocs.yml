@@ -70,4 +70,4 @@ nav:
   - 故障排查: troubleshooting.md
   - FAQ: faq.md
 
-strict: false
+strict: true
