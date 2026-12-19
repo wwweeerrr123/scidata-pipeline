@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# 测试只需要读代码：显式收窄默认 GITHUB_TOKEN 权限，避免第三方 action 拿到写权限
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
