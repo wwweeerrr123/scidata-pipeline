@@ -86,6 +86,6 @@
   <path class="flow2" d="M330 400 H270 V380" transform="translate(0,0)"/>
   <path class="flow2" d="M560 400 H600 V404 H300 V464 H270"/>
 
-  <text x="700" y="470" class="ts">v1.0.1 · MIT · 74 tests · CI: 3 OS × Python 3.9–3.13</text>
+  <text x="700" y="470" class="ts">v1.0.2 · MIT · 74 tests · CI: 3 OS × Python 3.9–3.13</text>
   <text x="700" y="492" class="ts">无外部服务依赖，manifest 记录输入 SHA256 与 git commit</text>
 </svg>

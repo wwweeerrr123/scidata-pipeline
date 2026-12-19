@@ -1,4 +1,4 @@
-"""SciData-Pipeline v1.0.1 —— 科研仿真/实验日志的清洗与批量指标汇总。
+"""SciData-Pipeline v1.0.2 —— 科研仿真/实验日志的清洗与批量指标汇总。
 
 对外公开的 API 只有下面这些，其余模块（io/schema/manifest/report）属于内部实现，
 升级时可能调整，不需要在调用方暴露。
@@ -22,7 +22,7 @@ from .metrics import StreamingAggregator, column_stats, summarize
 from .pipeline import run
 from .registry import register_fill, register_outlier
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 __author__ = "费清风 (Fei Qingfeng)"
 
 __all__ = [

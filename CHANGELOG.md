@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+（暂无）
+
+## [1.0.2] - 2026-12-19
+
+安全与质量收尾版本。**没有改动任何清洗/统计口径**，1.0.0 / 1.0.1 的配置与产物完全兼容。
+
 ### Added
 
 - 覆盖率下限门禁：`coverage report --fail-under=85`（当前 91%），本地 `pyproject.toml` 与 CI 同步生效
@@ -19,6 +25,7 @@
 - `tests/test_v1.py` 同一模块既 `import scidata_pipeline` 又 `from scidata_pipeline import ...`
   的重复导入（对应 CodeQL `py/import-and-import-from` 告警）
 - `.github/workflows/ci.yml` 补 `permissions: contents: read`，把 `GITHUB_TOKEN` 收窄到只读
+- 版本号 `1.0.1` → `1.0.2`（`pyproject.toml`、`__version__`、`CITATION.cff`、README 引用块与示例产物、文档站页脚、manifest 断言同步）
 
 （暂无计划中的破坏性变更，见 [ROADMAP.md](ROADMAP.md)）
 
