@@ -8,4 +8,4 @@ from __future__ import annotations
 
 from scidata_pipeline.metrics import StreamingAggregator, column_stats, summarize
 
-__all__ = ["summarize", "column_stats", "StreamingAggregator"]
+__all__ = ["StreamingAggregator", "column_stats", "summarize"]

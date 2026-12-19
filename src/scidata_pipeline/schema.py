@@ -38,7 +38,7 @@ def validate_schema(
 
     return {
         "ok": not errors,
-        "rows": int(len(df)),
+        "rows": len(df),
         "columns": list(df.columns),
         "missing_columns": missing,
         "unparsable": unparsable,
@@ -65,7 +65,7 @@ def validate_quality(
     min_rows = rules.get("min_rows")
     if min_rows is not None and len(df) < int(min_rows):
         failures.append(f"行数 {len(df)} 少于要求的最小行数 {min_rows}")
-    details["rows"] = int(len(df))
+    details["rows"] = len(df)
 
     max_ratio = rules.get("max_missing_ratio")
     if max_ratio is not None:

@@ -14,8 +14,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
 import pandas as pd
 
 from .cleaning import clean_dataframe, clip_outliers, fill_missing, resolve_bounds
+from .config import PipelineConfig, load_config
 from .console import safe_print
-from .config import load_config, PipelineConfig
 from .io import read_table, write_json, write_table
 from .manifest import build_manifest
 from .metrics import StreamingAggregator, summarize
@@ -170,7 +170,7 @@ def _run_full(
 
 
 def _numeric_columns(cfg: PipelineConfig) -> List[str]:
-    cols: List[str] = [c for c in cfg.value_columns]
+    cols: List[str] = list(cfg.value_columns)
     if cfg.cost_column and cfg.cost_column not in cols:
         cols.append(cfg.cost_column)
     return cols
@@ -192,8 +192,8 @@ def _first_pass(
     cols = _numeric_columns(cfg)
     collected: Dict[str, List[pd.Series]] = {col: [] for col in cols}
     rows = 0
-    for chunk in read_table(input_path, chunksize=cfg.chunksize):  # type: ignore[union-attr]
-        rows += int(len(chunk))
+    for chunk in read_table(input_path, chunksize=cfg.chunksize):
+        rows += len(chunk)
         for col in cols:
             if col in chunk.columns:
                 collected[col].append(pd.to_numeric(chunk[col], errors="coerce"))
@@ -245,7 +245,7 @@ def _run_chunked(
     rows_in = 0
     rows_out = 0
     filled_total = 0
-    filled_by_col: Dict[str, int] = {col: 0 for col in cfg.value_columns}
+    filled_by_col: Dict[str, int] = dict.fromkeys(cfg.value_columns, 0)
     clipped_total = 0
     clip_report: Dict[str, Any] = _empty_clip_report()
     first_chunk = True
@@ -258,7 +258,7 @@ def _run_chunked(
     pre_existing = cleaned_path.exists()
 
     # --- 第二遍：套用全局填充列 -> 用全局边界截断 -> 写出 + 流式汇总 ---
-    for chunk in read_table(input_path, chunksize=cfg.chunksize):  # type: ignore[union-attr]
+    for chunk in read_table(input_path, chunksize=cfg.chunksize):
         if first_chunk:
             columns = chunk.shape[1]
             say(f"[1/4] 读取原始数据: {input_path.name} (分块 {cfg.chunksize} 行/块, {columns} 列)")
@@ -266,7 +266,7 @@ def _run_chunked(
             _validate(cfg, chunk, say)
             validated = True
 
-        rows_in += int(len(chunk))
+        rows_in += len(chunk)
         stop = offset + len(chunk)
 
         # 缺失个数要在赋值前统计（赋值后就是填充好了的值）
@@ -293,7 +293,7 @@ def _run_chunked(
             bounds=bounds,
         )
         offset = stop
-        rows_out += int(len(cleaned_chunk))
+        rows_out += len(cleaned_chunk)
         filled_total += sum(chunk_filled.values())
         clipped_total += sum(int(item["clipped"]) for item in clip.values())
         _merge_clip(clip_report, clip)

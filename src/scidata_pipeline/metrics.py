@@ -139,7 +139,7 @@ class StreamingAggregator:
         st["max"] = max(st["max"], float(numeric.max()))
 
     def update(self, df: pd.DataFrame) -> "StreamingAggregator":
-        self._samples += int(len(df))
+        self._samples += len(df)
         for col in self.value_columns:
             if col in df.columns:
                 self._acc(col, df[col])
@@ -180,7 +180,7 @@ class StreamingAggregator:
 
         groups: Optional[Dict[str, object]] = None
         if self.id_columns and self._ids:
-            groups = {"id_columns": self.id_columns, "unique_sim_id": int(len(self._ids))}
+            groups = {"id_columns": self.id_columns, "unique_sim_id": len(self._ids)}
 
         cost: Optional[Dict[str, float]] = None
         if self.cost_column and self.cost_column in self._stats:

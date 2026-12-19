@@ -18,7 +18,7 @@ from .pipeline import run as _run_pipeline
 
 SRC_DIR = PROJECT_ROOT / "src"
 
-__all__ = ["PROJECT_ROOT", "SRC_DIR", "parse_args", "load_config", "resolve_path", "run", "main"]
+__all__ = ["PROJECT_ROOT", "SRC_DIR", "load_config", "main", "parse_args", "resolve_path", "run"]
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
