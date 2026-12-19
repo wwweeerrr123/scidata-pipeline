@@ -10,6 +10,9 @@
 - FAQ 每条问题改成独立二级标题，`docs/troubleshooting.md` 里原本指向不存在锚点的跳转现在能落到具体问题
 - 修掉 FAQ 里两个在文档站上会 404 的链接（`../CITATION.cff`、`../ROADMAP.md` 改为 GitHub 绝对地址）
 - 文档站开启 `mkdocs.yml` 的 `strict: true`：内部链接或页面缺失会直接把构建打红，而不是静默上线
+- FAQ 的 13 个标题改用 `attr_list` 显式英文锚点（如 `#zscore-not-robust`）：mkdocs-material 默认
+  会把中文标题的 id 压成 `_1`、`_2`，一旦增删条目旧链接就会指向别处
+- Docs 工作流加 `pull_request` 触发（只构建、不部署），让 strict 在合并前就能拦住断链
 
 ### Changed
 
