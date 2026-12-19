@@ -17,12 +17,32 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
-from .constants import BUILTIN_FILLS, MAD_TO_SIGMA, POSITIONAL_FILLS
-from .constants import SCALAR_FILLS  # noqa: F401  仅用于向后兼容再导出
+from .constants import BUILTIN_FILLS, MAD_TO_SIGMA, POSITIONAL_FILLS, SCALAR_FILLS
 from .registry import get_fill, get_outlier, register_fill, register_outlier
 
 # MAD_TO_SIGMA / SCALAR_FILLS / POSITIONAL_FILLS 定义在 constants.py（避免与 registry 形成循环导入），
-# 这里重新导出，保证 `from scidata_pipeline.cleaning import POSITIONAL_FILLS` 等旧写法继续有效。
+# 这里用 __all__ 显式再导出，保证 `from scidata_pipeline.cleaning import SCALAR_FILLS` 与
+# `src/clean.py` 的旧写法继续有效。
+__all__ = [
+    "BUILTIN_FILLS",
+    "BUILTIN_OUTLIERS",
+    "MAD_TO_SIGMA",
+    "POSITIONAL_FILLS",
+    "SCALAR_FILLS",
+    "clean_dataframe",
+    "clip_outliers",
+    "fill_missing",
+    "get_fill",
+    "get_outlier",
+    "iqr_bounds",
+    "mad_bounds",
+    "percentile_bounds",
+    "register_fill",
+    "register_outlier",
+    "resolve_bounds",
+    "to_numeric",
+    "zscore_bounds",
+]
 
 FillStrategy = Union[str, Mapping[str, str]]
 
