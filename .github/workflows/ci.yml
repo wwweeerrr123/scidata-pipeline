@@ -86,7 +86,7 @@ jobs:
       - name: coverage
         run: |
           python -m coverage run --source=src/scidata_pipeline -m unittest discover -s tests
-          python -m coverage report -m
+          python -m coverage report -m --fail-under=85
           python -m coverage xml
 
       - name: Upload coverage artifact
