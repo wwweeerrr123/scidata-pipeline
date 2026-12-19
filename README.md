@@ -207,7 +207,7 @@ pip install -e ".[dev]"
 ```bash
 python -m unittest discover -s tests -v   # 74 个用例
 ruff check .                              # 0 issue
-mypy src                                  # 17 个文件 0 error
+mypy src                                  # 18 个文件 0 error
 python -m coverage run --source=src/scidata_pipeline -m unittest discover -s tests
 python -m coverage report                 # 91%
 python -m build                           # sdist + wheel
@@ -351,7 +351,7 @@ Side-by-side comparison with pandas scripts and other tools: [docs/comparison.md
 
 ### Quality gates
 
-74 unit tests, `ruff` clean, `mypy` clean across 17 files, 91% statement coverage measured locally,
+74 unit tests, `ruff` clean, `mypy` clean across 18 files, 91% statement coverage measured locally,
 CI on Ubuntu 24.04 / Windows / macOS × Python 3.9–3.13 plus CodeQL, `python -m build`, and a
 wheel-install smoke test of the console script.
 
