@@ -8,6 +8,11 @@ on:
       - "mkdocs.yml"
       - "README.md"
       - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - ".github/workflows/docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -47,6 +52,8 @@ jobs:
 
   deploy:
     needs: build
+    # PR 只验证能构建，不发布（分支上的产物不该覆盖线上站点）
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
