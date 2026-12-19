@@ -5,7 +5,15 @@
 
 ## [Unreleased]
 
-（暂无）
+### Changed
+
+- 静态检查收紧：ruff 规则集从 `E,F` 扩到 `E,F,I,B,C4,RUF`（忽略中文全角标点相关的
+  `RUF001/002/003`），一次清掉 30 处问题（多余 `int()` 转换 10、失效 `noqa` 8、
+  `__all__` 未排序 4、import 未排序 4、推导式可简化 2、字面量拼接 2）
+- mypy 开启 `warn_unused_ignores` / `warn_redundant_casts` / `check_untyped_defs`，
+  删除 4 处失效的 `# type: ignore`
+- 刻意不启用 pyupgrade（`UP`）：`X | None`、`list[str]` 在 Python 3.9 上需要 `from __future__`
+  才安全，现在改是 170+ 处纯风格改动，收益不抵风险
 
 ## [1.0.2] - 2026-12-19
 
