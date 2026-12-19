@@ -51,7 +51,7 @@ v1.0 起不应出现。如果真遇到：确认 `cleaning.clip.<col>.bounds_scop
 
 ## `zscore` 没截掉明显的异常值
 
-预期行为，见 [FAQ](faq.md#zscore-为什么不截那个-9999)。改用 `mad` 或 `percentile`。
+预期行为，见 [FAQ](faq.md#zscore-not-robust)。改用 `mad` 或 `percentile`。
 
 ## Windows 下中文乱码
 
