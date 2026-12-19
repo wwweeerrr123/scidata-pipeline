@@ -325,7 +325,7 @@ def clean_dataframe(
     if not value_columns:
         raise ValueError("配置中的 value_columns 在输入数据里不存在，请检查 configs 与 CSV 列名是否一致")
 
-    rows_in = int(len(df))
+    rows_in = len(df)
 
     numeric_df = to_numeric(df, numeric_columns)
     filled_df, filled = fill_missing(
@@ -345,8 +345,8 @@ def clean_dataframe(
 
     report: Dict[str, Any] = {
         "rows_in": rows_in,
-        "rows_out": int(len(cleaned_df)),
-        "rows_dropped": rows_in - int(len(cleaned_df)),
+        "rows_out": len(cleaned_df),
+        "rows_dropped": rows_in - len(cleaned_df),
         "fill_strategy": fill_strategy,
         "fill_value": float(fill_value),
         "filled": filled,

@@ -15,12 +15,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from scidata_pipeline import run  # noqa: E402
-from scidata_pipeline.io import write_table  # noqa: E402
+import pandas as pd
+from synthetic_data import generate
 
-import pandas as pd  # noqa: E402
-
-from synthetic_data import generate  # noqa: E402
+from scidata_pipeline import run
+from scidata_pipeline.io import write_table
 
 
 def main() -> int:

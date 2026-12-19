@@ -112,8 +112,8 @@ class OutlierMethodTestCase(unittest.TestCase):
         真正的区别是区间中心由中位数决定，不受极端值幅值影响。
         """
         base = [99.0, 100.0, 100.5, 100.5, 101.0]
-        mild = pd.Series(base + [9999.0])
-        wild = pd.Series(base + [1e9])
+        mild = pd.Series([*base, 9999.0])
+        wild = pd.Series([*base, 1e9])
 
         mad_low_a, mad_high_a = mad_bounds(mild, k=3.0)
         mad_low_b, mad_high_b = mad_bounds(wild, k=3.0)

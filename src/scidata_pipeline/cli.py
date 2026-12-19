@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import __version__
-from .console import ensure_utf8_streams, safe_print
 from .config import load_config
+from .console import ensure_utf8_streams, safe_print
 from .io import read_table
 from .manifest import runtime_info
 from .pipeline import run as run_pipeline
@@ -109,7 +109,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
     input_path = cfg.resolve(cfg.input, cfg.source_path)
     frame = read_table(input_path, chunksize=None)
     schema_report = validate_schema(
-        frame,  # type: ignore[arg-type]
+        frame,
         required_columns=cfg.schema.get("required", []) or [],
         numeric_columns=cfg.schema.get("numeric", []) or cfg.value_columns,
     )
@@ -121,7 +121,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         print(f"  ! {warn}")
 
     if cfg.quality:
-        quality_report = validate_quality(frame, cfg.quality)  # type: ignore[arg-type]
+        quality_report = validate_quality(frame, cfg.quality)
         print(f"[validate] quality: {'OK' if quality_report['ok'] else 'FAIL'}")
         for failure in quality_report["failures"]:
             print(f"  - {failure}")
