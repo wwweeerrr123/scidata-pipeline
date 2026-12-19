@@ -16,6 +16,8 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
+from .constants import BUILTIN_FILLS
+
 BoundsFn = Callable[[pd.Series], Tuple[float, float]]
 FillFn = Callable[[pd.Series], float]
 
@@ -62,9 +64,7 @@ def outlier_methods() -> List[str]:
 
 def all_fill_methods() -> List[str]:
     """对外展示用：注册表里的标量方法 + 位置类方法 + constant。"""
-    from .cleaning import POSITIONAL_FILLS
-
-    return sorted(set(fill_methods()) | set(POSITIONAL_FILLS) | {"constant"})
+    return sorted(set(fill_methods()) | set(BUILTIN_FILLS))
 
 
 def load_plugins(paths: Sequence[str]) -> List[str]:

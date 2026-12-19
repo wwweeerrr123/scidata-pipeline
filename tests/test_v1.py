@@ -19,7 +19,7 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-import scidata_pipeline  # noqa: E402
+from scidata_pipeline import __version__ as pkg_version  # noqa: E402
 from scidata_pipeline import cli  # noqa: E402
 from scidata_pipeline.cleaning import (  # noqa: E402
     clean_dataframe,
@@ -72,11 +72,12 @@ def write_config(tmp_dir: Path, frame: pd.DataFrame, **overrides) -> Path:
 
 class PackageApiTestCase(unittest.TestCase):
     def test_version_is_1_0_1(self):
-        self.assertEqual(scidata_pipeline.__version__, "1.0.1")
+        self.assertEqual(pkg_version, "1.0.1")
 
     def test_public_api_surface(self):
+        pkg = sys.modules["scidata_pipeline"]
         for name in ("clean_dataframe", "summarize", "run", "register_fill", "register_outlier"):
-            self.assertTrue(hasattr(scidata_pipeline, name), name)
+            self.assertTrue(hasattr(pkg, name), name)
 
     def test_legacy_imports_still_work(self):
         """v0.1 的 import 路径必须还能用。"""

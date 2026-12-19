@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 消除两处循环导入（`registry` ↔ `cleaning`、`cleaning` ← `registry` 的运行期反向 import）：
+  把 `MAD_TO_SIGMA` / `SCALAR_FILLS` / `POSITIONAL_FILLS` 下沉到无依赖的 `constants.py`，
+  `cleaning` 继续再导出这些名字，老写法 `from scidata_pipeline.cleaning import POSITIONAL_FILLS`
+  与 `from clean import POSITIONAL_FILLS` 均不变（对应 CodeQL `py/cyclic-import` 两条告警）
+- `tests/test_v1.py` 同一模块既 `import scidata_pipeline` 又 `from scidata_pipeline import ...`
+  的重复导入（对应 CodeQL `py/import-and-import-from` 告警）
+- `.github/workflows/ci.yml` 补 `permissions: contents: read`，把 `GITHUB_TOKEN` 收窄到只读
+
 （暂无计划中的破坏性变更，见 [ROADMAP.md](ROADMAP.md)）
 
 ## [1.0.1] - 2026-12-18

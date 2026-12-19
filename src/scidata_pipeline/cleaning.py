@@ -17,10 +17,12 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
+from .constants import BUILTIN_FILLS, MAD_TO_SIGMA, POSITIONAL_FILLS
+from .constants import SCALAR_FILLS  # noqa: F401  仅用于向后兼容再导出
 from .registry import get_fill, get_outlier, register_fill, register_outlier
 
-# 正态分布下 MAD 到标准差的换算系数，让 k 的含义与"几倍标准差"接近
-MAD_TO_SIGMA = 1.4826
+# MAD_TO_SIGMA / SCALAR_FILLS / POSITIONAL_FILLS 定义在 constants.py（避免与 registry 形成循环导入），
+# 这里重新导出，保证 `from scidata_pipeline.cleaning import POSITIONAL_FILLS` 等旧写法继续有效。
 
 FillStrategy = Union[str, Mapping[str, str]]
 
@@ -47,10 +49,6 @@ def _fill_median(series: pd.Series) -> float:
 def _fill_mean(series: pd.Series) -> float:
     value = series.mean()
     return 0.0 if pd.isna(value) else float(value)
-
-
-SCALAR_FILLS = ("median", "mean")
-POSITIONAL_FILLS = ("ffill", "bfill")
 
 
 def fill_missing(
@@ -94,7 +92,7 @@ def fill_missing(
             func = get_fill(per_col)
             if func is None:
                 raise ValueError(
-                    f"不支持的填充策略: {per_col}，可选 {'/'.join(SCALAR_FILLS + POSITIONAL_FILLS + ('constant',))}"
+                    f"不支持的填充策略: {per_col}，可选 {'/'.join(BUILTIN_FILLS)}"
                 )
             out[col] = series.fillna(float(func(series)))
         filled[col] = missing
