@@ -10,6 +10,16 @@ updates:
     commit-message:
       prefix: "chore(deps)"
 
+  - package-ecosystem: npm
+    directory: "/dsh-plugin"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels: [dependencies, javascript]
+    commit-message:
+      prefix: "chore(dsh-deps)"
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
