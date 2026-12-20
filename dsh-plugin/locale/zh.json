@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SciData Pipeline 数据清洗",
+    "description": "注册原生工具 scidata_demo、scidata_run 和 scidata_validate。它们是 TypeScript 包装层，通过现有的 SciData-Pipeline Python CLI 运行演示、清洗配置的数据集或执行校验，不重写清洗逻辑。需要本机具备已安装 SciData-Pipeline 依赖（pandas、numpy、PyYAML）的 Python 环境。在智能体会话中调用这些工具；插件不添加命令或界面面板。"
+  }
+}

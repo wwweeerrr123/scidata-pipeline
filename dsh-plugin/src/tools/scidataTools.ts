@@ -9,8 +9,12 @@ import {
   type ToolRunContext,
   type ValueSchemaSpec,
 } from '@deepseek-ai/dsh-tools'
+import { isMap, isScalar, parseDocument, type YAMLMap } from 'yaml'
 import {
+  DEFAULT_MAX_OUTPUT_BYTES,
   DEFAULT_TIMEOUT_MS,
+  MAX_OUTPUT_BYTES_LIMIT,
+  MIN_OUTPUT_BYTES,
   PythonRunner,
   type PythonRunResult,
 } from '../runtime/pythonRunner.ts'
@@ -24,6 +28,15 @@ export const OUTLIER_METHODS = ['iqr', 'mad', 'zscore', 'percentile'] as const
 /** Default per-invocation timeout in milliseconds. */
 export const DEFAULT_SCIDATA_TIMEOUT_MS = DEFAULT_TIMEOUT_MS
 
+/** Default per-stream capture limit in bytes. */
+export const DEFAULT_SCIDATA_MAX_OUTPUT_BYTES = DEFAULT_MAX_OUTPUT_BYTES
+
+/** Upper bound for a summary.json file accepted from the CLI. */
+export const MAX_SUMMARY_BYTES = 5 * 1024 * 1024
+
+/** Maximum summary characters rendered into the model-facing text block. */
+export const MAX_RENDERED_SUMMARY_CHARS = 16 * 1024
+
 const MAX_TIMEOUT_MS = 2_147_483_647
 
 export type ScidataErrorCode =
@@ -33,6 +46,7 @@ export type ScidataErrorCode =
   | 'CONFIG_NOT_FOUND'
   | 'PATH_OUTSIDE_ROOT'
   | 'INVALID_TIMEOUT'
+  | 'INVALID_MAX_OUTPUT_BYTES'
   | 'INVALID_CHUNKSIZE'
   | 'CLI_NOT_FOUND'
   | 'SPAWN_EPERM'
@@ -40,6 +54,7 @@ export type ScidataErrorCode =
   | 'TIMEOUT'
   | 'NON_ZERO_EXIT'
   | 'INVALID_CLI_OUTPUT'
+  | 'ARTIFACT_MISSING'
   | 'SUMMARY_READ_FAILED'
   | 'OVERRIDE_CONFIG_FAILED'
   | 'VALIDATION_FAILED'
@@ -101,6 +116,8 @@ export interface ScidataPluginConfig {
   pythonPath?: string
   /** Per-invocation timeout in ms. Defaults to SCIDATA_TIMEOUT_MS or 60000. */
   timeoutMs?: number
+  /** Per-stream stdout/stderr capture limit in bytes. Defaults to SCIDATA_MAX_OUTPUT_BYTES or 32768. */
+  maxOutputBytes?: number
 }
 
 export interface ScidataToolOptions extends ScidataPluginConfig {
@@ -244,10 +261,83 @@ export function resolveTimeoutMs(timeoutMs: number | undefined, env: NodeJS.Proc
     if (raw !== undefined && raw.trim() !== '') value = Number(raw)
   }
   if (value === undefined) return DEFAULT_TIMEOUT_MS
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1 || value > MAX_TIMEOUT_MS) {
-    throw new ScidataToolError('INVALID_TIMEOUT', `timeoutMs must be a finite number between 1 and ${MAX_TIMEOUT_MS}`)
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_TIMEOUT_MS) {
+    throw new ScidataToolError('INVALID_TIMEOUT', `timeoutMs must be an integer between 1 and ${MAX_TIMEOUT_MS}`)
   }
-  return Math.floor(value)
+  return value
+}
+
+/** Validate and resolve the per-stream capture limit from config, environment, or default. */
+export function resolveMaxOutputBytes(maxOutputBytes: number | undefined, env: NodeJS.ProcessEnv = process.env): number {
+  let value: unknown = maxOutputBytes
+  if (value === undefined) {
+    const raw = env.SCIDATA_MAX_OUTPUT_BYTES
+    if (raw !== undefined && raw.trim() !== '') value = Number(raw)
+  }
+  if (value === undefined) return DEFAULT_MAX_OUTPUT_BYTES
+  if (typeof value !== 'number' || !Number.isInteger(value)
+    || value < MIN_OUTPUT_BYTES || value > MAX_OUTPUT_BYTES_LIMIT) {
+    throw new ScidataToolError(
+      'INVALID_MAX_OUTPUT_BYTES',
+      `maxOutputBytes must be an integer between ${MIN_OUTPUT_BYTES} and ${MAX_OUTPUT_BYTES_LIMIT}`,
+    )
+  }
+  return value
+}
+
+export type ScidataPluginConfigResult =
+  | { ok: true; value: ScidataPluginConfig }
+  | { ok: false; issues: string[] }
+
+/**
+ * Strictly validate a plugin-row config object. Used both by the exported
+ * Standard Schema `Config` (Cordis activation) and by `apply()` when called
+ * programmatically. Unknown keys are rejected so typos cannot be ignored.
+ */
+export function parseScidataPluginConfig(value: unknown): ScidataPluginConfigResult {
+  if (value === undefined) return { ok: true, value: {} }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { ok: false, issues: ['config must be an object with projectRoot, pythonPath, timeoutMs, or maxOutputBytes'] }
+  }
+  const source = value as Record<string, unknown>
+  const issues: string[] = []
+  const allowed = new Set(['projectRoot', 'pythonPath', 'timeoutMs', 'maxOutputBytes'])
+  for (const key of Object.keys(source)) {
+    if (!allowed.has(key)) issues.push(`unknown config key "${key}" (allowed: ${[...allowed].join(', ')})`)
+  }
+  const parsed: ScidataPluginConfig = {}
+
+  for (const key of ['projectRoot', 'pythonPath'] as const) {
+    const raw = source[key]
+    if (raw === undefined) continue
+    if (typeof raw !== 'string' || raw.trim() === '') {
+      issues.push(`${key} must be a non-empty string`)
+    } else {
+      parsed[key] = raw.trim()
+    }
+  }
+
+  const rawTimeout = source.timeoutMs
+  if (rawTimeout !== undefined) {
+    if (typeof rawTimeout !== 'number' || !Number.isInteger(rawTimeout)
+      || rawTimeout < 1 || rawTimeout > MAX_TIMEOUT_MS) {
+      issues.push(`timeoutMs must be an integer between 1 and ${MAX_TIMEOUT_MS}`)
+    } else {
+      parsed.timeoutMs = rawTimeout
+    }
+  }
+
+  const rawLimit = source.maxOutputBytes
+  if (rawLimit !== undefined) {
+    if (typeof rawLimit !== 'number' || !Number.isInteger(rawLimit)
+      || rawLimit < MIN_OUTPUT_BYTES || rawLimit > MAX_OUTPUT_BYTES_LIMIT) {
+      issues.push(`maxOutputBytes must be an integer between ${MIN_OUTPUT_BYTES} and ${MAX_OUTPUT_BYTES_LIMIT}`)
+    } else {
+      parsed.maxOutputBytes = rawLimit
+    }
+  }
+
+  return issues.length > 0 ? { ok: false, issues } : { ok: true, value: parsed }
 }
 
 function toolFailure(
@@ -333,9 +423,29 @@ async function finalizeRunOutput(run: PythonRunResult, workdir: string, timeoutM
   const cleanedPath = isAbsolute(artifacts.cleaned) ? resolve(artifacts.cleaned) : resolve(workdir, artifacts.cleaned)
   const summaryPath = isAbsolute(artifacts.summary) ? resolve(artifacts.summary) : resolve(workdir, artifacts.summary)
 
+  try {
+    const cleanedInfo = await stat(cleanedPath)
+    if (!cleanedInfo.isFile()) throw new Error('not a regular file')
+  } catch (error) {
+    return toolFailure(
+      run,
+      { code: 'ARTIFACT_MISSING', message: `SciData CLI exited successfully but its cleaned output could not be verified at ${cleanedPath}: ${formatError(error)}` },
+      { cleanedPath, summaryPath },
+    )
+  }
+
   let summary: ScidataToolOutput['summary']
   try {
-    summary = JSON.parse(await readFile(summaryPath, 'utf8')) as ScidataToolOutput['summary']
+    const summaryInfo = await stat(summaryPath)
+    if (!summaryInfo.isFile()) throw new Error('not a regular file')
+    if (summaryInfo.size > MAX_SUMMARY_BYTES) {
+      throw new Error(`summary is ${summaryInfo.size} bytes, exceeding the ${MAX_SUMMARY_BYTES}-byte limit`)
+    }
+    const summaryBytes = await readFile(summaryPath)
+    if (summaryBytes.byteLength > MAX_SUMMARY_BYTES) {
+      throw new Error(`summary grew to ${summaryBytes.byteLength} bytes, exceeding the ${MAX_SUMMARY_BYTES}-byte limit`)
+    }
+    summary = JSON.parse(summaryBytes.toString('utf8')) as ScidataToolOutput['summary']
   } catch (error) {
     return toolFailure(
       run,
@@ -357,6 +467,34 @@ async function finalizeRunOutput(run: PythonRunResult, workdir: string, timeoutM
 
 function isFailedRun(run: PythonRunResult): boolean {
   return run.exitCode !== 0 || Boolean(run.spawnError) || run.timedOut
+}
+
+/**
+ * A genuine validate failure exits 1 after the CLI has printed a schema or
+ * quality verdict. An internal crash can also exit 1 after the `[validate]`
+ * banner or a schema line, so require a verdict line AND no Python traceback;
+ * everything else stays NON_ZERO_EXIT.
+ */
+function isValidationVerdictFailure(run: PythonRunResult): boolean {
+  if (run.spawnError || run.timedOut || run.exitCode !== 1) return false
+  if (!/^\[validate\] (?:schema|quality): (?:OK|FAIL)\r?$/m.test(run.stdout)) return false
+  return !/Traceback \(most recent call last\):/.test(`${run.stdout}\n${run.stderr}`)
+}
+
+/**
+ * Remove every existing occurrence of a top-level key before setting an
+ * override. YAML mappings (and PyYAML) use the last duplicate key, while
+ * `Document.set()` edits only the first match; deleting all old pairs first
+ * guarantees the DSH override wins even in a duplicate-key source that the
+ * Python CLI itself would accept.
+ */
+function removeMappingKey(mapping: YAMLMap, key: string): void {
+  for (let index = mapping.items.length - 1; index >= 0; index -= 1) {
+    const pair = mapping.items[index]
+    if (pair && isScalar(pair.key) && String(pair.key.value) === key) {
+      mapping.items.splice(index, 1)
+    }
+  }
 }
 
 function isMissingCliModule(stderr: string): boolean {
@@ -477,15 +615,33 @@ async function createEffectiveConfig(
   } catch (error) {
     throw new ScidataToolError('INVALID_CONFIG', `configPath cannot be read: ${sourcePath} (${formatError(error)})`, { cause: error })
   }
-  let derived = source.endsWith('\n') ? source : `${source}\n`
-  derived += '# --- DSH runtime overrides (temporary file; the source config is untouched) ---\n'
-  if (chunksize !== undefined) derived += `chunksize: ${chunksize}\n`
+  // Parse and edit the YAML document rather than appending text. Text-level
+  // insertion breaks valid sources such as a document-end marker followed by
+  // comments (`...\n# note`) or a flow-style root mapping (`{a: 1}`).
+  // `uniqueKeys: false` intentionally accepts the same duplicate-key sources as
+  // PyYAML; overridden keys are removed below so the new value is always last.
+  const doc = parseDocument(source, { prettyErrors: false, uniqueKeys: false })
+  if (doc.errors.length > 0) {
+    const details = doc.errors.map(error => error.message).join('; ')
+    throw new ScidataToolError('INVALID_CONFIG', `configPath is not valid YAML: ${sourcePath} (${details})`)
+  }
+  if (!isMap(doc.contents)) {
+    throw new ScidataToolError('INVALID_CONFIG', `configPath must contain a YAML mapping at the top level: ${sourcePath}`)
+  }
+  const mapping = doc.contents
+  if (chunksize !== undefined) {
+    removeMappingKey(mapping, 'chunksize')
+    doc.set('chunksize', chunksize)
+  }
   if (outlierMethod !== undefined) {
-    derived += `outlier_method: ${outlierMethod}\n`
+    removeMappingKey(mapping, 'outlier_method')
+    removeMappingKey(mapping, 'outlier_chain')
+    doc.set('outlier_method', outlierMethod)
     // An existing outlier_chain takes precedence over outlier_method in the
     // Python pipeline; clear it so the requested override actually applies.
-    derived += 'outlier_chain: []\n'
+    doc.set('outlier_chain', [])
   }
+  const derived = doc.toString()
   const tempPath = join(dirname(sourcePath), `.dsh-scidata-${process.pid}-${randomBytes(8).toString('hex')}.yaml`)
   try {
     await writeFile(tempPath, derived, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
@@ -670,6 +826,10 @@ async function executeValidate(args: ValidateArgs, exec: ToolRunContext, runtime
     env: runtime.env,
   })
 
+  if (!run.spawnError && !run.timedOut && run.exitCode !== 0
+    && (isMissingCliModule(run.stderr) || isInvalidChoice(run.stderr, 'validate'))) {
+    return await runValidateFallback(paths, run)
+  }
   const mapped = mapRunFailure(run, runtime.timeoutMs)
   if (!mapped) {
     return {
@@ -683,11 +843,33 @@ async function executeValidate(args: ValidateArgs, exec: ToolRunContext, runtime
       error: null,
     }
   }
-  if (!run.spawnError && !run.timedOut && run.exitCode !== 0
-    && (isMissingCliModule(run.stderr) || isInvalidChoice(run.stderr, 'validate'))) {
-    return await runValidateFallback(paths, run)
+  // Only an explicit schema/quality verdict without a traceback is a data
+  // verdict (still ok:false, but with the dedicated code); crashes and other
+  // non-zero exits remain NON_ZERO_EXIT.
+  if (isValidationVerdictFailure(run)) {
+    return {
+      ...mapped,
+      error: {
+        code: 'VALIDATION_FAILED',
+        message: 'SciData CLI validate reported validation failure (exit code 1); see stdout/stderr for details.',
+      },
+    }
   }
   return mapped
+}
+
+function truncateRenderedSummary(text: string, limit: number = MAX_RENDERED_SUMMARY_CHARS): string {
+  if (text.length <= limit) return text
+  const headBudget = Math.ceil(limit * 0.65)
+  const tailBudget = Math.max(0, limit - headBudget)
+  let head = text.slice(0, headBudget)
+  // Avoid splitting a UTF-16 surrogate pair at either cut point.
+  if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1)
+  let tailStart = text.length - tailBudget
+  if (tailBudget > 0 && /[\uDC00-\uDFFF]/.test(text.charAt(tailStart))) tailStart += 1
+  const tail = tailBudget > 0 ? text.slice(tailStart) : ''
+  const omitted = text.length - head.length - tail.length
+  return `${head}\n...[rendered summary truncated: ${omitted} of ${text.length} characters omitted; full JSON is stored in summaryPath]...\n${tail}`
 }
 
 /** Render a canonical SciData tool result as a single text content block. */
@@ -699,7 +881,8 @@ export function formatScidataOutput(value: ScidataToolOutput): string {
   if (value.error) lines.push(`error: ${value.error.code}: ${value.error.message}`)
   if (value.cleanedPath) lines.push(`cleanedPath: ${value.cleanedPath}`)
   if (value.summaryPath) lines.push(`summaryPath: ${value.summaryPath}`)
-  lines.push(`summary:\n${value.summary === null ? 'null' : JSON.stringify(value.summary, null, 2)}`)
+  const summaryText = value.summary === null ? 'null' : JSON.stringify(value.summary, null, 2) ?? 'undefined'
+  lines.push(`summary:\n${truncateRenderedSummary(summaryText)}`)
   if (value.stdout.trim().length > 0) lines.push(`stdout:\n${value.stdout.trimEnd()}`)
   if (value.stderr.trim().length > 0) lines.push(`stderr:\n${value.stderr.trimEnd()}`)
   return lines.join('\n')
@@ -718,12 +901,14 @@ const workdirParameter = {
 export function createScidataBundle(options: ScidataToolOptions = {}): ScidataToolBundle {
   const env = options.env ?? process.env
   const timeoutMs = resolveTimeoutMs(options.timeoutMs, env)
-  const pythonPath = options.pythonPath ?? env.SCIDATA_PYTHON ?? 'python'
-  if (typeof pythonPath !== 'string' || pythonPath.trim() === '') {
+  const maxOutputBytes = resolveMaxOutputBytes(options.maxOutputBytes, env)
+  const rawPythonPath = options.pythonPath ?? env.SCIDATA_PYTHON ?? 'python'
+  if (typeof rawPythonPath !== 'string' || rawPythonPath.trim() === '') {
     throw new ScidataToolError('INVALID_CONFIG', 'pythonPath must be a non-empty string')
   }
+  const pythonPath = rawPythonPath.trim()
   const projectRoot = options.projectRoot ?? env.SCIDATA_PROJECT_ROOT ?? process.cwd()
-  const runner = options.runner ?? new PythonRunner({ defaultTimeoutMs: timeoutMs })
+  const runner = options.runner ?? new PythonRunner({ defaultTimeoutMs: timeoutMs, maxOutputBytes })
   const runtime: ToolRuntime = { runner, projectRoot, pythonPath, timeoutMs, env }
 
   const scidataDemo = defineTool({
