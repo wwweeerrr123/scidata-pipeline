@@ -9,11 +9,11 @@
 
 - 严格 `Config`（Standard Schema）校验与 `apply()` 同源校验：`projectRoot`/`pythonPath`/`timeoutMs`/`maxOutputBytes`，拒绝未知键与越界值
 - 每流有界输出捕获（`maxOutputBytes` / `SCIDATA_MAX_OUTPUT_BYTES`，默认 32 KiB，保留头尾）；`summary.json` 读取上限 5 MiB；渲染摘要超 16K 字符时安全截断
-- 取消/超时/卸载清理升级：POSIX 进程组 `SIGTERM`/`SIGKILL`、Windows 首次终止即 `taskkill /T /F`（父进程仍存活时清理整棵进程树，taskkill 失败回退直接子进程），2 秒宽限 + 1 秒硬停止兜底；修复后代进程持有管道导致永久挂起、Windows 孙进程在宽限期间孤儿化存活、abort 与 spawn 同步竞态时 AbortError 被误报为 spawnError 的问题，并新增真实进程树超时/abort 集成测试
+- 取消/超时/卸载清理升级：POSIX 进程组 `SIGTERM`/`SIGKILL`、Windows 首次终止即 `taskkill /T /F`（父进程仍存活时清理整棵进程树，taskkill 失败回退直接子进程），2 秒宽限 + 1 秒硬停止兜底；修复后代进程持有管道导致永久挂起、Windows 孙进程在宽限期间孤儿化存活、abort 与 spawn 同步竞态时 AbortError 被误报为 spawnError、POSIX 上 Node 转发 signal 的 AbortError 事件抢先 settle 使进程组清理被跳过的问题，并新增真实进程树超时/abort 集成测试
 - `validate` 真实校验失败仅在有 schema/quality 判定行且无 traceback 时映射为 `VALIDATION_FAILED`，内部崩溃保持 `NON_ZERO_EXIT`；新增 `ARTIFACT_MISSING`、`INVALID_MAX_OUTPUT_BYTES`、`INVALID_PROJECT_ROOT` 等明确错误
 - `scidata_run` 使用 `yaml@2.9.1` 解析并编辑派生配置（支持 flow 根映射、`...` 后注释/空行，以及按 PyYAML 语义接受的重复键；覆盖前先删除所有同名键确保覆盖值最后生效；非法 YAML/非 mapping 提前报 `INVALID_CONFIG`）；`outlierMethod` 覆盖会清除 `outlier_chain` 确保生效；有界输出按 UTF-8 码点边界截断，不再产生 U+FFFD
 - 新增 `locale/en.json`、`locale/zh.json`、`icon.svg`、`CHANGELOG.md`、`tsconfig.test.json`，完善 `exports`/`files`/`publishConfig`/`sideEffects`/`peerDependenciesMeta`，类型检查覆盖源码与测试
-- TS 测试扩充到 67 个用例；README 同步配置、错误码、安全边界、打包发布与验证记录
+- TS 测试扩充到 68 个用例；README 同步配置、错误码、安全边界、打包发布与验证记录
 
 ## [1.0.3] - 2026-12-19
 

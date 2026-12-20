@@ -217,6 +217,29 @@ describe('PythonRunner', () => {
     await expect(promise).rejects.toBe(reason)
   })
 
+  it('waits for close when a forwarded signal emits an AbortError event before close', async () => {
+    const { child, runner } = makeRunner({ timeoutMs: 10_000, killGraceMs: 25 })
+    const controller = new AbortController()
+    const promise = runner.run(basicRequest({ signal: controller.signal }))
+    let settled = false
+    promise.then(() => { settled = true }, () => { settled = true })
+
+    controller.abort(new Error('node abort event race'))
+    const abortError = new Error('The operation was aborted')
+    abortError.name = 'AbortError'
+    child.emit('error', abortError)
+    await Promise.resolve()
+    await Promise.resolve()
+    // Node's forwarded-signal AbortError must not settle (and clean up the
+    // active child) before the close/hard-stop path has run.
+    expect(settled).toBe(false)
+    expect(runner.activeCount).toBe(1)
+
+    child.emit('close', null, 'SIGTERM')
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError', message: 'node abort event race' })
+    expect(runner.activeCount).toBe(0)
+  })
+
   it('rejects an already-aborted signal without spawning', async () => {
     const { spawnImpl, runner } = makeRunner()
     const controller = new AbortController()

@@ -13,7 +13,7 @@
 - 新的结构化错误码 `ARTIFACT_MISSING`、`INVALID_MAX_OUTPUT_BYTES`、`INVALID_PROJECT_ROOT`；`scidata_validate` 的数据校验失败映射为 `VALIDATION_FAILED`，不再与通用非零退出混淆。
 - 子进程中止策略：POSIX 进程组 `SIGTERM` → 宽限期后 `SIGKILL`；Windows **首次终止即** `taskkill /T /F`（趁父进程仍存活时清理整棵进程树；失败回退直接 `child.kill`），宽限期后重试，管道迟迟不关闭时 1 秒硬停止兜底，确保超时/abort/卸载不会永远挂起或遗留孙进程。
 - `CHANGELOG.md`、`locale/en.json`、`locale/zh.json`、`icon.svg`，并在 `exports`/`files` 中暴露；新增 `tsconfig.test.json`，`typecheck` 同时检查源码与测试。
-- 测试扩充到 67 个 TS 用例，覆盖有界输出与 UTF-8 截断边界、真实进程树超时/abort 集成测试、进程树升级与硬停止、`dispose` 未关闭管道、严格配置、超时整数校验、YAML 文档结束标记/flow 根映射/结束标记后注释/重复键覆盖、`validate` traceback 分类、产物缺失、摘要大小上限、渲染截断与代理对安全。
+- 测试扩充到 68 个 TS 用例，覆盖有界输出与 UTF-8 截断边界、真实进程树超时/abort 集成测试、进程树升级与硬停止、`dispose` 未关闭管道、严格配置、超时整数校验、YAML 文档结束标记/flow 根映射/结束标记后注释/重复键覆盖、`validate` traceback 分类、产物缺失、摘要大小上限、渲染截断与代理对安全。
 
 ### Changed
 
@@ -33,6 +33,7 @@
 - 修复 `BoundedOutput` 在 head/tail 字节切点截断多字节 UTF-8 字符产生 U+FFFD 的问题（切点对齐码点边界）。
 - 修复 `validate` 内部异常 traceback 被误判为数据校验失败的问题（要求明确 verdict 行且无 traceback）。
 - 修复 abort 与 `spawn()` 同步竞态时抛出的 AbortError 被当作 `spawnError` 返回的问题（现在按取消契约 reject AbortError）。
+- 修复 POSIX 上显式 abort 监听器注册晚于 Node 内置 `signal` 监听器、`spawn` 的 AbortError 事件提前 settle 并移除监听器导致进程组未被清理的问题：现在先注册显式监听器，AbortError 事件只触发进程树终止并等待 `close`/硬停止，不再提前 settle，并新增回归测试。
 
 ## [0.1.0] - 2026-12-19
 

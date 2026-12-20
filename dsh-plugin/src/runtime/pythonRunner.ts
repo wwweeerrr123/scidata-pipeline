@@ -379,6 +379,14 @@ export class PythonRunner {
         terminate()
       }
 
+      // Register OUR abort listener before spawn(). Node's built-in `signal`
+      // option installs its own listener during spawn; on POSIX abort it kills
+      // only the direct child and emits an AbortError event. Registering first
+      // guarantees our process-group SIGTERM runs while the parent/group can
+      // still be resolved, instead of settling early and removing this listener
+      // before the descendants have been signalled.
+      signal?.addEventListener('abort', onAbort, { once: true })
+
       try {
         // On POSIX, forwarding the signal lets Node begin terminating the
         // child while our listener kills the whole group. On Windows Node's
@@ -436,10 +444,13 @@ export class PythonRunner {
       runningChild.once('error', (error: Error) => {
         if (settled) return
         if (aborted || signal?.aborted) {
-          // A spawn AbortError or an error raised while stopping the child: the
-          // caller's AbortError is the outcome that must reach DSH.
+          // Node's own forwarded-signal handling emits an AbortError event (and
+          // may kill only the direct child) before `close`. Make sure the tree
+          // is signalled, but keep the same cancellation contract as our
+          // explicit listener: wait for close, with the bounded hard-stop.
           aborted = true
-          settleReject(toAbortError(signal))
+          terminate()
+          scheduleHardStop()
           return
         }
         settleResolve({
@@ -467,7 +478,6 @@ export class PythonRunner {
         })
       })
 
-      signal?.addEventListener('abort', onAbort, { once: true })
       if (signal?.aborted) onAbort()
 
       if (!settled) {
