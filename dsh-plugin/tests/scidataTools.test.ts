@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import {
   ToolArgsError,
   validateJsonSchemaValue,
@@ -9,13 +9,28 @@ import {
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apply, inject, name } from '../src/index.ts'
-import { PythonRunner, type PythonRunRequest, type PythonRunResult } from '../src/runtime/pythonRunner.ts'
+import { parse as parseYaml } from 'yaml'
+import { Config, apply, inject, name } from '../src/index.ts'
 import {
+  DEFAULT_MAX_OUTPUT_BYTES,
+  MAX_OUTPUT_BYTES_LIMIT,
+  MIN_OUTPUT_BYTES,
+  PythonRunner,
+  type PythonRunRequest,
+  type PythonRunResult,
+} from '../src/runtime/pythonRunner.ts'
+import {
+  DEFAULT_SCIDATA_MAX_OUTPUT_BYTES,
+  DEFAULT_SCIDATA_TIMEOUT_MS,
+  MAX_RENDERED_SUMMARY_CHARS,
+  MAX_SUMMARY_BYTES,
   ScidataToolError,
   createScidataBundle,
   formatScidataOutput,
+  parseScidataPluginConfig,
+  resolveMaxOutputBytes,
   resolveScidataPaths,
+  resolveTimeoutMs,
   scidataOutputSchema,
   type ScidataToolOutput,
 } from '../src/tools/scidataTools.ts'
@@ -25,21 +40,48 @@ type Handler = (request: PythonRunRequest) => PythonRunResult | Promise<PythonRu
 class ScriptedRunner {
   readonly calls: PythonRunRequest[] = []
   disposed = false
+  materializeArtifacts = true
   private readonly handlers: Handler[]
 
   constructor(...handlers: Handler[]) {
     this.handlers = handlers
   }
 
-  run(request: PythonRunRequest): Promise<PythonRunResult> {
+  async run(request: PythonRunRequest): Promise<PythonRunResult> {
     this.calls.push(request)
     const handler = this.handlers.shift()
     if (!handler) throw new Error(`unexpected runner call #${this.calls.length}: ${request.args.join(' ')}`)
-    return Promise.resolve(handler(request))
+    const result = await handler(request)
+    if (this.materializeArtifacts) await materializeArtifacts(request, result)
+    return result
   }
 
   dispose(): void {
     this.disposed = true
+  }
+}
+
+/**
+ * Fake the two files a real successful CLI writes after printing the saved-line.
+ * Existing fixtures win (`wx`), so tests can pre-seed summary content.
+ */
+async function materializeArtifacts(request: PythonRunRequest, result: PythonRunResult): Promise<void> {
+  if (result.exitCode !== 0 || result.timedOut || result.spawnError) return
+  const pattern = /^\[4\/4\]\s*结果已保存:\s*(.+?)\s*\|\s*(.+?)\s*$/
+  for (const rawLine of result.stdout.split(/\r?\n/)) {
+    const match = pattern.exec(rawLine.trim())
+    if (!match || !match[1] || !match[2]) continue
+    const cleaned = resolve(request.cwd, match[1])
+    const summary = resolve(request.cwd, match[2])
+    await mkdir(dirname(cleaned), { recursive: true })
+    await writeFile(cleaned, 'value\n', { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error
+    })
+    await mkdir(dirname(summary), { recursive: true })
+    await writeFile(summary, JSON.stringify({ rows: 30 }), { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error
+    })
+    return
   }
 }
 
@@ -72,12 +114,19 @@ let outside: string
 let configReal: string
 let defaultSummaryReal: string
 
-function bundleWith(runner: ScriptedRunner, options: { timeoutMs?: number } = {}) {
+function bundleWith(runner: ScriptedRunner, options: {
+  timeoutMs?: number
+  maxOutputBytes?: number
+  env?: NodeJS.ProcessEnv
+  pythonPath?: string
+} = {}) {
   return createScidataBundle({
     runner: runner as unknown as PythonRunner,
-    env: {},
+    env: options.env ?? {},
     projectRoot: root,
     timeoutMs: options.timeoutMs ?? 5000,
+    ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
+    ...(options.pythonPath !== undefined ? { pythonPath: options.pythonPath } : {}),
   })
 }
 
@@ -338,8 +387,116 @@ describe('path boundaries and realpath checks', () => {
     await expect(resolveScidataPaths({ projectRoot: join(baseDir, 'no-such-root') })).rejects.toMatchObject({ code: 'INVALID_PROJECT_ROOT' })
     await expect(resolveScidataPaths({ projectRoot: overrideFile() })).rejects.toMatchObject({ code: 'INVALID_PROJECT_ROOT' })
     expect(() => bundleWith(new ScriptedRunner(), { timeoutMs: 0 })).toThrow(ScidataToolError)
-    expect(() => bundleWith(new ScriptedRunner(), { timeoutMs: -5 })).toThrow(/timeoutMs must be a finite number/)
-    expect(() => bundleWith(new ScriptedRunner(), { timeoutMs: Number.POSITIVE_INFINITY })).toThrow(/timeoutMs must be a finite number/)
+    expect(() => bundleWith(new ScriptedRunner(), { timeoutMs: -5 })).toThrow(/timeoutMs must be an integer/)
+    expect(() => bundleWith(new ScriptedRunner(), { timeoutMs: 1.5 })).toThrow(/timeoutMs must be an integer/)
+    expect(() => bundleWith(new ScriptedRunner(), { timeoutMs: Number.POSITIVE_INFINITY })).toThrow(/timeoutMs must be an integer/)
+  })
+})
+
+function hasUnpairedSurrogate(text: string): boolean {
+  return /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text)
+}
+
+describe('configuration, output limits, and rendering safety', () => {
+  it('validates plugin-row config strictly through the exported Standard Schema', () => {
+    expect(Config['~standard'].version).toBe(1)
+    expect(Config['~standard'].validate(undefined)).toEqual({ value: {} })
+    expect(Config['~standard'].validate({
+      projectRoot: '  C:\\repo  ',
+      pythonPath: ' python3 ',
+      timeoutMs: 5000,
+      maxOutputBytes: 4096,
+    })).toEqual({
+      value: { projectRoot: 'C:\\repo', pythonPath: 'python3', timeoutMs: 5000, maxOutputBytes: 4096 },
+    })
+
+    const unknown = Config['~standard'].validate({ projectRoot: root, typo: true }) as { issues?: Array<{ message: string }> }
+    expect(unknown.issues?.[0]?.message).toContain('unknown config key "typo"')
+    expect(parseScidataPluginConfig(null)).toMatchObject({ ok: false })
+    expect(parseScidataPluginConfig([])).toMatchObject({ ok: false })
+    expect(parseScidataPluginConfig('config.yaml')).toMatchObject({ ok: false })
+    expect(parseScidataPluginConfig({ projectRoot: '   ' })).toMatchObject({ ok: false })
+    expect(parseScidataPluginConfig({ pythonPath: 42 })).toMatchObject({ ok: false })
+    expect(parseScidataPluginConfig({ timeoutMs: 1.5 })).toMatchObject({ ok: false })
+    expect(parseScidataPluginConfig({ timeoutMs: 2_147_483_648 })).toMatchObject({ ok: false })
+    expect(parseScidataPluginConfig({ maxOutputBytes: MIN_OUTPUT_BYTES - 1 })).toMatchObject({ ok: false })
+    expect(parseScidataPluginConfig({ maxOutputBytes: MAX_OUTPUT_BYTES_LIMIT + 1 })).toMatchObject({ ok: false })
+  })
+
+  it('fails apply() loudly for invalid programmatic config before touching tools or effects', () => {
+    const register = vi.fn()
+    const effect = vi.fn()
+    const ctx = { tools: { register }, effect } as unknown as Parameters<typeof apply>[0]
+    expect(() => apply(ctx, { projectRoot: root, typo: true } as never)).toThrow(ScidataToolError)
+    expect(() => apply(ctx, { projectRoot: root, typo: true } as never)).toThrow(/unknown config key "typo"/)
+    expect(register).not.toHaveBeenCalled()
+    expect(effect).not.toHaveBeenCalled()
+  })
+
+  it('resolves and validates per-stream capture limits from config, environment, and defaults', () => {
+    expect(DEFAULT_SCIDATA_MAX_OUTPUT_BYTES).toBe(DEFAULT_MAX_OUTPUT_BYTES)
+    expect(resolveMaxOutputBytes(undefined, {})).toBe(DEFAULT_MAX_OUTPUT_BYTES)
+    expect(resolveMaxOutputBytes(undefined, { SCIDATA_MAX_OUTPUT_BYTES: '4096' })).toBe(4096)
+    expect(resolveMaxOutputBytes(2048, { SCIDATA_MAX_OUTPUT_BYTES: '4096' })).toBe(2048)
+    for (const invalid of [0, 1, MIN_OUTPUT_BYTES - 1, MAX_OUTPUT_BYTES_LIMIT + 1, 1.5, Number.NaN]) {
+      expect(() => resolveMaxOutputBytes(invalid, {})).toThrow(ScidataToolError)
+      expect(() => resolveMaxOutputBytes(invalid, {})).toThrow(/maxOutputBytes must be an integer/)
+    }
+    expect(() => resolveMaxOutputBytes(undefined, { SCIDATA_MAX_OUTPUT_BYTES: 'nope' })).toThrow(/maxOutputBytes must be an integer/)
+    expect(() => bundleWith(new ScriptedRunner(), { maxOutputBytes: 100 })).toThrow(/maxOutputBytes must be an integer/)
+    const bundle = bundleWith(new ScriptedRunner(), { maxOutputBytes: MIN_OUTPUT_BYTES })
+    expect(bundle.tools).toHaveLength(3)
+  })
+
+  it('rejects blank pythonPath from explicit config or environment', () => {
+    expect(() => createScidataBundle({ env: { SCIDATA_PYTHON: '   ' }, projectRoot: root })).toThrow(/pythonPath must be a non-empty string/)
+    expect(() => bundleWith(new ScriptedRunner(), { pythonPath: '  ' })).toThrow(/pythonPath must be a non-empty string/)
+  })
+
+  it('resolves timeoutMs from config, environment, or default and rejects non-integers consistently', () => {
+    expect(resolveTimeoutMs(undefined, {})).toBe(DEFAULT_SCIDATA_TIMEOUT_MS)
+    expect(resolveTimeoutMs(undefined, {})).toBe(60_000)
+    expect(resolveTimeoutMs(undefined, { SCIDATA_TIMEOUT_MS: '1500' })).toBe(1500)
+    expect(resolveTimeoutMs(2000, { SCIDATA_TIMEOUT_MS: '1500' })).toBe(2000)
+    expect(resolveTimeoutMs(undefined, { SCIDATA_TIMEOUT_MS: '   ' })).toBe(60_000)
+    expect(resolveTimeoutMs(1, {})).toBe(1)
+    for (const invalid of [0, -1, 1.5, 2_147_483_648, Number.POSITIVE_INFINITY, Number.NaN]) {
+      expect(() => resolveTimeoutMs(invalid, {})).toThrow(ScidataToolError)
+      expect(() => resolveTimeoutMs(invalid, {})).toThrow(/timeoutMs must be an integer/)
+    }
+    for (const raw of ['abc', '1.5', '0', '-1']) {
+      expect(() => resolveTimeoutMs(undefined, { SCIDATA_TIMEOUT_MS: raw })).toThrow(ScidataToolError)
+    }
+    expect(() => createScidataBundle({ env: { SCIDATA_TIMEOUT_MS: 'not-a-number' }, projectRoot: root, runner: new PythonRunner() }))
+      .toThrow(/timeoutMs must be an integer/)
+  })
+
+  it('caps the rendered summary with head/tail context without splitting surrogate pairs', () => {
+    const bundle = bundleWith(new ScriptedRunner())
+    const run = toolNamed(bundle.tools, 'scidata_run')
+    const blob = '😀'.repeat(Math.ceil(MAX_RENDERED_SUMMARY_CHARS * 1.5 / 2))
+    const value: ScidataToolOutput = {
+      ok: true,
+      exitCode: 0,
+      summary: { rows: 30, blob },
+      cleanedPath: 'C:\\out\\cleaned.csv',
+      summaryPath: 'C:\\out\\summary.json',
+      stdout: 'done',
+      stderr: '',
+      error: null,
+    }
+    const render = run.output.render as unknown as (args: unknown, value: ScidataToolOutput) => Array<{ type: string; text: string }>
+    const text = render({}, value)[0]?.text ?? ''
+    expect(text).toContain('[rendered summary truncated:')
+    expect(text).toContain('full JSON is stored in summaryPath')
+    expect(text).toContain('"rows": 30')
+    expect(text).toContain('😀')
+    expect(text.length).toBeLessThan(blob.length + 2500)
+    expect(hasUnpairedSurrogate(text)).toBe(false)
+
+    const small = formatScidataOutput({ ...value, summary: { rows: 30 } })
+    expect(small).toContain('"rows": 30')
+    expect(small).not.toContain('rendered summary truncated')
   })
 })
 
@@ -594,13 +751,15 @@ describe('scidata_run', () => {
   })
 
   it('reports SUMMARY_READ_FAILED with artifact paths when the summary is missing or invalid JSON', async () => {
+    const realRoot = await realpath(root)
+    await writeFile(join(root, 'examples', 'cleaned.csv'), 'value\n')
     const runner = new ScriptedRunner(
       () => runResult({ stdout: savedLine('examples/cleaned.csv', 'examples/missing-summary.json') }),
       () => runResult({ stdout: savedLine('examples/cleaned.csv', 'examples/summary.json') }),
     )
+    runner.materializeArtifacts = false
     const run = toolNamed(bundleWith(runner).tools, 'scidata_run')
     const missing = await run.execute({ configPath: 'configs/demo.yaml' }, context()) as ScidataToolOutput
-    const realRoot = await realpath(root)
     expect(missing.ok).toBe(false)
     expect(missing.exitCode).toBe(0)
     expect(missing.error?.code).toBe('SUMMARY_READ_FAILED')
@@ -614,6 +773,148 @@ describe('scidata_run', () => {
     expect(invalid.error?.code).toBe('SUMMARY_READ_FAILED')
     expect(invalid.summaryPath).toBe(defaultSummaryReal)
     expectValidOutput(invalid)
+  })
+
+  it('reports ARTIFACT_MISSING when a successful CLI claims a cleaned file that does not exist', async () => {
+    await writeFile(defaultSummaryReal, JSON.stringify({ rows: 30 }))
+    const runner = new ScriptedRunner(
+      () => runResult({ exitCode: 2, stderr: "invalid choice: 'run'" }),
+      () => runResult({ stdout: savedLine('examples/missing-cleaned.csv', 'examples/summary.json') }),
+    )
+    runner.materializeArtifacts = false
+    const output = await toolNamed(bundleWith(runner).tools, 'scidata_run')
+      .execute({ configPath: 'configs/demo.yaml' }, context()) as ScidataToolOutput
+    expect(output).toMatchObject({
+      ok: false,
+      exitCode: 0,
+      summary: null,
+      cleanedPath: join(await realpath(root), 'examples', 'missing-cleaned.csv'),
+      summaryPath: defaultSummaryReal,
+      error: { code: 'ARTIFACT_MISSING' },
+    })
+    expect(output.error?.message).toContain('cleaned output could not be verified')
+    expect(output.stdout).toContain('missing-cleaned.csv')
+    expectValidOutput(output)
+  })
+
+  it('refuses to load an oversized summary.json', async () => {
+    await writeFile(join(root, 'examples', 'cleaned.csv'), 'value\n')
+    await writeFile(defaultSummaryReal, 'x'.repeat(MAX_SUMMARY_BYTES + 1))
+    const runner = new ScriptedRunner(
+      () => runResult({ exitCode: 2, stderr: "invalid choice: 'run'" }),
+      () => runResult({ stdout: savedLine('examples/cleaned.csv', 'examples/summary.json') }),
+    )
+    runner.materializeArtifacts = false
+    const output = await toolNamed(bundleWith(runner).tools, 'scidata_run')
+      .execute({ configPath: 'configs/demo.yaml' }, context()) as ScidataToolOutput
+    expect(output).toMatchObject({ ok: false, exitCode: 0, summary: null, error: { code: 'SUMMARY_READ_FAILED' } })
+    expect(output.error?.message).toContain(`exceeding the ${MAX_SUMMARY_BYTES}-byte limit`)
+    expect(output.cleanedPath).toBe(join(await realpath(root), 'examples', 'cleaned.csv'))
+    expect(output.summaryPath).toBe(defaultSummaryReal)
+    expectValidOutput(output)
+  })
+
+  it('inserts derived overrides before a YAML document-end marker and keeps one document', async () => {
+    const markerConfig = join(root, 'configs', 'marker.yaml')
+    const original = 'input: data/sample.csv\nvalue_columns: [value]\noutlier_method: iqr\n...\n'
+    await writeFile(markerConfig, original)
+    let tempContent = ''
+    const runner = new ScriptedRunner(
+      () => runResult({ exitCode: 2, stderr: "invalid choice: 'run'" }),
+      async (request) => {
+        tempContent = await readFile(request.args[request.args.indexOf('--config') + 1] ?? '', 'utf8')
+        return runResult({ stdout: savedLine('examples/cleaned.csv', 'examples/summary.json') })
+      },
+    )
+    const output = await toolNamed(bundleWith(runner).tools, 'scidata_run').execute({
+      configPath: 'configs/marker.yaml',
+      chunksize: 9,
+      outlierMethod: 'zscore',
+    }, context()) as ScidataToolOutput
+    expect(output.ok).toBe(true)
+    expect(tempContent.match(/^\.\.\.$/gm)).toHaveLength(1)
+    expect(tempContent.trimEnd().endsWith('...')).toBe(true)
+    const chunksizeAt = tempContent.indexOf('chunksize: 9\n')
+    const outlierAt = tempContent.indexOf('outlier_method: zscore\n')
+    const endAt = tempContent.indexOf('\n...\n')
+    expect(chunksizeAt).toBeGreaterThan(-1)
+    expect(outlierAt).toBeGreaterThan(-1)
+    expect(endAt).toBeGreaterThan(outlierAt)
+    expect(tempContent).toContain('outlier_chain: []\n')
+    expect(await readFile(markerConfig, 'utf8')).toBe(original)
+  })
+
+  it('derives valid YAML from flow-style roots and from files with comments after the document-end marker', async () => {
+    const cases = [
+      {
+        name: 'flow-root.yaml',
+        original: '{input: data/sample.csv, value_columns: [value], outlier_chain: [mad]}\n',
+      },
+      {
+        name: 'trailing-comment.yaml',
+        original: 'input: data/sample.csv\noutlier_method: iqr\n...\n# keep this comment\n\n',
+      },
+      {
+        name: 'duplicate-keys.yaml',
+        original: 'input: data/sample.csv\nchunksize: 3\nchunksize: 5\noutlier_method: iqr\noutlier_method: mad\noutlier_chain: [percentile]\noutlier_chain: [mad]\n',
+      },
+    ]
+    for (const entry of cases) {
+      const configPath = join(root, 'configs', entry.name)
+      await writeFile(configPath, entry.original)
+      let derived = ''
+      const runner = new ScriptedRunner(
+        () => runResult({ exitCode: 2, stderr: "invalid choice: 'run'" }),
+        async (request) => {
+          derived = await readFile(request.args[request.args.indexOf('--config') + 1] ?? '', 'utf8')
+          return runResult({ stdout: savedLine('examples/cleaned.csv', 'examples/summary.json') })
+        },
+      )
+      const output = await toolNamed(bundleWith(runner).tools, 'scidata_run').execute({
+        configPath: `configs/${entry.name}`,
+        chunksize: 12,
+        outlierMethod: 'zscore',
+      }, context()) as ScidataToolOutput
+      expect(output.ok).toBe(true)
+      const parsed = parseYaml(derived, { uniqueKeys: false }) as Record<string, unknown>
+      expect(parsed).toMatchObject({
+        input: 'data/sample.csv',
+        chunksize: 12,
+        outlier_method: 'zscore',
+        outlier_chain: [],
+      })
+      expect(await readFile(configPath, 'utf8')).toBe(entry.original)
+    }
+  })
+
+  it('rejects a non-mapping or syntactically invalid source config before spawning when an override is requested', async () => {
+    await writeFile(join(root, 'configs', 'sequence.yaml'), '- input\n- value\n')
+    await writeFile(join(root, 'configs', 'broken.yaml'), 'input: [unterminated\n')
+    for (const name of ['sequence.yaml', 'broken.yaml']) {
+      const runner = new ScriptedRunner(() => runResult())
+      const execute = toolNamed(bundleWith(runner).tools, 'scidata_run').execute
+      await expect(execute({
+        configPath: `configs/${name}`,
+        outlierMethod: 'mad',
+      }, context())).rejects.toMatchObject({ code: 'INVALID_CONFIG' })
+      expect(runner.calls).toHaveLength(0)
+    }
+  })
+
+  it('removes the temporary override config even when the CLI fails', async () => {
+    let tempPath = ''
+    const runner = new ScriptedRunner(async (request) => {
+      tempPath = request.args[request.args.indexOf('--config') + 1] ?? ''
+      return runResult({ exitCode: 1, stderr: '[error] simulated pipeline failure\n' })
+    })
+    const output = await toolNamed(bundleWith(runner).tools, 'scidata_run').execute({
+      configPath: 'configs/demo.yaml',
+      chunksize: 5,
+    }, context()) as ScidataToolOutput
+    expect(output).toMatchObject({ ok: false, exitCode: 1, error: { code: 'NON_ZERO_EXIT' } })
+    expect(tempPath).not.toBe('')
+    expect(tempPath).not.toBe(configReal)
+    await expect(readFile(tempPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 
@@ -641,7 +942,7 @@ describe('scidata_validate', () => {
     expectValidOutput(output)
   })
 
-  it('maps a real validation failure (exit 1) to ok:false NON_ZERO_EXIT without fallback', async () => {
+  it('maps a real validation failure (exit 1 after validate started) to VALIDATION_FAILED without fallback', async () => {
     const runner = new ScriptedRunner(() => runResult({
       exitCode: 1,
       stdout: '[validate] schema: FAIL\n',
@@ -650,9 +951,48 @@ describe('scidata_validate', () => {
     const validate = toolNamed(bundleWith(runner).tools, 'scidata_validate')
     const output = await validate.execute({ configPath: 'configs/demo.yaml' }, context()) as ScidataToolOutput
     expect(runner.calls).toHaveLength(1)
-    expect(output).toMatchObject({ ok: false, exitCode: 1, summary: null, error: { code: 'NON_ZERO_EXIT' } })
+    expect(output).toMatchObject({ ok: false, exitCode: 1, summary: null, error: { code: 'VALIDATION_FAILED' } })
     expect(output.stdout).toContain('schema: FAIL')
     expect(output.stderr).toContain('schema invalid')
+    expectValidOutput(output)
+  })
+
+  it('keeps a generic exit-1 failure without validate output as NON_ZERO_EXIT', async () => {
+    const runner = new ScriptedRunner(() => runResult({
+      exitCode: 1,
+      stdout: '',
+      stderr: '[error] config invalid: boom\n',
+    }))
+    const validate = toolNamed(bundleWith(runner).tools, 'scidata_validate')
+    const output = await validate.execute({ configPath: 'configs/demo.yaml' }, context()) as ScidataToolOutput
+    expect(runner.calls).toHaveLength(1)
+    expect(output).toMatchObject({ ok: false, exitCode: 1, summary: null, error: { code: 'NON_ZERO_EXIT' } })
+    expect(output.stdout).toBe('')
+    expectValidOutput(output)
+  })
+
+  it('keeps a validate crash (banner/verdict already printed plus traceback) as NON_ZERO_EXIT, not a data verdict', async () => {
+    const runner = new ScriptedRunner(() => runResult({
+      exitCode: 1,
+      stdout: '[validate] 行数=30 列=2\n[validate] schema: OK\n',
+      stderr: 'Traceback (most recent call last):\n  File "quality.py", line 42, in validate_quality\nRuntimeError: boom\n',
+    }))
+    const validate = toolNamed(bundleWith(runner).tools, 'scidata_validate')
+    const output = await validate.execute({ configPath: 'configs/demo.yaml' }, context()) as ScidataToolOutput
+    expect(output).toMatchObject({ ok: false, exitCode: 1, summary: null, error: { code: 'NON_ZERO_EXIT' } })
+    expect(output.stderr).toContain('Traceback (most recent call last):')
+    expectValidOutput(output)
+  })
+
+  it('keeps exit-1 output that only echoes the validate banner as NON_ZERO_EXIT', async () => {
+    const runner = new ScriptedRunner(() => runResult({
+      exitCode: 1,
+      stdout: '[validate] 行数=30 列=2\n',
+      stderr: '[error] unexpected internal error\n',
+    }))
+    const validate = toolNamed(bundleWith(runner).tools, 'scidata_validate')
+    const output = await validate.execute({ configPath: 'configs/demo.yaml' }, context()) as ScidataToolOutput
+    expect(output).toMatchObject({ ok: false, exitCode: 1, summary: null, error: { code: 'NON_ZERO_EXIT' } })
     expectValidOutput(output)
   })
 
@@ -750,19 +1090,24 @@ describe('plugin entry lifecycle', () => {
     expect(inject).toEqual(['tools'])
 
     const registered: ToolDefinition[] = []
-    let cleanup: (() => void) | undefined
-    const register = vi.fn((tool: ToolDefinition) => { registered.push(tool) })
-    const effect = vi.fn((activate: () => (() => void)) => { cleanup = activate() })
+    const unregistered: string[] = []
+    const cleanups: Array<() => void> = []
+    const register = vi.fn((tool: ToolDefinition) => {
+      registered.push(tool)
+      return () => { unregistered.push(tool.name) }
+    })
+    const effect = vi.fn((activate: () => (() => void)) => { cleanups.push(activate()) })
     const ctx = { tools: { register }, effect } as unknown as Parameters<typeof apply>[0]
     const disposeSpy = vi.spyOn(PythonRunner.prototype, 'dispose')
     try {
       apply(ctx, { projectRoot: root })
       expect(registered.map(tool => tool.name)).toEqual(['scidata_demo', 'scidata_run', 'scidata_validate'])
       expect(register).toHaveBeenCalledTimes(3)
-      expect(effect).toHaveBeenCalledTimes(1)
-      expect(typeof cleanup).toBe('function')
+      expect(effect).toHaveBeenCalledTimes(4)
+      expect(cleanups.every(cleanup => typeof cleanup === 'function')).toBe(true)
       expect(disposeSpy).not.toHaveBeenCalled()
-      cleanup?.()
+      for (const cleanup of [...cleanups].reverse()) cleanup()
+      expect(unregistered).toEqual(['scidata_validate', 'scidata_run', 'scidata_demo'])
       expect(disposeSpy).toHaveBeenCalledTimes(1)
     } finally {
       disposeSpy.mockRestore()

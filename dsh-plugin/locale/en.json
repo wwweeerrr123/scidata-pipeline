@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SciData Pipeline data cleaning",
+    "description": "Adds the native scidata_demo, scidata_run, and scidata_validate tools. They are a TypeScript wrapper that runs the existing SciData-Pipeline Python CLI to produce a demo, clean a configured dataset, or validate it. It does not reimplement cleaning logic. Requires a local Python environment with the SciData-Pipeline dependencies (pandas, numpy, and PyYAML). Use the tools from an agent conversation; no commands or UI panels are added."
+  }
+}
