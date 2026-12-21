@@ -11,7 +11,7 @@ SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**
 3. **出结果**：写一份 `cleaned.csv`，一份 `summary.json`（样本数、均值、标准差、最小 / 最大值、耗时 p50 与总计、清洗口径与截断个数）。
 4. **跑之前先验配置**：schema 过不了就直接失败，不会先跑半小时再告诉你 YAML 写错了。
 
-![装上之后 DSH 里多出三个工具：scidata_demo、scidata_run、scidata_validate](assets/screenshot-1-tools.png)
+![装上之后 DSH 里多出四个工具：scidata_demo、scidata_run、scidata_validate、scidata_feedback](assets/screenshot-1-tools.png)
 
 ### ① 一句话跑通演示
 
@@ -27,7 +27,7 @@ SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**
 
 ![sample_raw.csv 与 cleaned.csv 并排对比，空值被补、9999.0 被截断](assets/screenshot-4-diff.png)
 
-> 以上四张图是本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、插件 `0.2.0`、Python `3.13.16`、pandas `3.1.2`）：`scidata_demo` 599 ms、`scidata_run` 1016 ms、`scidata_validate` 447 ms，图里的数字都能在当次 `summary.json` 里对上。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与页面右下角常驻的“反馈意见 / Feedback”浮动按钮（见下文）。
+> 以上四张图是本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、Python `3.13.16`、pandas `3.1.2`）。`0.2.4` 重新实测：`scidata_demo` 521 ms、`scidata_run` 517 ms、`scidata_validate` 389 ms、`scidata_feedback` 3 ms，图里的数字都能在当次 `summary.json` / 收件箱记录里对上。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与页面右下角常驻的“反馈意见 / Feedback”浮动按钮（见下文）。
 
 **什么时候用得上**：仿真跑完想快速看一眼数据质量；清洗口径要跟同事对齐、需要有据可查的 summary；批量跑实验前先验配置。
 **不适合**：想要图形界面点点点，或者数据源不是 CSV + YAML 的场景。
@@ -80,6 +80,18 @@ SciData 三个工具的行为细节：
 - 样式只用 DSH 主题变量 `--dsw-alias-*`（及 `color-mix`），不使用硬编码颜色；不导入任何 Harness Client 包，只用 DSH 注入的 `react`。
 - 客户端只通过 `dsh.client` 清单在 Web 平台加载（`immediately: true`）；`inject` 精确声明实际依赖的包：`@deepseek-ai/dsh-api-remotes`（`remote`）、`@deepseek-ai/dsh-api-session-controller`（`sessions`）、`@deepseek-ai/dsh-client-locale`（`locale`）、`@deepseek-ai/dsh-client-ui-commands`（远程命令）、`@deepseek-ai/dsh-client-ui-layout`（提供 `shell.overlay` 的 `AppFrame`）。运行期 Cordis 注入 `slots`、`locale`、`remote`、`remote.commands`、`sessions`（`remote` 与 `remote.commands` 都要声明，否则访问 `ctx.remote.commands` 会被 Cordis 拒绝，这是真实 DSH 联调中修过的问题）。
 - 如果宿主没有 `commands` 服务，三个 SciData 工具仍能注册；`/scidata-feedback` 与按钮所依赖的命令链路不可用。UI 会提示“反馈命令当前不可用，请确认 dsh-scidata-plugin 已加载并重启 DSH”，而不会产生假成功。
+
+### 实际界面（0.2.4 本机实拍）
+
+按钮在欢迎页（没有任何会话内容、没有输入框）就已经在右下角，点开是能真正提交的表单，提交后拿到回执与反馈编号：
+
+![欢迎页右下角常驻“反馈意见 / Feedback”按钮，实测 rect [1229,928,169,34]（视口 1418×982）](assets/screenshot-5-feedback-button.png)
+
+![点开后的表单：类别 / 标题 / 详细描述 / 联系方式（可选），带字数计数与“仅本机收件箱”提示](assets/screenshot-6-feedback-dialog.png)
+
+![提交后的回执：明确写“已保存到本机，尚未发送给维护者”，并给出可追溯的反馈编号](assets/screenshot-7-feedback-receipt.png)
+
+> 这三张由隔离 `DSH_HOME` + Chromium UAT 的真实截屏合成（白底排版，截屏内容未改动）：按钮 `display:flex; visibility:visible`，中心 `elementFromPoint` 命中自身；提交后 `~/.dsh/scidata-feedback/*.json` 实际落盘 390 bytes，含 `plugin.version: 0.2.4`；390×844 移动端、浅色主题同样实测通过。
 
 ### 输入约束（三端一致）
 
