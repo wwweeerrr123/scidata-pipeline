@@ -2,6 +2,46 @@
 
 SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.2.4`，适配仓库 `v1.0.3` 的 Python CLI（不要求也不会改动 Python 核心）。
 
+## 它能干什么
+
+装进 DSH 之后，你对着会话说一句「把 demo 跑一遍」或者「用这个配置清洗一下」就够了，不用自己写 pandas：
+
+1. **读原始日志**（CSV）：`sample_raw.csv` 这种仿真 / 实验记录。
+2. **清洗**：缺失值按中位数或均值补上，离群值按 `iqr` / `mad` / `zscore` / `percentile` 截断到边界内。
+3. **出结果**：写一份 `cleaned.csv`，一份 `summary.json`（样本数、均值、标准差、最小 / 最大值、耗时 p50 与总计、清洗口径与截断个数）。
+4. **跑之前先验配置**：schema 过不了就直接失败，不会先跑半小时再告诉你 YAML 写错了。
+
+![装上之后 DSH 里多出三个工具：scidata_demo、scidata_run、scidata_validate](assets/screenshot-1-tools.png)
+
+### ① 一句话跑通演示
+
+![在会话里调用 scidata_demo，终端里打印四步进度与产物路径](assets/screenshot-2-demo.png)
+
+### ② 同一条管线换口径重跑
+
+想对比 IQR 和 MAD 的差别，不用改配置文件——调用时带上 `outlierMethod: "mad"`、`chunksize: 10` 就行，插件在配置旁边写一份临时 YAML 交给 Python，跑完删掉，源文件一个字节不动。
+
+![scidata_run 覆盖 outlierMethod 与 chunksize 后的边界、截断数与均值变化](assets/screenshot-3-override.png)
+
+### ③ 看清楚到底改了哪几个格子
+
+![sample_raw.csv 与 cleaned.csv 并排对比，空值被补、9999.0 被截断](assets/screenshot-4-diff.png)
+
+> 以上四张图是本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、插件 `0.2.0`、Python `3.13.16`、pandas `3.1.2`）：`scidata_demo` 599 ms、`scidata_run` 1016 ms、`scidata_validate` 447 ms，图里的数字都能在当次 `summary.json` 里对上。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与页面右下角常驻的“反馈意见 / Feedback”浮动按钮（见下文）。
+
+**什么时候用得上**：仿真跑完想快速看一眼数据质量；清洗口径要跟同事对齐、需要有据可查的 summary；批量跑实验前先验配置。
+**不适合**：想要图形界面点点点，或者数据源不是 CSV + YAML 的场景。
+
+安装（DSH 0.2.x / 0.3.x）：
+
+```bash
+dsh plugin --profile web add dsh-scidata-plugin
+```
+
+装完把插件行的 `projectRoot` 指到 scidata-pipeline 仓库根、`pythonPath` 指到装了 `pandas` / `numpy` / `PyYAML` 的解释器即可，细节见下面的[配置项](#配置项)。
+
+## 定位与实现
+
 > **定位：TypeScript 包装 + 调用现有 Python CLI；外加一个有真实后端的应用内反馈入口。**
 >
 > - `scidata_demo` / `scidata_run` / `scidata_validate` 只做三件事：用 `defineTool` 声明参数/输出 schema；在 `execute` 里用异步 `child_process.spawn` 调用现有 Python CLI；转发取消信号、设置超时、捕获有界 `stdout`/`stderr`、映射退出码，并在卸载时清理子进程。清洗、统计、校验规则仍全部由 Python 实现，**没有把清洗逻辑重写成 TypeScript，也没有修改 Python 核心代码或旧入口**。
