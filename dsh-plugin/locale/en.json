@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "SciData Pipeline data cleaning",
-    "description": "Adds the native scidata_demo, scidata_run, and scidata_validate tools. They are a TypeScript wrapper that runs the existing SciData-Pipeline Python CLI to produce a demo, clean a configured dataset, or validate it. It does not reimplement cleaning logic. Requires a local Python environment with the SciData-Pipeline dependencies (pandas, numpy, and PyYAML). Use the tools from an agent conversation; no commands or UI panels are added."
+    "title": "SciData Pipeline data cleaning & feedback",
+    "description": "Adds the native scidata_demo, scidata_run, scidata_validate, and scidata_feedback tools, plus a persistent “Feedback / 反馈意见” floating button in the bottom-right corner of the app (visible on the welcome and conversation screens) and the /scidata-feedback command. The Feedback button opens an in-app form and really submits through the configured channel: a local JSON inbox by default, a webhook, or a prefilled GitHub issue URL. The SciData tools are a TypeScript wrapper that runs the existing SciData-Pipeline Python CLI (demo, clean, validate) and does not reimplement cleaning logic. SciData tools require local Python with pandas, numpy, and PyYAML; feedback does not need Python."
   }
 }

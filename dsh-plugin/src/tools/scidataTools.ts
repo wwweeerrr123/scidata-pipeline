@@ -18,6 +18,12 @@ import {
   PythonRunner,
   type PythonRunResult,
 } from '../runtime/pythonRunner.ts'
+import {
+  FeedbackService,
+  parseFeedbackConfig,
+  type FeedbackConfig,
+} from '../feedback/feedbackService.ts'
+import { createFeedbackTool } from '../feedback/feedbackTools.ts'
 
 /** The demo config resolved when scidata_demo is called without configPath. */
 export const DEFAULT_CONFIG_PATH = 'configs/demo.yaml'
@@ -118,6 +124,8 @@ export interface ScidataPluginConfig {
   timeoutMs?: number
   /** Per-stream stdout/stderr capture limit in bytes. Defaults to SCIDATA_MAX_OUTPUT_BYTES or 32768. */
   maxOutputBytes?: number
+  /** Optional feedback delivery settings (local inbox, webhook, or prefilled GitHub issue). */
+  feedback?: FeedbackConfig
 }
 
 export interface ScidataToolOptions extends ScidataPluginConfig {
@@ -125,11 +133,16 @@ export interface ScidataToolOptions extends ScidataPluginConfig {
   env?: NodeJS.ProcessEnv
   /** Inject a runner (tests). The returned bundle owns and disposes it. */
   runner?: PythonRunner
+  /** Inject a feedback service (tests). By default one is created from `feedback`. */
+  feedbackService?: FeedbackService
+  /** Inject fetch for webhook feedback tests. */
+  fetch?: typeof globalThis.fetch
 }
 
 export interface ScidataToolBundle {
   tools: ToolDefinition[]
   runner: PythonRunner
+  feedback: FeedbackService
   /** Kill live children; safe to call more than once. */
   dispose: () => void
 }
@@ -297,11 +310,11 @@ export type ScidataPluginConfigResult =
 export function parseScidataPluginConfig(value: unknown): ScidataPluginConfigResult {
   if (value === undefined) return { ok: true, value: {} }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return { ok: false, issues: ['config must be an object with projectRoot, pythonPath, timeoutMs, or maxOutputBytes'] }
+    return { ok: false, issues: ['config must be an object with projectRoot, pythonPath, timeoutMs, maxOutputBytes, or feedback'] }
   }
   const source = value as Record<string, unknown>
   const issues: string[] = []
-  const allowed = new Set(['projectRoot', 'pythonPath', 'timeoutMs', 'maxOutputBytes'])
+  const allowed = new Set(['projectRoot', 'pythonPath', 'timeoutMs', 'maxOutputBytes', 'feedback'])
   for (const key of Object.keys(source)) {
     if (!allowed.has(key)) issues.push(`unknown config key "${key}" (allowed: ${[...allowed].join(', ')})`)
   }
@@ -334,6 +347,16 @@ export function parseScidataPluginConfig(value: unknown): ScidataPluginConfigRes
       issues.push(`maxOutputBytes must be an integer between ${MIN_OUTPUT_BYTES} and ${MAX_OUTPUT_BYTES_LIMIT}`)
     } else {
       parsed.maxOutputBytes = rawLimit
+    }
+  }
+
+  const rawFeedback = source.feedback
+  if (rawFeedback !== undefined) {
+    const feedback = parseFeedbackConfig(rawFeedback)
+    if (!feedback.ok) {
+      issues.push(...feedback.issues)
+    } else {
+      parsed.feedback = feedback.value
     }
   }
 
@@ -894,7 +917,8 @@ const workdirParameter = {
 } as const
 
 /**
- * Create the three SciData tools bound to one runner/runtime configuration.
+ * Create the three SciData tools plus the feedback tool bound to one
+ * runner/runtime configuration.
  * index.ts registers these definitions with ctx.tools and disposes the bundle
  * through ctx.effect when the plugin unloads.
  */
@@ -910,6 +934,10 @@ export function createScidataBundle(options: ScidataToolOptions = {}): ScidataTo
   const projectRoot = options.projectRoot ?? env.SCIDATA_PROJECT_ROOT ?? process.cwd()
   const runner = options.runner ?? new PythonRunner({ defaultTimeoutMs: timeoutMs, maxOutputBytes })
   const runtime: ToolRuntime = { runner, projectRoot, pythonPath, timeoutMs, env }
+  const feedback = options.feedbackService ?? new FeedbackService(options.feedback ?? {}, {
+    env,
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+  })
 
   const scidataDemo = defineTool({
     name: 'scidata_demo',
@@ -973,9 +1001,15 @@ export function createScidataBundle(options: ScidataToolOptions = {}): ScidataTo
     execute: async (args, exec) => await executeValidate(args, exec, runtime),
   })
 
+  const scidataFeedback = createFeedbackTool(feedback)
+
   return {
-    tools: [scidataDemo, scidataRun, scidataValidate],
+    tools: [scidataDemo, scidataRun, scidataValidate, scidataFeedback],
     runner,
-    dispose: () => runner.dispose(),
+    feedback,
+    dispose: () => {
+      feedback.dispose()
+      runner.dispose()
+    },
   }
 }

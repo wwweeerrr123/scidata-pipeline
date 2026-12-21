@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "SciData Pipeline 数据清洗",
-    "description": "注册原生工具 scidata_demo、scidata_run 和 scidata_validate。它们是 TypeScript 包装层，通过现有的 SciData-Pipeline Python CLI 运行演示、清洗配置的数据集或执行校验，不重写清洗逻辑。需要本机具备已安装 SciData-Pipeline 依赖（pandas、numpy、PyYAML）的 Python 环境。在智能体会话中调用这些工具；插件不添加命令或界面面板。"
+    "title": "SciData Pipeline 数据清洗与反馈",
+    "description": "注册原生工具 scidata_demo、scidata_run、scidata_validate、scidata_feedback，并在页面右下角常驻显示醒目的“反馈意见 / Feedback”浮动按钮（欢迎页和对话页均可见），同时提供 /scidata-feedback 命令。点击按钮可填写应用内反馈表单，并按配置真实提交：默认写入本机 JSON 反馈收件箱，也可发送到 Webhook 或生成预填 GitHub Issue 链接。SciData 工具是调用现有 SciData-Pipeline Python CLI（demo、清洗、校验）的 TypeScript 包装层，不重写清洗逻辑。SciData 工具需要本机 Python 及 pandas、numpy、PyYAML；反馈功能不需要 Python。"
   }
 }
