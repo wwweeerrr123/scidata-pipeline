@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SciData Pipeline 数据清洗",
-    "description": "注册原生工具 scidata_demo、scidata_run 和 scidata_validate。它们是 TypeScript 包装层，通过现有的 SciData-Pipeline Python CLI 运行演示、清洗配置的数据集或执行校验，不重写清洗逻辑。需要本机具备已安装 SciData-Pipeline 依赖（pandas、numpy、PyYAML）的 Python 环境。在智能体会话中调用这些工具；插件不添加命令或界面面板。"
+    "description": "让 DSH 直接跑 SciData-Pipeline：读取仿真/实验日志 CSV，缺失值按中位数或均值填充，离群值按 iqr / mad / zscore / percentile 截断，写出 cleaned.csv 与 summary.json（样本数、均值、标准差、最小值/最大值、耗时 p50 与总计、截断个数），并支持跑批前校验配置。提供 scidata_demo、scidata_run、scidata_validate 三个工具；清洗逻辑仍在 Python 里，插件只负责把 CLI 接进会话。需要本机 Python 3.9–3.13 且能 import pandas / numpy / PyYAML。"
   }
 }

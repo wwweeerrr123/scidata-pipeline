@@ -1,7 +1,7 @@
 {
   "name": "dsh-scidata-plugin",
   "version": "0.2.0",
-  "description": "DSH native tool plugin that wraps the SciData-Pipeline Python CLI (demo, run, validate).",
+  "description": "Run SciData-Pipeline from DSH: clean simulation/experiment CSV logs (median fill, iqr/mad/zscore/percentile outlier clipping) into cleaned.csv + summary.json, and validate the config before a batch.",
   "license": "MIT",
   "author": {
     "name": "Fei Qingfeng",
@@ -45,6 +45,8 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "assets/screenshot-*.png",
+    "screenshots.json",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
