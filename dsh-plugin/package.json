@@ -1,7 +1,7 @@
 {
   "name": "dsh-scidata-plugin",
-  "version": "0.2.0",
-  "description": "Run SciData-Pipeline from DSH: clean simulation/experiment CSV logs (median fill, iqr/mad/zscore/percentile outlier clipping) into cleaned.csv + summary.json, and validate the config before a batch.",
+  "version": "0.2.4",
+  "description": "Run SciData-Pipeline from DSH: clean simulation/experiment CSV logs (median fill, iqr/mad/zscore/percentile outlier clipping) into cleaned.csv + summary.json, validate the config before a batch, and submit real in-app feedback through a local inbox, webhook, or prefilled GitHub issue.",
   "license": "MIT",
   "author": {
     "name": "Fei Qingfeng",
@@ -23,10 +23,13 @@
     "data-cleaning",
     "scientific-computing",
     "pandas",
-    "reproducibility"
+    "reproducibility",
+    "feedback"
   ],
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./client.js"
+  ],
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "exports": {
@@ -35,6 +38,7 @@
       "import": "./lib/index.js",
       "default": "./lib/index.js"
     },
+    "./client": "./client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -42,6 +46,7 @@
   },
   "files": [
     "lib",
+    "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -54,6 +59,17 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-commands",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
     }
   },
   "engines": {
@@ -73,8 +89,14 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-commands": "0.3.0-rc.4",
     "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
     "@types/node": "22.15.3",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^26.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
   },
@@ -82,9 +104,9 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
-    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.json && vitest run",
+    "check": "node --check client.js && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json && tsc -p tsconfig.json && vitest run",
     "prepare": "tsc -p tsconfig.json",
-    "prepublishOnly": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json && vitest run"
+    "prepublishOnly": "node --check client.js && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json && vitest run"
   },
   "packageManager": "pnpm@11.28.5",
   "publishConfig": {

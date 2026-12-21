@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { createFeedbackCommand } from './feedback/feedbackTools.ts'
 import {
   ScidataToolError,
   createScidataBundle,
@@ -52,6 +53,12 @@ export function apply(ctx: Context, config: ScidataPluginConfig = {}): void {
   for (const tool of bundle.tools) {
     ctx.effect(() => ctx.tools.register(tool))
   }
+  // `commands` is an optional host capability: keep the three SciData tools
+  // working on hosts that only provide `tools`, and install the UI command when
+  // the command registry is available. Both fibers are owned by this context.
+  ctx.inject(['commands'], (scope) => {
+    scope.effect(() => scope.commands.register(createFeedbackCommand(bundle.feedback)))
+  })
 }
 
 export {
@@ -68,6 +75,49 @@ export {
   resolveTimeoutMs,
   scidataOutputSchema,
 } from './tools/scidataTools.ts'
+export {
+  DEFAULT_FEEDBACK_CHANNEL,
+  DEFAULT_FEEDBACK_DIRECTORY,
+  DEFAULT_FEEDBACK_REPOSITORY,
+  DEFAULT_FEEDBACK_TIMEOUT_MS,
+  FEEDBACK_CATEGORIES,
+  FEEDBACK_CHANNELS,
+  FEEDBACK_LIMITS,
+  FEEDBACK_STATUSES,
+  FeedbackError,
+  FeedbackService,
+  buildGithubIssueUrl,
+  decodeFeedbackPayload,
+  encodeFeedbackPayload,
+  formatFeedbackReceipt,
+  parseFeedbackConfig,
+  parseFeedbackInput,
+  resolveFeedbackConfig,
+} from './feedback/feedbackService.ts'
+export type {
+  FeedbackCategory,
+  FeedbackChannel,
+  FeedbackConfig,
+  FeedbackConfigResult,
+  FeedbackErrorCode,
+  FeedbackInput,
+  FeedbackReceipt,
+  FeedbackServiceOptions,
+  FeedbackStatus,
+  FeedbackSubmission,
+  GithubFeedbackReceipt,
+  LocalFeedbackReceipt,
+  ResolvedFeedbackConfig,
+  WebhookFeedbackReceipt,
+} from './feedback/feedbackService.ts'
+export {
+  createFeedbackCommand,
+  createFeedbackTool,
+  feedbackOutputSchema,
+  formatFeedbackOutput,
+} from './feedback/feedbackTools.ts'
+export type { FeedbackToolOutput } from './feedback/feedbackTools.ts'
+export { PLUGIN_NAME, PLUGIN_VERSION, REPOSITORY_OWNER, REPOSITORY_NAME, REPOSITORY_SLUG, REPOSITORY_URL } from './version.ts'
 export type {
   ResolvedScidataPaths,
   ScidataErrorCode,

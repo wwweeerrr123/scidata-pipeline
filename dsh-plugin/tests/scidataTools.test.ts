@@ -8,6 +8,7 @@ import {
   type ToolDefinition,
   type ToolRunContext,
 } from '@deepseek-ai/dsh-tools'
+import type { CommandDefinition } from '@deepseek-ai/dsh-commands'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import { Config, apply, inject, name } from '../src/index.ts'
@@ -179,9 +180,14 @@ afterEach(async () => {
 })
 
 describe('defineTool parameter and output contracts', () => {
-  it('registers the three tools with the expected ParameterSchemaSpec-derived JSON schema', () => {
+  it('registers the four tools with the expected ParameterSchemaSpec-derived JSON schema', () => {
     const bundle = bundleWith(new ScriptedRunner())
-    expect(bundle.tools.map(tool => tool.name)).toEqual(['scidata_demo', 'scidata_run', 'scidata_validate'])
+    expect(bundle.tools.map(tool => tool.name)).toEqual([
+      'scidata_demo',
+      'scidata_run',
+      'scidata_validate',
+      'scidata_feedback',
+    ])
 
     const run = toolNamed(bundle.tools, 'scidata_run')
     expect(run.parameters).toMatchObject({
@@ -199,6 +205,17 @@ describe('defineTool parameter and output contracts', () => {
     expect((demo.parameters as { required?: string[] }).required ?? []).toEqual([])
     const validate = toolNamed(bundle.tools, 'scidata_validate')
     expect(validate.parameters).toMatchObject({ type: 'object', required: ['configPath'], properties: { configPath: { type: 'string' }, workdir: { type: 'string' } } })
+    const feedback = toolNamed(bundle.tools, 'scidata_feedback')
+    expect(feedback.parameters).toMatchObject({
+      type: 'object',
+      required: ['category', 'title', 'details'],
+      properties: {
+        category: { type: 'string', enum: ['bug', 'idea', 'question', 'other'] },
+        title: { type: 'string' },
+        details: { type: 'string' },
+        contact: { type: 'string' },
+      },
+    })
   })
 
   it('rejects missing/wrong-typed parameters and invalid enum values via defineTool', async () => {
@@ -445,7 +462,7 @@ describe('configuration, output limits, and rendering safety', () => {
     expect(() => resolveMaxOutputBytes(undefined, { SCIDATA_MAX_OUTPUT_BYTES: 'nope' })).toThrow(/maxOutputBytes must be an integer/)
     expect(() => bundleWith(new ScriptedRunner(), { maxOutputBytes: 100 })).toThrow(/maxOutputBytes must be an integer/)
     const bundle = bundleWith(new ScriptedRunner(), { maxOutputBytes: MIN_OUTPUT_BYTES })
-    expect(bundle.tools).toHaveLength(3)
+    expect(bundle.tools).toHaveLength(4)
   })
 
   it('rejects blank pythonPath from explicit config or environment', () => {
@@ -1085,29 +1102,50 @@ describe('scidata_validate', () => {
 })
 
 describe('plugin entry lifecycle', () => {
-  it('exports name/inject, registers all tools, and disposes the runner when the unload effect runs', () => {
+  it('exports name/inject, registers all tools and the command, and disposes everything on unload', () => {
     expect(name).toBe('dsh-scidata-plugin')
     expect(inject).toEqual(['tools'])
 
     const registered: ToolDefinition[] = []
     const unregistered: string[] = []
+    const registeredCommands: CommandDefinition[] = []
+    const unregisteredCommands: string[] = []
     const cleanups: Array<() => void> = []
     const register = vi.fn((tool: ToolDefinition) => {
       registered.push(tool)
       return () => { unregistered.push(tool.name) }
     })
     const effect = vi.fn((activate: () => (() => void)) => { cleanups.push(activate()) })
-    const ctx = { tools: { register }, effect } as unknown as Parameters<typeof apply>[0]
+    const commands = {
+      register: vi.fn((command: CommandDefinition) => {
+        registeredCommands.push(command)
+        return () => { unregisteredCommands.push(command.name) }
+      }),
+    }
+    const injectContext = vi.fn((dependencies: string[], activate: (scope: { effect: typeof effect; commands: typeof commands }) => void) => {
+      expect(dependencies).toEqual(['commands'])
+      activate({ effect, commands })
+    })
+    const ctx = { tools: { register }, effect, inject: injectContext } as unknown as Parameters<typeof apply>[0]
     const disposeSpy = vi.spyOn(PythonRunner.prototype, 'dispose')
     try {
       apply(ctx, { projectRoot: root })
-      expect(registered.map(tool => tool.name)).toEqual(['scidata_demo', 'scidata_run', 'scidata_validate'])
-      expect(register).toHaveBeenCalledTimes(3)
-      expect(effect).toHaveBeenCalledTimes(4)
+      expect(registered.map(tool => tool.name)).toEqual([
+        'scidata_demo',
+        'scidata_run',
+        'scidata_validate',
+        'scidata_feedback',
+      ])
+      expect(registeredCommands.map(command => command.name)).toEqual(['scidata-feedback'])
+      expect(injectContext).toHaveBeenCalledTimes(1)
+      expect(register).toHaveBeenCalledTimes(4)
+      expect(commands.register).toHaveBeenCalledTimes(1)
+      expect(effect).toHaveBeenCalledTimes(6)
       expect(cleanups.every(cleanup => typeof cleanup === 'function')).toBe(true)
       expect(disposeSpy).not.toHaveBeenCalled()
       for (const cleanup of [...cleanups].reverse()) cleanup()
-      expect(unregistered).toEqual(['scidata_validate', 'scidata_run', 'scidata_demo'])
+      expect(unregisteredCommands).toEqual(['scidata-feedback'])
+      expect(unregistered).toEqual(['scidata_feedback', 'scidata_validate', 'scidata_run', 'scidata_demo'])
       expect(disposeSpy).toHaveBeenCalledTimes(1)
     } finally {
       disposeSpy.mockRestore()

@@ -2,6 +2,42 @@
 
 本文件记录 `dsh-scidata-plugin` 的变化；格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。SciData-Pipeline 的 Python 核心版本与其独立维护，本插件的优化不会改变 Python 清洗口径。
 
+## [0.2.4] - 2026-12-21
+
+应用内反馈入口与质量收尾版本。SciData 三个工具的既有参数与 Python 入口保持兼容；Python 核心与仓库版本（`v1.0.3`）不变。
+
+### Added
+
+- **常驻可见的“反馈意见 / Feedback”按钮**：Web 客户端（`client.js`）注册全应用常驻的 `shell.overlay` 根槽位，固定在页面右下角（窄屏自动缩小内边距），欢迎页、空会话页和对话页均可见；通过 `useSessions` 选择主视图会话/最新普通会话，仅在无会话时提交才按需创建空白会话。点击打开可访问的模态对话框（`role="dialog"`、`aria-modal`、焦点循环/恢复、Escape/遮罩关闭、实时计数与字段级错误、窄屏/触摸/减少动效适配），包含类别、标题、详细描述、可选联系方式、当前提交去向与隐私提示、提交/取消/关闭、“再写一条”。提交中可关闭对话框让请求在后台继续，重新打开可看到结果。
+- **真实提交链路**：表单通过 DSH `remote.commands.execute` 调用 Host 命令 `/scidata-feedback`（`recordInput:false`），先用 `ui:info` 获取真实渠道，再用 `ui:b64:<payload>` 的版本化 JSON 信封提交；Host 用 `FeedbackService` 实际提交，与新增的 `scidata_feedback` 工具共享同一套校验/投递实现。
+- **三种反馈渠道**：`local`（默认，写入本机 JSON 收件箱 `~/.dsh/scidata-feedback`，文件 `wx`/`0600`，目录 `0700`）；`webhook`（真实 HTTP POST，可选 Bearer 令牌、超时/取消联动、禁止重定向、错误响应摘要有界清洗）；`github`（返回预填 Issue URL，并在 UI 明确提示“还差一步：在 GitHub 提交 Issue”，不伪称已发送）。`feedback` 嵌套配置严格校验 `channel`、`directory`、`endpoint`、`tokenEnv`、`repository`、`labels`、`timeoutMs`。
+- 客户端本地化字典 `zh` / `en`、可访问性属性（`aria-expanded`/`aria-controls`/`aria-haspopup="dialog"`/`aria-modal`/`role="alert"`/`role="status"`/焦点管理/Escape 关闭），样式仅使用 `--dsw-alias-*` 主题 token。
+- `dsh.client` 清单（`platform: web`、`immediately: true`、依赖注入列表）、`exports["./client"]`、`files` 纳入 `client.js`，`sideEffects` 标记客户端模块；`locale/*.json` 与 `icon.svg` 展示元数据更新到 0.2.4。
+- 新增 `src/version.ts`、`src/feedback/feedbackService.ts`、`src/feedback/feedbackTools.ts`、`tests/feedback.test.ts`、`tests/client.test.ts`；更新 `src/index.ts`（4 个工具、可选 `commands` 注入、生命周期）和 `Config`。
+- TS 测试扩展到 **4 个测试文件、178 个用例**（反馈 86、客户端 24、runner 21、SciData 工具 47），覆盖真实本地文件、Webhook HTTP 行为/令牌脱敏/ dispose 取消、GitHub URL 与仓库校验、命令/工具 schema、结构化 UI 信封、jsdom 模态表单交互、`shell.overlay` 根槽位注册、会话选择/按需创建和远程命令调用。
+
+### Changed
+
+- `package.json` / `src/version.ts` 版本 `0.2.0` → `0.2.4`；`@deepseek-ai/dsh-commands`、React/React-DOM/jsdom 等加入开发/测试依赖（客户端运行时仍由 DSH 注入），锁文件同步。
+- README 与根 README 的 DSH 章节同步反馈入口、三渠道配置、安全边界、验证记录与发布状态；根 CHANGELOG 记录本次插件升级，Python 版本/变更记录保持独立。
+- 升级现有 `scidataTools` 的消息/校验细节与测试（schema、输出渲染、YAML 派生与错误映射不再回退）；属性/字段与 0.2.0 兼容。
+
+### Fixed
+
+- 修复反馈按钮注册在 `conversation.composer.dock` 时欢迎页/无输入框状态完全不渲染、用户看不到入口的问题：改注册始终渲染的 `shell.overlay`，并用真实 DSH Web + Chrome 验证欢迎页按钮可见、可打开表单、可提交并落盘。
+- 修复客户端 Cordis 注入列表只声明 `remote.commands` 而未声明父服务 `remote`，导致真实页面提交时命令服务不可用的问题；补齐注入后真实提交成功。
+- 修复反馈表单联系方式字段标签重复显示“（可选） (选填)”的问题，中英文标签统一为“联系方式”/“Contact”。
+- 修复 Webhook 令牌含非法请求头字符时 `fetch` 错误原文把令牌带入工具/命令结果的问题：发送前校验为可见 ASCII，非法值返回 `FEEDBACK_AUTH_INVALID`；HTTP 状态文本、响应摘要、网络错误统一脱敏令牌（含 URL 编码形式），配置令牌时不再保留可能含敏感信息的底层 `cause`。
+- 修复 GitHub 渠道命令回执携带完整预填 Issue URL/正文、可能进入 DSH 持久化 `command/done.text` 的隐私问题：命令文本现仅返回短回执（普通路径）或不含正文的结构化信封（UI 路径），GitHub 链接由客户端基于本地草稿重建；`recordInput:false` 的边界在 README 中明确说明为只隐藏 `command/run.args`。
+- 修复 `FeedbackService` 卸载时未取消在途 Webhook 请求的问题：新增 `dispose()`、活跃请求计数与请求中止，`bundle.dispose()` 同时释放反馈服务与 Python runner；已取消/卸载后的提交以 `AbortError` 结束。
+- 修复 GitHub `repository` 接受 `.` 单点路径段、owner 下划线等不规范形式导致 URL 规范化后指向错误仓库的问题，改为显式分段白名单校验；直接调用 `buildGithubIssueUrl` 也同样拒绝。
+- 补充清理 C1 控制字符以及双向文本/零宽格式控制符（U+202A–U+202E、U+2066–U+2069 等），避免反馈文本在 Issue/回执/日志中伪装显示顺序；README 明确长度按 UTF-16 代码单元计数。
+- 修正文档中“本地文件 0600 权限已验证”的夸大表述：`0700/0600` mode 仅在 POSIX 生效，Windows 依赖目录继承 ACL，本机 Windows 测试未声称验证 ACL；并修正反馈配置错误码（`INVALID_CONFIG` 与 `INVALID_FEEDBACK_CONFIG` 的触发阶段）、Webhook 摘要大小/错误类型与 `recordInput:false` 隐私边界的说明。
+- 反馈 Webhook 在超时或 abort 发生于读取错误响应体期间时，不再被误报为普通 HTTP 失败，而分别映射为 `FEEDBACK_TIMEOUT` / `AbortError`。
+- 反馈输入规范化在客户端与服务端保持一致（零宽字符、控制字符、CRLF）；GitHub repository 解析拒绝 `..`、前后斜杠等异常形态；labels 全部校验通过后才写入配置。
+- `FeedbackService` 的 `fetch` 缺失检查推迟到 Webhook 提交时，local/GitHub 渠道在没有全局 `fetch` 的运行环境也能工作。
+- 生产构建不再依赖被误标为副作用自由的客户端模块（`sideEffects` 指向 `client.js`）。
+
 ## [0.2.0] - 2026-12-20
 
 工程质量与 DSH 展示元数据版本。工具名、参数与核心 Python 入口保持兼容。

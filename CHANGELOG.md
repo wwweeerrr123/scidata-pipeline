@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.2.4（`dsh-scidata-plugin`，不改变 Python 核心版本与行为）
+
+- 新增全应用常驻的“反馈意见 / Feedback”按钮（`shell.overlay` 根槽位，固定在页面右下角，欢迎页/空会话页/对话页均可见）、应用内表单、`/scidata-feedback` 命令与 `scidata_feedback` 工具；通过 `useSessions` 选择会话并在无会话时提交才按需创建空白会话；表单经 DSH 远程命令通道调用 Host 侧 `FeedbackService` 真实提交，不是占位入口
+- 三种反馈渠道：`local` 默认保存本机 JSON 收件箱（`~/.dsh/scidata-feedback`，`0700` 目录/`0600` 文件、`wx` 不覆盖）；`webhook` 真实 HTTP POST，支持可选 Bearer 令牌、超时/取消、禁止重定向、错误响应摘要有界清洗；`github` 返回预填 Issue 链接并由 UI 明确提示尚未提交，需用户手动完成
+- 严格校验 `feedback` 嵌套配置（`channel` / `directory` / `endpoint` / `tokenEnv` / `repository` / `labels` / `timeoutMs`）与三端一致的输入规范化/长度限制；新增 `src/version.ts`、`src/feedback/feedbackService.ts`、`src/feedback/feedbackTools.ts`、`client.js`、`tests/feedback.test.ts`、`tests/client.test.ts`
+- 客户端 UI 覆盖中英文字典、字数计数、校验/错误/成功/禁用状态、焦点管理、Escape 关闭、“再写一条”与 GitHub 完成提示；样式仅用 `--dsw-alias-*` 主题 token，无硬编码颜色
+- 元数据与打包：`dsh.client`、`exports["./client"]`、`files`、`sideEffects`、locale/icon 更新；版本 `0.2.0` → `0.2.4`；TS 测试 4 个文件 178 个用例（反馈 86、客户端 24、runner 21、SciData 工具 47）
+- 修复真实 DSH 页面联调发现的问题：`conversation.composer.dock` 在欢迎页不渲染导致按钮不可见（迁移至 `shell.overlay`）、客户端未注入父服务 `remote` 导致提交失败、联系方式标签重复显示选填提示；Windows + Chrome headless 真实页面验证欢迎页可见、打开表单、提交与 JSON 落盘
+- 修复 Webhook 在读错误响应体期间超时/取消被误分类、客户端/服务端输入规范化不一致、GitHub repository 异常形态与 labels 部分写入、无全局 `fetch` 时 local/GitHub 被阻断等问题；README/CHANGELOG 同步
+
 ### DSH Plugin 0.2.0（`dsh-scidata-plugin`，不改变 Python 核心版本与行为）
 
 - 严格 `Config`（Standard Schema）校验与 `apply()` 同源校验：`projectRoot`/`pythonPath`/`timeoutMs`/`maxOutputBytes`，拒绝未知键与越界值
