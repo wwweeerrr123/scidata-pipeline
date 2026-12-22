@@ -34,7 +34,7 @@ import {
   resolveTimeoutMs,
   scidataOutputSchema,
   type ScidataToolOutput,
-} from '../src/tools/scidataTools.ts'
+} from '../src/plugin.ts'
 
 type Handler = (request: PythonRunRequest) => PythonRunResult | Promise<PythonRunResult>
 

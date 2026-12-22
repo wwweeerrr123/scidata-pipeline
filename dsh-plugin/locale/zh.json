@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SciData Pipeline 数据清洗与反馈",
-    "description": "让 DSH 直接跑 SciData-Pipeline：读取仿真/实验日志 CSV，缺失值按中位数或均值填充，离群值按 iqr / mad / zscore / percentile 截断，写出 cleaned.csv 与 summary.json（样本数、均值、标准差、最小值/最大值、耗时 p50 与总计、截断个数），并支持跑批前校验配置。提供 scidata_demo、scidata_run、scidata_validate、scidata_feedback 四个工具；并在插件详情页的启用开关旁显示“反馈意见 / Feedback”按钮（与开关同一行，紧邻开关），同时提供 /scidata-feedback 命令：点击按钮可填写应用内反馈表单并按配置真实提交（默认走 GitHub 渠道：生成预填好类型、标题、详情与插件版本的 GitHub Issue 并在新标签页打开 github.com 提交，无需任何令牌；也可配置为写入本机 JSON 反馈收件箱或发送到 Webhook）。清洗逻辑仍在 Python 里，插件只负责把 CLI 接进会话；反馈功能不需要 Python。需要本机 Python 3.9–3.13，且能 import pandas / numpy / PyYAML。"
+    "description": "让 DSH 直接跑 SciData-Pipeline：读取仿真/实验日志 CSV，缺失值按中位数或均值填充，离群值按 iqr / mad / zscore / percentile 截断，写出 cleaned.csv 与 summary.json（样本数、均值、标准差、最小值/最大值、耗时 p50 与总计、截断个数），并支持跑批前校验配置。提供 scidata_demo、scidata_run、scidata_validate、scidata_feedback 四个工具；并在插件详情页的启用开关旁显示“反馈意见 / Feedback”按钮（与开关同一行，紧邻开关），同时提供 /scidata-feedback 命令：点击按钮可填写应用内反馈表单并按配置真实提交（默认走 GitHub 渠道：生成预填好类型、标题、详情与插件版本的 GitHub Issue 并在新标签页打开 github.com 提交，无需任何令牌；也可配置为写入本机 JSON 反馈收件箱或发送到 Webhook）。清洗逻辑仍在 Python 里，插件只负责把 CLI 接进会话；反馈功能不需要 Python。需要本机 Python 3.9–3.13，且能 import pandas / numpy / PyYAML。0.2.8 将插件重构为可扩展框架（特性 / 工具 / 命令 / 服务 / 反馈渠道适配器的注册式装配，单文件 90 KB 产物，198 个 TS 测试），四个工具与 Python 核心 v1.0.3 保持不变。"
   }
 }

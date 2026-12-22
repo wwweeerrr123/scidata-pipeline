@@ -81,9 +81,10 @@ scidata report --config my.yaml       # 生成 Markdown / HTML 报告
 
 ## DSH 插件（可选适配层）
 
-`dsh-plugin/`（插件版本 `0.2.7`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加一个有真实后端的应用内反馈入口；不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。
+`dsh-plugin/`（插件版本 `0.2.8`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加一个有真实后端的应用内反馈入口；不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。`0.2.8` 把插件重构为可扩展的注册式框架，并改用 esbuild 单文件产物、优化体积/加载/运行时开销（四个工具与界面行为不变）。
 
 - 插件包名 `dsh-scidata-plugin`，提供 `scidata_demo`、`scidata_run`、`scidata_validate`、`scidata_feedback` 四个工具，参数使用 DSH 的 `ParameterSchemaSpec`，输出为统一的严格 JSON 对象并渲染为文本块；插件配置经 Standard Schema `Config` 严格校验（顶层 `projectRoot`、`pythonPath`、`timeoutMs`、`maxOutputBytes` 与 `feedback` 嵌套对象，拒绝未知键），并带 `locale/en.json`、`locale/zh.json`、`icon.svg` 展示元数据。
+- **0.2.8 框架化与占用优化**：源码拆为 `core/`（泛型 `Registry<T>`、`defineConfigSection`、`defineFeature`、`createPluginRuntime`）、`scidata/`（`SciDataCli` 能力三态缓存 + `yaml` 懒加载）、`feedback/`（可插拔 `FeedbackChannelAdapter` + 内置 `local`/`webhook`/`github`）与 `plugin.ts`（`createScidataBundle` 统一装配，支持 `options.channels` / `options.features` 追加扩展）；构建改为 esbuild 单文件 `lib/index.js`（90,190 B，不再发布 `.d.ts`）。真实评测（`dsh-plugin/BENCHMARKS.md`）：插件与直接调 Python CLI 在 **9/9 样本** 上 `ok` / `exitCode` / 结构化 `summary.json` / `cleaned.csv` SHA-256 全部一致，包装层热调用开销平均 **+12.0 ms（约 +3.1%）**；新进程 import 中位数 74.1 → 38.1 ms（−49%），import 堆增量 5.16 → 2.96 MB（−43%）；`scidata_run` 类热调用均值 779.6 → 429.6 ms（−45%，能力缓存跳过重复的 `run` 探测）；npm 包 29 → 20 个文件、tarball 2.87 MB → 约 1.08 MB（−62.5%，8 张截图 256 色量化）；Vitest **198 通过**（新增 16 个 framework 用例）、Python 核心回归 **74 通过**。
 - **反馈入口（0.2.4 新增，0.2.5 调整位置，0.2.7 默认渠道改为 GitHub）**：Web 客户端在**插件详情页的启用开关旁边**（`plugins.detail.actions` 槽位，与开关同一行、紧邻开关，只在 `dsh-scidata-plugin` 自己的详情页出现）提供“反馈意见 / Feedback”按钮；点击打开应用内表单，经 DSH 客户端命令通道调用 Host 侧 `/scidata-feedback` 命令真实提交；模型也可调用 `scidata_feedback` 工具，两者共享同一 `FeedbackService`。**默认走 `github` 渠道**：提交后生成包含反馈类型、标题、详情与插件版本的预填 GitHub Issue，并在新标签页打开 `github.com`（无需任何 token；未登录时 GitHub 会先引导登录再回到预填页面），由用户在 GitHub 页面点 “Submit new issue” 完成提交——不是假按钮，也不会自动发帖；表单与按钮文案都明确提示会跳转 GitHub，弹窗被浏览器拦截时回执里保留醒目的“在 GitHub 打开 Issue”按钮。也可配置为 `local` 本机 JSON 收件箱（`~/.dsh/scidata-feedback`）或 `webhook` 真实 HTTP POST（可选 Bearer 令牌）。反馈功能不依赖 Python。
 - `execute` 用异步 `child_process.spawn`（无 `spawnSync`、无 shell 字符串拼接）调用 Python，显式监听并传播 `exec.signal`，支持可配置超时（默认 60s）与每流有界输出捕获（默认 32 KiB，保留头尾且按 UTF-8 码点边界截断）、捕获 `stderr`、原样映射退出码；取消/超时终止整个进程树（POSIX 进程组 `SIGTERM`→`SIGKILL`；Windows 首次即 `taskkill /T /F`，避免先杀父进程导致后代孤儿化），并带 1 秒硬停止兜底，在插件卸载时清理子进程。
 - `v1.0.3` 没有 `run` 子命令：`scidata_run` 会先尝试 `run`，再回退到现有 `clean --config`；`validate` 在 CLI 不可用时只做显式标记的存在性检查，不等价于完整校验，内部 traceback 不会被误报为数据校验失败；`demo` 的 Python 包不可用时回退到 `src/run_batch.py --config`。参数覆盖用 `yaml` 解析并编辑临时派生配置（支持文档结束标记、其后注释与 flow 根映射），不改源配置。
@@ -101,7 +102,7 @@ dsh plugin --profile <你的profile> add <dsh-plugin 的绝对或相对路径>
 dsh --profile <你的profile> --patch ./dsh-plugin/cordis.patch.yml
 ```
 
-DSH Desktop 可在 **Plugins → Add plugin** 选择本地的 `dsh-plugin` 目录安装启用，安装后在“插件”页点进 SciData Pipeline，页头的启用开关右边应看到“反馈意见 / Feedback”按钮。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验已包含客户端 `client.js`；`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7` 已发布到 npm；发布状态以 registry 查询为准（`npm view dsh-scidata-plugin`），详见 `dsh-plugin/CHANGELOG.md`。
+DSH Desktop 可在 **Plugins → Add plugin** 选择本地的 `dsh-plugin` 目录安装启用，安装后在“插件”页点进 SciData Pipeline，页头的启用开关右边应看到“反馈意见 / Feedback”按钮。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验已包含客户端 `client.js`；`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7` 已发布到 npm，`0.2.8` 为当前版本（构建由 `node scripts/build.mjs` 生成单文件 `lib/index.js`；评测数据与复现命令见 [dsh-plugin/BENCHMARKS.md](dsh-plugin/BENCHMARKS.md)）；发布状态以 registry 查询为准（`npm view dsh-scidata-plugin`），详见 `dsh-plugin/CHANGELOG.md`。
 
 ## 真实输出（本机 Windows 11 / Python 3.13 / pandas 2.3.3 实跑）
 

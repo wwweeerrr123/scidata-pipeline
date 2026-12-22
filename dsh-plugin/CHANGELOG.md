@@ -2,6 +2,31 @@
 
 本文件记录 `dsh-scidata-plugin` 的变化；格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。SciData-Pipeline 的 Python 核心版本与其独立维护，本插件的优化不会改变 Python 清洗口径。
 
+## [0.2.8] - 2026-12-22
+
+框架化、可扩展重构与占用优化版本。四个工具的参数/输出、反馈三渠道行为、界面与 Python 核心（`v1.0.3`，tag 未动）均保持不变；`pnpm run check` 198 个 TS 用例通过、Python 74 个回归通过。
+
+### Added
+
+- **通用注册表与特性运行时**（`src/core/`）：
+  - `registry.ts`：泛型 `Registry<T>`，`register(id, item)` 返回幂等 disposer，拒绝空 id / 重复 id；`require` / `get` / `has` / `ids` / `list` / `entries` / `size` / `registerAll`（原子注册、失败逆序回滚）/ `clear`。
+  - `feature.ts`：`defineConfigSection`、`defineFeature`、`createPluginRuntime({ id, features })`——每个特性声明配置分区、工具、命令、服务与 disposer；启动时校验特性 id 与配置 key 唯一；`parseConfig` 拒绝未知 key 并聚合各分区 issues；`create` 按特性顺序 setup，`dispose` 逆序清理且幂等。
+- **SciData 与反馈拆分为可插拔特性**：`src/scidata/{config,paths,cli,output,tools}.ts`（`scidataFeature`、`SciDataCli` 能力三态缓存 `unknown → supported/unsupported`，仅对 invalid-choice / missing-module 缓存，spawnError / timeout / 真实失败不缓存；`yaml` 改为 `await import('yaml')` 懒加载）、`src/feedback/{model,channels,service,tools}.ts`（`FeedbackChannelAdapter` 接口 + `FeedbackChannelRegistry`，内置 `local` / `webhook` / `github`，`FeedbackServiceOptions.channels` 与 `createScidataBundle({ channels })` 可追加自定义渠道；新增 `AdapterFeedbackReceipt` 兼容自定义渠道回执）。
+- **统一装配入口** `src/plugin.ts`：`createScidataBundle(options)` 支持注入 `features` / `channels` / `env` / `runner`；`src/index.ts` 只保留 `name` / `inject` / `Config` / `apply`（注册 4 个工具、`/scidata-feedback` 命令与生命周期），并继续导出全部旧公开符号。
+- **评测与基准**（仅仓库内，不进入 npm 包）：`bench/bench.mjs`（插件 vs 直接调 Python CLI 的 9 样本一致性与耗时基准）、`bench/load-probe.mjs` + `bench/load-compare.mjs`（新进程加载/创建耗时与内存）、`bench/results-*.json` 与 [`BENCHMARKS.md`](BENCHMARKS.md)。新增 `tests/framework.test.ts`（16 用例）。
+- `scripts/build.mjs` 与 devDependency `esbuild@0.28.2`（lockfile 仅 importers 增加 3 行）。
+
+### Changed
+
+- **构建改为 esbuild 单文件产物**：`lib/index.js`（90,190 B；仅外部化 `@deepseek-ai/dsh-tools`，`yaml` 保留动态 import；不再发布 `.d.ts` 与 `types` 字段），替代原 `tsc` 多文件输出（0.2.7 为 12 个文件 128 KB，其中 6 个 JS + 6 个声明文件）；`tsconfig.json` 改为 `noEmit` 专职类型检查，`build` / `prepare` 走 `node scripts/build.mjs`。`src/runtime/pythonRunner.ts` 与 `client.js` 未改。
+- **占用与性能（本机实测，口径见 [`BENCHMARKS.md`](BENCHMARKS.md)）**：新进程 import 中位数 74.1 → 38.1 ms（−49%），import 后堆增量 5.16 → 2.96 MB（−43%），RSS 增量 8.91 → 5.98 MB（−33%）；`scidata_run` 类样本热调用均值 779.6 → 429.6 ms（−45%：0.2.8 在进程内首次探测到 `run` 子命令不受支持后缓存，后续直接走 `clean`，产物与基线逐字节一致）；7 张旧截图统一 256 色量化并新增 1 张框架/评测图（8 张 PNG 合计 2,905,039 B → 1,053,571 B，−63.7%）；npm 包文件 29 → 20，tarball 2.87 MB → 约 1.08 MB（−62.5%，`pnpm pack` 实测）。
+- 版本 `0.2.7` → `0.2.8`：`package.json`、`src/version.ts`、`locale/*.json`、README（根与插件）、CHANGELOG、截图（`screenshot-2/3/4` 的窗口徽章同步重绘为 `v0.2.8`）。
+- 已知限制更新：`scidata_run` 的 `run → clean` 回退只在进程内首次调用产生额外尝试，后续命中能力缓存。
+
+### Tests
+
+- TS 用例 182 → **198**（5 个文件）：新增 `tests/framework.test.ts` 16 例（Registry；createPluginRuntime 配置聚合/顺序/逆序 dispose/重复 id；SciDataCli 能力缓存、validate fallback stderr 复用；自定义渠道与自定义 feature 注入）；其余 4 个文件仅随重构调整导入路径与版本串，断言不变（client 27、feedback 87、scidataTools 47、pythonRunner 21）。
+
 ## [0.2.7] - 2026-12-22
 
 默认反馈渠道调整版本。**不改 SciData 三个工具、反馈校验/投递实现与 Python 核心（`v1.0.3`）**；反馈按钮位置不变（仍在插件详情页启用开关旁边）。

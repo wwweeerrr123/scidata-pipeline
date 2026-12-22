@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import * as React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { parseFeedbackInput } from '../src/feedback/feedbackService.ts'
+import { parseFeedbackInput } from '../src/feedback/service.ts'
 
 interface LoadedModule {
   id: string
@@ -53,7 +53,7 @@ interface MountOptions {
 
 const UI_SCHEMA = 'scidata-feedback/v1'
 const DEFAULT_REPOSITORY = 'wwweeerrr123/scidata-pipeline'
-const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.2.7' }
+const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.2.8' }
 
 let loaded: LoadedModule
 let container: HTMLDivElement
@@ -274,7 +274,7 @@ describe('client.js feedback UI', () => {
   it('renders the entry only for its own bundle, row or item and stays silent elsewhere', async () => {
     const cases: Array<[Record<string, unknown> | undefined, boolean]> = [
       [undefined, true],
-      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.2.7' } }, true],
+      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.2.8' } }, true],
       [{ kind: 'bundle', pkg: { name: 'other-plugin', version: '1.0.0' } }, false],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'scidata', moduleName: 'dsh-scidata-plugin' } }, true],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'mobile', moduleName: 'dsh-mobile-plugin' } }, false],
@@ -561,7 +561,7 @@ describe('client.js feedback UI', () => {
     expect(body).toContain('It would help to export a summary as CSV.')
     expect(body).toContain('**Feedback ID:** fb-github')
     expect(body).toContain('**Category:** idea')
-    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.7')
+    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.8')
     expect(body).toContain('**Contact:** reviewer@example.test')
     expect(url.searchParams.get('labels')).toBe('feedback,dsh-plugin')
     expect(link.textContent).toBe(link.href)

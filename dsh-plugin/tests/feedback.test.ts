@@ -31,7 +31,9 @@ import {
   resolveFeedbackConfig,
   type FeedbackConfig,
   type FeedbackInput,
-} from '../src/feedback/feedbackService.ts'
+  type GithubFeedbackReceipt,
+  type LocalFeedbackReceipt,
+} from '../src/feedback/service.ts'
 import {
   FEEDBACK_UI_SCHEMA,
   createFeedbackCommand,
@@ -39,8 +41,8 @@ import {
   feedbackOutputSchema,
   formatCommandFeedbackReceipt,
   formatFeedbackOutput,
-} from '../src/feedback/feedbackTools.ts'
-import { createScidataBundle, parseScidataPluginConfig } from '../src/tools/scidataTools.ts'
+} from '../src/feedback/tools.ts'
+import { createScidataBundle, parseScidataPluginConfig } from '../src/plugin.ts'
 
 const validInput: FeedbackInput = {
   category: 'bug',
@@ -284,15 +286,16 @@ describe('local feedback inbox', () => {
     })
     expect(receipt.message).toBe(formatFeedbackReceipt(receipt))
     if (receipt.channel !== 'local') throw new Error('expected local receipt')
-    expect(receipt.message).toContain(receipt.path)
+    const local = receipt as LocalFeedbackReceipt
+    expect(receipt.message).toContain(local.path)
     expect(receipt.message).not.toContain(validInput.details)
 
-    const saved = JSON.parse(await readFile(receipt.path, 'utf8'))
+    const saved = JSON.parse(await readFile(local.path, 'utf8'))
     expect(saved).toEqual({
       id: fixedId(),
       createdAt: '2026-12-21T12:00:00.000Z',
       ...validInput,
-      plugin: { name: 'dsh-scidata-plugin', version: '0.2.7' },
+      plugin: { name: 'dsh-scidata-plugin', version: '0.2.8' },
     })
   })
 
@@ -303,12 +306,13 @@ describe('local feedback inbox', () => {
     )
     const first = await service.submit(validInput)
     if (first.channel !== 'local') throw new Error('expected local receipt')
+    const firstLocal = first as LocalFeedbackReceipt
     await expect(service.submit({ ...validInput, title: 'Another valid title' })).rejects.toMatchObject({
       name: 'FeedbackError',
       code: 'FEEDBACK_STORAGE_FAILED',
       message: expect.stringContaining('could not save feedback'),
     })
-    expect(JSON.parse(await readFile(first.path, 'utf8')).title).toBe(validInput.title)
+    expect(JSON.parse(await readFile(firstLocal.path, 'utf8')).title).toBe(validInput.title)
   })
 
   it('reports an unusable feedback directory as FEEDBACK_STORAGE_FAILED', async () => {
@@ -398,14 +402,14 @@ describe('webhook feedback delivery', () => {
     expect(init.headers).toMatchObject({
       Accept: 'application/json',
       'Content-Type': 'application/json; charset=utf-8',
-      'User-Agent': 'dsh-scidata-plugin/0.2.7',
+      'User-Agent': 'dsh-scidata-plugin/0.2.8',
       Authorization: 'Bearer top-secret-token',
     })
     expect(JSON.parse(String(init.body))).toEqual({
       id: fixedId(),
       createdAt: '2026-12-21T12:00:00.000Z',
       ...validInput,
-      plugin: { name: 'dsh-scidata-plugin', version: '0.2.7' },
+      plugin: { name: 'dsh-scidata-plugin', version: '0.2.8' },
     })
   })
 
@@ -629,13 +633,13 @@ describe('prefilled GitHub issue channel', () => {
       const receipt = await service.submit(validInput)
       expect(receipt).toMatchObject({ ok: true, channel: 'github', status: 'ready', id: fixedId() })
       if (receipt.channel !== 'github') throw new Error('expected github receipt')
-      const url = new URL(receipt.url)
+      const url = new URL((receipt as GithubFeedbackReceipt).url)
       expect(`${url.origin}${url.pathname}`).toBe('https://github.com/wwweeerrr123/scidata-pipeline/issues/new')
       expect(url.searchParams.get('title')).toBe('[bug] Feedback button should work')
       const body = url.searchParams.get('body') ?? ''
       expect(body).toContain(validInput.details)
       expect(body).toContain('**Category:** bug')
-      expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.7')
+      expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.8')
       await expect(stat(inboxDir)).rejects.toMatchObject({ code: 'ENOENT' })
     } finally {
       vi.unstubAllGlobals()
@@ -650,7 +654,8 @@ describe('prefilled GitHub issue channel', () => {
     const receipt = await service.submit(validInput)
     expect(receipt).toMatchObject({ ok: true, channel: 'github', status: 'ready', id: fixedId() })
     if (receipt.channel !== 'github') throw new Error('expected github receipt')
-    const url = new URL(receipt.url)
+    const github = receipt as GithubFeedbackReceipt
+    const url = new URL(github.url)
     expect(`${url.origin}${url.pathname}`).toBe('https://github.com/wwweeerrr123/scidata-pipeline/issues/new')
     expect(url.searchParams.get('title')).toBe('[bug] Feedback button should work')
     expect(url.searchParams.get('labels')).toBe('feedback,dsh')
@@ -658,15 +663,15 @@ describe('prefilled GitHub issue channel', () => {
     expect(body).toContain(validInput.details)
     expect(body).toContain(`**Feedback ID:** ${fixedId()}`)
     expect(body).toContain('**Category:** bug')
-    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.7')
+    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.8')
     expect(body).toContain('**Created:** 2026-12-21T12:00:00.000Z')
     expect(body).toContain(`**Contact:** ${validInput.contact}`)
-    expect(receipt.message).toContain(receipt.url)
+    expect(receipt.message).toContain(github.url)
     expect(receipt.message).toBe(formatFeedbackReceipt(receipt))
 
     const anonymous = await service.submit({ ...validInput, contact: undefined })
     if (anonymous.channel !== 'github') throw new Error('expected github receipt')
-    expect(new URL(anonymous.url).searchParams.get('body')).not.toContain('**Contact:**')
+    expect(new URL((anonymous as GithubFeedbackReceipt).url).searchParams.get('body')).not.toContain('**Contact:**')
   })
 
   it('reports FEEDBACK_URL_TOO_LONG instead of returning a truncated or broken issue link', async () => {
@@ -687,7 +692,7 @@ describe('prefilled GitHub issue channel', () => {
         id: fixedId(),
         createdAt: fixedNow().toISOString(),
         ...validInput,
-        plugin: { name: 'dsh-scidata-plugin', version: '0.2.7' },
+        plugin: { name: 'dsh-scidata-plugin', version: '0.2.8' },
       },
       { repository: 'only-owner', labels: [] },
     )).toThrow()
@@ -699,7 +704,7 @@ describe('prefilled GitHub issue channel', () => {
         id: fixedId(),
         createdAt: fixedNow().toISOString(),
         ...validInput,
-        plugin: { name: 'dsh-scidata-plugin', version: '0.2.7' },
+        plugin: { name: 'dsh-scidata-plugin', version: '0.2.8' },
       },
       { repository: 'owner/..', labels: [] },
     )).toThrow(FeedbackError)
@@ -712,7 +717,7 @@ describe('prefilled GitHub issue channel', () => {
         id: fixedId(),
         createdAt: fixedNow().toISOString(),
         ...validInput,
-        plugin: { name: 'dsh-scidata-plugin', version: '0.2.7' },
+        plugin: { name: 'dsh-scidata-plugin', version: '0.2.8' },
       },
       { repository, labels: [] },
     )).toThrow(FeedbackError)
@@ -815,7 +820,7 @@ describe('scidata_feedback tool and /scidata-feedback command', () => {
       statusCode: null,
       error: null,
     })
-    expect(await readFile(String(value.path), 'utf8')).toContain('"version": "0.2.7"')
+    expect(await readFile(String(value.path), 'utf8')).toContain('"version": "0.2.8"')
     const content = tool.output.render(validInput, value as never)
     expect(content).toHaveLength(1)
     expect(content[0]).toMatchObject({ type: 'text' })
@@ -927,7 +932,7 @@ describe('scidata_feedback tool and /scidata-feedback command', () => {
         channel: 'github',
         repository: 'wwweeerrr123/scidata-pipeline',
         labels,
-        plugin: { name: 'dsh-scidata-plugin', version: '0.2.7' },
+        plugin: { name: 'dsh-scidata-plugin', version: '0.2.8' },
       })
     }
 
@@ -946,7 +951,7 @@ describe('scidata_feedback tool and /scidata-feedback command', () => {
           status: 'ready',
           repository: 'wwweeerrr123/scidata-pipeline',
           labels,
-          plugin: { name: 'dsh-scidata-plugin', version: '0.2.7' },
+          plugin: { name: 'dsh-scidata-plugin', version: '0.2.8' },
         },
       })
       for (const privateValue of [validInput.title, validInput.details, validInput.contact!, 'https://github.com', '[bug]']) {
