@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.2.7（`dsh-scidata-plugin`，不改变 Python 核心版本与行为）
+
+- **“反馈意见”默认提交渠道改为 GitHub**：`DEFAULT_FEEDBACK_CHANNEL` 由 `local` 改为 `github`。点击“提交并跳转 GitHub”后，Host 侧 `FeedbackService` 生成包含反馈类型、标题、详情与插件版本（`0.2.7`）的预填 GitHub Issue 链接（无需 token、不发网络请求），客户端在新标签页真实打开 `github.com`；未登录时 GitHub 会先引导登录再回到预填页面，用户在 GitHub 页面点 “Submit new issue” 完成提交。弹窗被拦截时回执中保留醒目的“在 GitHub 打开 Issue”按钮与可点击链接，不伪造提交成功
+- 反馈入口位置不变（仍在插件详情页启用开关旁、同一行 16px）；按钮 `title`/`aria-label`、表单副标题、提交去向、隐私提示与提交按钮文案均明确写明“提交后跳转 GitHub 提交 Issue”，英文同步；`local` / `webhook` 仍可通过 `feedback.channel` 配置
+- `scidata_feedback` 工具与 `/scidata-feedback` 命令描述同步默认 `github` 口径；`locale/zh.json`、`locale/en.json`、`package.json` 描述同步；版本 `0.2.6` → `0.2.7`
+- README（根与 `dsh-plugin/`）、CHANGELOG、三张反馈截图重拍（白底 2560×1600）；TS 用例 179 → **182**（feedback 86 → 87：默认渠道无需 token/网络/落盘；client 25 → 27：真实 `window.open` 调用与弹窗被拦截/抛错兜底）
+- `pnpm run check`（182 TS 用例）、`pnpm pack` 隔离安装与真实 DSH Web + Chrome headless/CDP UAT（受信任点击提交 → 新标签页打开 GitHub 预填 Issue，`~/.dsh/scidata-feedback` 未新增文件）通过；Python 核心与 74 个 Python 测试未变
+
 ### DSH Plugin 0.2.6（`dsh-scidata-plugin`，不改变 Python 核心版本与行为）
 
 - 依赖与工程维护版本：合并 Dependabot 升级 `typescript` 5.9.3 → 7.1.2、`jsdom` 26.1.0 → 31.3.0、`@types/node` 22.15.3 → 26.6.12（均为开发/测试依赖）与 5 个 GitHub Actions 大版本；`pnpm run check` 179/179 通过，Python 核心与 74 个 Python 测试未变

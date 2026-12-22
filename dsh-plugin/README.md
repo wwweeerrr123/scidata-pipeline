@@ -1,6 +1,6 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.2.6`，适配仓库 `v1.0.3` 的 Python CLI（不要求也不会改动 Python 核心）。
+SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.2.7`，适配仓库 `v1.0.3` 的 Python CLI（不要求也不会改动 Python 核心）。
 
 ## 它能干什么
 
@@ -27,7 +27,7 @@ SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**
 
 ![sample_raw.csv 与 cleaned.csv 并排对比，空值被补、9999.0 被截断](assets/screenshot-4-diff.png)
 
-> 以上四张图是本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、Python `3.13.16`、pandas `3.1.2`）。`0.2.4` 重新实测：`scidata_demo` 521 ms、`scidata_run` 517 ms、`scidata_validate` 389 ms、`scidata_feedback` 3 ms，图里的数字都能在当次 `summary.json` / 收件箱记录里对上。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与“反馈意见 / Feedback”按钮；`0.2.5` 把该按钮从页面右下角的浮窗挪到**插件详情页的启用开关旁边**（见下文）；`0.2.6` 是依赖与工程维护版本，界面与行为不变。
+> 以上四张图是本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、Python `3.13.16`、pandas `3.1.2`）。`0.2.4` 重新实测：`scidata_demo` 521 ms、`scidata_run` 517 ms、`scidata_validate` 389 ms、`scidata_feedback` 3 ms，图里的数字都能在当次 `summary.json` / 收件箱记录里对上。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与“反馈意见 / Feedback”按钮；`0.2.5` 把该按钮从页面右下角的浮窗挪到**插件详情页的启用开关旁边**（见下文）；`0.2.6` 是依赖与工程维护版本，界面与行为不变；`0.2.7` 把反馈的**默认提交渠道改为 GitHub**——点提交后生成预填好类型、标题、详情与插件版本的 GitHub Issue 并在新标签页打开 `github.com`，无需任何令牌（`local` / `webhook` 仍可配置）。
 
 **什么时候用得上**：仿真跑完想快速看一眼数据质量；清洗口径要跟同事对齐、需要有据可查的 summary；批量跑实验前先验配置。
 **不适合**：想要图形界面点点点，或者数据源不是 CSV + YAML 的场景。
@@ -45,7 +45,7 @@ dsh plugin --profile web add dsh-scidata-plugin
 > **定位：TypeScript 包装 + 调用现有 Python CLI；外加一个有真实后端的应用内反馈入口。**
 >
 > - `scidata_demo` / `scidata_run` / `scidata_validate` 只做三件事：用 `defineTool` 声明参数/输出 schema；在 `execute` 里用异步 `child_process.spawn` 调用现有 Python CLI；转发取消信号、设置超时、捕获有界 `stdout`/`stderr`、映射退出码，并在卸载时清理子进程。清洗、统计、校验规则仍全部由 Python 实现，**没有把清洗逻辑重写成 TypeScript，也没有修改 Python 核心代码或旧入口**。
-> - `0.2.5` 起，**“反馈意见 / Feedback”** 入口挪到了**插件详情页的启用开关旁边**（与开关同一行、紧邻开关，打开插件页即可看到；`0.2.4` 是页面右下角的常驻浮窗）。同时保留 `/scidata-feedback` 命令和 `scidata_feedback` 工具。点击按钮打开可访问的应用内模态对话框，通过 DSH 客户端命令通道提交到 Host 侧真实服务：默认写入本机 JSON 收件箱，也可配置 Webhook 真实 POST，或生成预填 GitHub Issue 链接由用户完成提交。**不是只弹一个假提示或 `mailto:` 占位链接。**
+> - `0.2.5` 起，**“反馈意见 / Feedback”** 入口挪到了**插件详情页的启用开关旁边**（与开关同一行、紧邻开关，打开插件页即可看到；`0.2.4` 是页面右下角的常驻浮窗）。同时保留 `/scidata-feedback` 命令和 `scidata_feedback` 工具。点击按钮打开可访问的应用内模态对话框，通过 DSH 客户端命令通道提交到 Host 侧真实服务：**`0.2.7` 起默认走 GitHub 渠道**——生成含反馈类型、标题、详情与插件版本的预填 GitHub Issue 并在新标签页真实打开 `github.com`（无 token 也能用；未登录时先跳登录页，登录后回到预填页面），由用户在 GitHub 页面点 “Submit new issue” 完成提交；也可配置为写入本机 JSON 收件箱或 Webhook 真实 POST。**不是只弹一个假提示或 `mailto:` 占位链接。**
 
 ## 提供的工具
 
@@ -54,7 +54,7 @@ dsh plugin --profile web add dsh-scidata-plugin
 | `scidata_demo` | 可选 `configPath`（默认 `configs/demo.yaml`）、可选 `workdir` | 优先 `python -m scidata_pipeline demo`；包或子命令不可用时回退 `python src/run_batch.py --config <configPath>` |
 | `scidata_run` | 必填 `configPath`；可选 `chunksize`（正整数）、`outlierMethod`（`iqr` / `mad` / `zscore` / `percentile`）、`workdir` | 优先 `python -m scidata_pipeline run --config <configPath>`；`v1.0.3` 没有 `run` 子命令时回退到 `clean --config`；Python 包不可导入时回退到 `src/run_batch.py --config` |
 | `scidata_validate` | 必填 `configPath`；可选 `workdir` | `python -m scidata_pipeline validate --config <configPath>`；包或子命令不可用时显式降级为“配置与输入文件存在性检查” |
-| `scidata_feedback` | 必填 `category`（`bug` / `idea` / `question` / `other`）、`title`、`details`；可选 `contact` | 校验并规范化反馈，按 `feedback.channel` 写入本机收件箱、POST 到 Webhook，或返回预填 GitHub Issue URL |
+| `scidata_feedback` | 必填 `category`（`bug` / `idea` / `question` / `other`）、`title`、`details`；可选 `contact` | 校验并规范化反馈，按 `feedback.channel` 返回预填 GitHub Issue URL（`github`，默认，无需 token）、写入本机收件箱（`local`）或 POST 到 Webhook（`webhook`） |
 
 SciData 三个工具的行为细节：
 
@@ -68,30 +68,31 @@ SciData 三个工具的行为细节：
 
 ### 用户看到的入口
 
-- **紧邻开关的按钮**：在插件详情页的 `plugins.detail.actions` 槽位注册 `scidata-feedback`（`order: 10`），位置在该插件行自身的启用开关与卸载按钮之前，也就是开关**旁边**，与开关同一行；按钮文案随语言为“反馈意见 / Feedback”或“Feedback / 反馈意见”，带 `title`、`aria-haspopup="dialog"`、`aria-expanded`、`aria-controls`，尺寸与样式贴合插件页控件（28px 高、小圆角、透明底，hover/near 状态用主题 token）。为免在别人的插件页出现本插件按钮，渲染前会按槽位 `subject` 过滤：`bundle` 比对包名 `dsh-scidata-plugin`，`row` 比对模块名/行 id，`item` 比对条目 id，不匹配则不渲染。用户不需要先知道斜杠命令，也不需要回到对话页。
+- **紧邻开关的按钮**：在插件详情页的 `plugins.detail.actions` 槽位注册 `scidata-feedback`（`order: 10`），位置在该插件行自身的启用开关与卸载按钮之前，也就是开关**旁边**，与开关同一行；按钮可见文案随语言为“反馈意见 / Feedback”或“Feedback / 反馈意见”，`title` / `aria-label` 为“打开 SciData 反馈表单（提交后跳转 GitHub 提交 Issue）”（英文 `Open the SciData feedback form (submits via a prefilled GitHub issue)`），并带 `aria-haspopup="dialog"`、`aria-expanded`、`aria-controls`，尺寸与样式贴合插件页控件（28px 高、小圆角、透明底，hover/near 状态用主题 token）。为免在别人的插件页出现本插件按钮，渲染前会按槽位 `subject` 过滤：`bundle` 比对包名 `dsh-scidata-plugin`，`row` 比对模块名/行 id，`item` 比对条目 id，不匹配则不渲染。用户不需要先知道斜杠命令，也不需要回到对话页。
 - **会话选择与无会话兜底**：根槽位通过标准 `useSessions` Hook 读取 `SessionListState`，优先选择 `retainedBy.mainView > 0` 的当前会话；若没有主视图标记，则取列表中最新的普通会话（跳过 subagent/side 会话）。仅当提交时仍没有任何可提交会话，才调用 `ctx.sessions.create()` 创建一个空白会话再经 `/scidata-feedback` 提交；只是渲染按钮或打开表单不会提前创建会话。若创建失败/返回空，表单显示本地化错误且不调用命令服务。
-- **应用内表单**：点击按钮打开可访问的模态对话框（`role="dialog"`、`aria-modal="true"`，遮罩+面板，不依赖浏览器 `alert`/`confirm`）。包含类别下拉、标题、详细描述、可选联系方式、实时字数计数、当前提交去向与隐私提示、提交/取消/关闭、“再写一条”。提交中禁用提交按钮并防止重复提交，但允许关闭对话框让请求在后台继续；重新打开可看到结果。支持 Escape、遮罩点击关闭、Tab 焦点循环，关闭后焦点回到触发按钮，成功结果出现时焦点移到结果区；有校验错误、提交错误和成功状态（`role="alert"` / `role="status"`）。样式只使用主题 token，并适配窄屏、触摸目标与 `prefers-reduced-motion`。
+- **应用内表单**：点击按钮打开可访问的模态对话框（`role="dialog"`、`aria-modal="true"`，遮罩+面板，不依赖浏览器 `alert`/`confirm`）。包含类别下拉、标题、详细描述、可选联系方式、实时字数计数、当前提交去向与隐私提示、提交/取消/关闭、“再写一条”。副标题写明“提交后会打开预填好的 GitHub Issue 页面”；提交去向在默认配置下显示“GitHub 预填 Issue（提交后跳转 github.com）”，隐私提示写明会生成预填好的 GitHub Issue（含类别、标题、详情与插件版本）并在新标签页打开 `github.com`、不会自动发布、无需任何登录令牌、仍需在 GitHub 页面点 “Submit new issue” 完成提交；主按钮为“提交并跳转 GitHub”。提交中禁用提交按钮并防止重复提交（按钮显示“正在生成 GitHub Issue…”），但允许关闭对话框让请求在后台继续；重新打开可看到结果。支持 Escape、遮罩点击关闭、Tab 焦点循环，关闭后焦点回到触发按钮，成功结果出现时焦点移到结果区；有校验错误、提交错误和成功状态（`role="alert"` / `role="status"`）。样式只使用主题 token，并适配窄屏、触摸目标与 `prefers-reduced-motion`。
 - **真实提交链路**：客户端打开时先通过 `remote.commands.execute(sessionId, '/scidata-feedback ui:info', [])` 获取真实渠道；提交时调用 `remote.commands.execute(sessionId, '/scidata-feedback ui:b64:<base64url JSON>', [])`，使用带版本号的 JSON 信封传递结构化结果/错误。Host 命令调用 `FeedbackService.submit()`，与 `scidata_feedback` 工具共享同一套校验、渠道和错误映射。UI 不会在命令失败时假装成功，也不会自动把错误降级成别的渠道。
-- **隐私边界（重要）**：命令设置 `recordInput: false` 只阻止 DSH 把命令参数写入 `command/run` 事件；DSH 仍会记录命令返回的 `command/done.text`。因此本插件的命令回执被刻意设计为**不含反馈标题、正文、联系方式或预填 GitHub URL**：普通回执只有短状态与编号；UI 命令返回不含正文的结构化元数据，由客户端用当前草稿在本地重建 GitHub 预填链接。`local`/`webhook` 也不在命令结果中回传绝对路径或响应体。`scidata_feedback` **工具**按设计向模型返回规范结果（GitHub 渠道含预填 URL），调用方应将其视为包含反馈正文的数据，勿写入共享日志或公开分享。
+- **GitHub 默认渠道的跳转流程（0.2.7）**：Host 返回 `{channel:'github', status:'ready', id, createdAt, repository, labels, plugin}` 的结构化回执（不含正文与 URL）；客户端用服务端返回并再次校验的仓库/标签/版本元数据 + 当前草稿在本地重建预填链接（`https://github.com/<owner>/<repo>/issues/new?title=…&body=…`，`title` 为 `[类别] 标题`，`body` 含详情、反馈编号、类别、`**Submitted from:** DSH · dsh-scidata-plugin 0.2.7`、创建时间与可选联系方式），随后调用 `window.open(href, '_blank')` 在新标签页打开，并立即把返回窗口的 `opener` 置为 `null`（防止新页面脚本回连）。这次打开发生在表单提交的点击手势之后，真实浏览器会放行；若 `window.open` 被拦截（返回 `null`）或抛错，回执不会谎称已打开，而是提示“浏览器阻止了自动打开新标签页”，并保留醒目的主按钮“在 GitHub 打开 Issue”（`<a href=… target="_blank" rel="noopener noreferrer">`）与可点击的预填链接。整个链路**不需要 token、不发网络请求、不写本机收件箱**；未登录 GitHub 时浏览器会先落在 GitHub 登录页，登录后回到预填的 `issues/new` 页面。**插件不会自动创建 Issue，最终仍由用户在 GitHub 页面点击 “Submit new issue”。**
+- **隐私边界（重要）**：命令设置 `recordInput: false` 只阻止 DSH 把命令参数写入 `command/run` 事件；DSH 仍会记录命令返回的 `command/done.text`。因此本插件的命令回执被刻意设计为**不含反馈标题、正文、联系方式或预填 GitHub URL**：普通回执只有短状态与编号；UI 命令返回不含正文的结构化元数据，由客户端用当前草稿在本地重建 GitHub 预填链接。`local`/`webhook` 也不在命令结果中回传绝对路径或响应体。`scidata_feedback` **工具**按设计向模型返回规范结果（GitHub 渠道含预填 URL），调用方应将其视为包含反馈正文的数据，勿写入共享日志或公开分享。注意：默认的 GitHub 渠道下，浏览器打开的新标签页 URL 本身就包含预填的标题与正文（会出现在浏览器历史与 GitHub 的请求中）。
 - **三种渠道的可见结果**：
-  - `local`（默认）：显示已保存回执和反馈编号，明确说明“已保存到本机，尚未发送给维护者”；不会在会话命令日志里显示绝对路径。
-  - `webhook`：显示 HTTP 成功状态（2xx）与状态码；失败显示结构化错误，保留草稿可重试。
-  - `github`：明确提示“**还差一步：在 GitHub 提交 Issue** / Your feedback has not been sent to GitHub yet”，客户端使用服务端返回并再次校验的仓库/标签/版本元数据与本地草稿重建并展示可点击的预填链接（`target="_blank" rel="noopener noreferrer"`，仅把 `https://github.com/...` 文本渲染为链接），由用户在 GitHub 页面确认并点击提交。**此渠道只准备 Issue，不自动创建 Issue。**
+  - `github`（默认）：Host 返回 `status: 'ready'`；客户端重建并打开预填 Issue 链接，回执标题为“已生成 GitHub Issue，请在 GitHub 页面提交 / GitHub issue ready — submit it on GitHub”；自动打开成功提示“已在新标签页打开预填好的 GitHub Issue。反馈还没发出去：请在 GitHub 页面检查内容并点击 ‘Submit new issue’ 完成提交；如果没看到新标签页，请点下方‘在 GitHub 打开 Issue’按钮”，被拦截时提示“浏览器阻止了自动打开新标签页”；主按钮“在 GitHub 打开 Issue”，并显示可追溯的反馈编号。旧版 Host 返回的纯文本回执仍按安全链接展示（不自动打开）。
+  - `local`（需显式配置 `feedback.channel: local`）：显示已保存回执和反馈编号，明确说明“已保存到本机，尚未发送给维护者”；不会在会话命令日志里显示绝对路径。
+  - `webhook`（需显式配置 `feedback.channel: webhook` + `endpoint`）：显示 HTTP 成功状态（2xx）与状态码；失败显示结构化错误，保留草稿可重试。
 - 样式只用 DSH 主题变量 `--dsw-alias-*`（及 `color-mix`），不使用硬编码颜色；不导入任何 Harness Client 包，只用 DSH 注入的 `react`。
 - 客户端只通过 `dsh.client` 清单在 Web 平台加载（`immediately: true`）；`inject` 精确声明实际依赖的包：`@deepseek-ai/dsh-api-remotes`（`remote`）、`@deepseek-ai/dsh-api-session-controller`（`sessions`）、`@deepseek-ai/dsh-client-locale`（`locale`）、`@deepseek-ai/dsh-client-ui-commands`（远程命令）、`@deepseek-ai/dsh-client-ui-layout`（`slots` 槽位系统）。运行期 Cordis 注入 `slots`、`locale`、`remote`、`remote.commands`、`sessions`（`remote` 与 `remote.commands` 都要声明，否则访问 `ctx.remote.commands` 会被 Cordis 拒绝，这是真实 DSH 联调中修过的问题）。
 - 如果宿主没有 `commands` 服务，三个 SciData 工具仍能注册；`/scidata-feedback` 与按钮所依赖的命令链路不可用。UI 会提示“反馈命令当前不可用，请确认 dsh-scidata-plugin 已加载并重启 DSH”，而不会产生假成功。
 
-### 实际界面（0.2.6 本机实拍）
+### 实际界面（0.2.7 本机实拍）
 
-打开“插件”页并点进本插件，页头那一行的启用开关右边就是“反馈意见 / Feedback”，点开是能真正提交的表单，提交后拿到回执与反馈编号：
+打开“插件”页并点进本插件，页头那一行的启用开关右边就是“反馈意见 / Feedback”，点开是默认走 GitHub 的表单，提交后在新标签页打开预填好的 GitHub Issue，并给出回执、反馈编号与“在 GitHub 打开 Issue”按钮：
 
 ![插件详情页页头：反馈按钮在启用开关右边（实测按钮 rect [1174,86,155,30]，开关 [1122,91,36,20]，同一行、间隔 16px，视口 1418×982）](assets/screenshot-5-feedback-button.png)
 
-![点开后的表单：类别 / 标题 / 详细描述 / 联系方式（可选），带字数计数与“仅本机收件箱”提示](assets/screenshot-6-feedback-dialog.png)
+![点开后的表单：类别 / 标题 / 详细描述 / 联系方式（可选），带字数计数；提交去向写明“GitHub 预填 Issue（提交后跳转 github.com）”，主按钮为“提交并跳转 GitHub”](assets/screenshot-6-feedback-dialog.png)
 
-![提交后的回执：明确写“已保存到本机，尚未发送给维护者”，并给出可追溯的反馈编号](assets/screenshot-7-feedback-receipt.png)
+![提交后的回执：写明“已生成 GitHub Issue，请在 GitHub 页面提交”与“已在新标签页打开预填好的 GitHub Issue”，给出预填链接、反馈编号和“在 GitHub 打开 Issue”主按钮](assets/screenshot-7-feedback-receipt.png)
 
-> 这三张由隔离 `DSH_HOME` + Chromium UAT 的真实截屏合成（白底排版，截屏内容未改动）：按钮 `display:flex; visibility:visible`，中心 `elementFromPoint` 命中自身，同一页只有 1 个 `.dsh-sf-root`；提交后 `~/.dsh/scidata-feedback/*.json` 实际落盘 412 bytes，含 `plugin.version: 0.2.6`。390×844 移动端实测：按钮自动收成 30×28 的图标按钮（文字改为仅对读屏可见的标签），仍在开关右侧 16px、不溢出视口，打开后的模态 374×492 不溢出；浅色主题下按钮背景 `rgba(0,0,0,0)`、边框 `rgba(0,0,0,0.1)`、页面底色 `rgb(255,255,255)`。
+> 这三张由隔离 `DSH_HOME` + Chromium UAT 的真实截屏合成（白底排版，截屏内容未改动）：按钮 `display:flex; visibility:visible`，中心 `elementFromPoint` 命中自身，同一页只有 1 个 `.dsh-sf-root`；对话框 `[369, 224, 680, 535]`，提交去向为“GitHub 预填 Issue（提交后跳转 github.com）”，提交按钮“提交并跳转 GitHub”。用 CDP `Input.dispatchMouseEvent` 受信任点击提交后，Host 返回 `channel: 'github'` 的结构化回执，客户端重建 `https://github.com/wwweeerrr123/scidata-pipeline/issues/new?...` 并真实打开了一个新标签页（opener 为 DSH 页面；未登录的 headless Chrome 落在 GitHub 登录页，`return_to` 正是该预填链接，含 `title=[idea] 插件页开关旁反馈入口实测 0.2.7`、`**Submitted from:** DSH · dsh-scidata-plugin 0.2.7` 等字段）；回执显示“已生成 GitHub Issue，请在 GitHub 页面提交”与反馈编号，`~/.dsh/scidata-feedback` 提交前后均为 0 个文件（默认渠道不写本机收件箱）。390×844 移动端实测：按钮自动收成 30×28 的图标按钮（文字改为仅对读屏可见的标签），仍在开关右侧 16px、不溢出视口，打开后的模态 374×565 不溢出；浅色主题下按钮背景 `rgba(0,0,0,0)`、边框 `rgba(0,0,0,0.1)`、页面底色 `rgb(255,255,255)`。Chrome 控制台无 error/warning/exception。
 
 ### 输入约束（三端一致）
 
@@ -109,7 +110,7 @@ SciData 三个工具的行为细节：
 
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `channel` | `local` | `local`、`webhook` 或 `github` |
+| `channel` | `github` | `github`（默认：生成预填 Issue 并在新标签页打开 `github.com` 由用户提交，无需 token）、`local`（本机 JSON 收件箱）或 `webhook` |
 | `directory` | `~/.dsh/scidata-feedback` | `local` 收件箱目录；支持 `~` / `~/...` / `~\...`；相对路径按 DSH 进程 cwd 解析为绝对路径。首次写入时 `mkdir(recursive, mode: 0700)`，文件以 `wx` + `0600` 创建；这两个 mode 只在 POSIX 生效，Windows 使用该目录从父目录继承的 ACL（不声称已验证更严格的 ACL）。 |
 | `endpoint` | 无（`webhook` 必填） | `http://` 或 `https://` URL；不能内嵌用户名/密码；推荐 HTTPS，避免反馈正文与可选令牌明文传输。禁用重定向（`redirect: 'error'`）。 |
 | `tokenEnv` | 无 | 环境变量名（字母/数字/下划线，不以数字开头）。配置时必须已在环境中设为非空，且去除首尾空白后只能包含可见 ASCII 字符（`!`–`~`，不允许空白/控制字符/非 ASCII）；发送 `Authorization: Bearer <token>`。非法令牌在请求发出前返回 `FEEDBACK_AUTH_INVALID`，错误消息不回显令牌；令牌只从环境变量读取，不写入反馈文件或回执，Webhook 错误文本/响应摘要会脱敏，存在令牌时不保留底层 fetch 异常 `cause`。 |
@@ -119,9 +120,9 @@ SciData 三个工具的行为细节：
 
 各渠道实现要点：
 
-- **local（默认）**：写入一个完整 JSON 记录（`id`、`createdAt`、`category`、`title`、`details`、可选 `contact`、`plugin: { name: 'dsh-scidata-plugin', version: '0.2.6' }`）。收件箱目录不预先创建；写入失败返回 `FEEDBACK_STORAGE_FAILED`（附目录和原因）。成功回执 `status: 'saved'`、`path` 为实际文件绝对路径（工具输出保留 `path`；命令/UI 回执不包含它）。本机路径是本地磁盘文件，不会自动上传到 GitHub/npm；需要人工查看、归档或另行分享。
-- **webhook**：`POST` JSON，请求头 `Accept: application/json`、`Content-Type: application/json; charset=utf-8`、`User-Agent: dsh-scidata-plugin/0.2.6`，可选 `Authorization: Bearer ...`。2xx 视为 `submitted`（不要求响应体格式），取消/丢弃响应体；非 2xx 返回 `FEEDBACK_WEBHOOK_FAILED`，带 HTTP 状态码，并先清洗控制字符，再对配置令牌及 URL 编码形式脱敏，最多读取 4096 字节响应体、摘要最多保留 500 个 UTF-16 代码单元；若读取错误响应体期间超时或调用方 abort，则分别返回 `FEEDBACK_TIMEOUT` 或抛 `AbortError`。网络失败/意外 abort 为 `FEEDBACK_WEBHOOK_FAILED`；调用方 abort 传播 `AbortError`。插件卸载时 `FeedbackService.dispose()` 会取消所有在途 Webhook 请求并拒绝后续提交。Host 需 Node.js 18+ 的全局 `fetch`（仅 webhook 使用；local/github 不需要网络或 fetch）。
-- **github**：不发送网络请求，`status: 'ready'`，返回预填 `title`、`body`（含类别、版本、正文、联系方式等）与标签的 Issue 链接；URL 超过 8000 字符返回 `FEEDBACK_URL_TOO_LONG`，请缩短内容或改用 local/webhook。
+- **github（默认）**：不发送任何网络请求、不需要 token 或 `fetch`、不写本机文件；`status: 'ready'`，返回预填 `title`（`[类别] 标题`）、`body`（详情 + 反馈编号 + 类别 + `**Submitted from:** DSH · dsh-scidata-plugin 0.2.7` + 创建时间 + 可选联系方式）与 `labels` 的 Issue 链接 `https://github.com/<owner>/<repo>/issues/new`（默认仓库 `wwweeerrr123/scidata-pipeline`）。Web 客户端提交成功后在新标签页打开该链接（用户未登录 GitHub 时先引导登录，再回到预填页面），由用户在 GitHub 页面确认并点击 “Submit new issue”。URL 超过 8000 字符返回 `FEEDBACK_URL_TOO_LONG`，请缩短内容或改用 local/webhook。
+- **local（需显式配置 `channel: local`）**：写入一个完整 JSON 记录（`id`、`createdAt`、`category`、`title`、`details`、可选 `contact`、`plugin: { name: 'dsh-scidata-plugin', version: '0.2.7' }`）。收件箱目录不预先创建；写入失败返回 `FEEDBACK_STORAGE_FAILED`（附目录和原因）。成功回执 `status: 'saved'`、`path` 为实际文件绝对路径（工具输出保留 `path`；命令/UI 回执不包含它）。本机路径是本地磁盘文件，不会自动上传到 GitHub/npm；需要人工查看、归档或另行分享。
+- **webhook（需显式配置 `channel: webhook` + `endpoint`）**：`POST` JSON，请求头 `Accept: application/json`、`Content-Type: application/json; charset=utf-8`、`User-Agent: dsh-scidata-plugin/0.2.7`，可选 `Authorization: Bearer ...`。2xx 视为 `submitted`（不要求响应体格式），取消/丢弃响应体；非 2xx 返回 `FEEDBACK_WEBHOOK_FAILED`，带 HTTP 状态码，并先清洗控制字符，再对配置令牌及 URL 编码形式脱敏，最多读取 4096 字节响应体、摘要最多保留 500 个 UTF-16 代码单元；若读取错误响应体期间超时或调用方 abort，则分别返回 `FEEDBACK_TIMEOUT` 或抛 `AbortError`。网络失败/意外 abort 为 `FEEDBACK_WEBHOOK_FAILED`；调用方 abort 传播 `AbortError`。插件卸载时 `FeedbackService.dispose()` 会取消所有在途 Webhook 请求并拒绝后续提交。Host 需 Node.js 18+ 的全局 `fetch`（仅 webhook 使用；local/github 不需要网络或 fetch）。
 
 反馈错误码：`INVALID_FEEDBACK`、`INVALID_CONFIG`、`INVALID_FEEDBACK_CONFIG`、`INVALID_FEEDBACK_PAYLOAD`、`FEEDBACK_STORAGE_FAILED`、`FEEDBACK_WEBHOOK_FAILED`、`FEEDBACK_TIMEOUT`、`FEEDBACK_AUTH_MISSING`、`FEEDBACK_AUTH_INVALID`、`FEEDBACK_URL_TOO_LONG`。`scidata_feedback` 工具把已知错误映射为 `ok:false` 的结构化对象，意外错误映射为 `FEEDBACK_FAILED`；取消继续抛 `AbortError`。反馈功能不需要 Python。
 
@@ -144,7 +145,7 @@ dsh-plugin/
 ├── LICENSE
 ├── src/
 │   ├── index.ts              # name / inject / Config / apply / default 与公共导出
-│   ├── version.ts            # 插件名、版本 0.2.6、仓库常量
+│   ├── version.ts            # 插件名、版本 0.2.7、仓库常量
 │   ├── feedback/
 │   │   ├── feedbackService.ts # 校验、规范化、local/webhook/github 渠道、Issue URL
 │   │   └── feedbackTools.ts   # scidata_feedback 工具、/scidata-feedback 命令
@@ -168,7 +169,7 @@ dsh-plugin/
 - Python：`3.9–3.13`，并已安装 SciData-Pipeline 依赖（`pandas` / `numpy` / `PyYAML`），或运行环境可导入 `scidata_pipeline` / 可执行仓库的 `src/run_batch.py`。反馈功能不需要 Python。
 - 发布元数据：`engines.dsh: ">=0.2.0 <0.4.0"`；`peerDependencies`: `@deepseek-ai/cordis: "~4.2.1"`、`@deepseek-ai/dsh-tools: ">=0.2.0 <0.4.0"`，并由 `peerDependenciesMeta` 标为可选（DSH 运行时从安装作用域为 profile 插件解析这些包；独立测试环境用 devDependencies）。**在 DSH 之外直接用裸 Node.js `import()` 解包产物时，需要自行提供 `@deepseek-ai/dsh-tools` 等 peer（等价于 DSH 运行时注入）；本插件不是脱离 DSH 的独立 CLI 库。** 本机实际构建/测试版本：`@deepseek-ai/dsh-tools@0.3.0-rc.4`、`@deepseek-ai/cordis@4.2.1`、`@deepseek-ai/dsh-commands@0.3.0-rc.4`；DSH CLI `0.3.0-rc.4`。**`engines` 范围内其他版本未逐一实跑。**
 - 展示元数据：`locale/en.json`、`locale/zh.json` 的 `meta.title` / `meta.description` 已包含反馈入口说明；`icon.svg` 为 36×36、无脚本/外链/文本的原创图标。`sideEffects: ["./client.js"]` 确保客户端模块产物不被错误摇树；`publishConfig` 指定 `registry.npmjs.org`、`access: public`。
-- npm 上已发布版本以 registry 为准：`0.1.0`、`0.2.0`、`0.2.4`、`0.2.5`、`0.2.6`（`latest`）；发布后可用 `npm view dsh-scidata-plugin version dist-tags --json` 复核。
+- npm 上已发布版本以 registry 为准：`0.1.0`、`0.2.0`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`（`latest`）；发布后可用 `npm view dsh-scidata-plugin version dist-tags --json` 复核。
 
 ## 安装与构建
 
@@ -208,8 +209,8 @@ lib/types/feedback/feedbackTools.d.ts
 ```bash
 # 在 dsh-plugin 目录；产物 tgz 可放到已被忽略的 dist/ 便于检查
 pnpm pack --pack-destination dist
-tar -tzf dist/dsh-scidata-plugin-0.2.6.tgz   # 核对包内容
-# Windows PowerShell 可用: tar.exe -tzf dist\dsh-scidata-plugin-0.2.6.tgz
+tar -tzf dist/dsh-scidata-plugin-0.2.7.tgz   # 核对包内容
+# Windows PowerShell 可用: tar.exe -tzf dist\dsh-scidata-plugin-0.2.7.tgz
 
 # 具备 npm 账号权限时（publishConfig 已指定 npmjs 与 public）
 pnpm whoami
@@ -252,6 +253,23 @@ npm view dsh-scidata-plugin version dist-tags.latest dist.tarball
           directory: ~/.dsh/scidata-feedback
 ```
 
+GitHub 预填 Issue 示例（**这是 `0.2.7` 起的默认渠道**；不写 `feedback.channel` 即为 `github`，默认仓库 `wwweeerrr123/scidata-pipeline`、无标签）：
+
+```yaml
+        feedback:
+          channel: github
+          repository: wwweeerrr123/scidata-pipeline
+          labels: [feedback, dsh-plugin]
+```
+
+Local 本机收件箱示例（需显式配置 `channel: local` 才会写入本机）：
+
+```yaml
+        feedback:
+          channel: local
+          directory: ~/.dsh/scidata-feedback
+```
+
 Webhook 示例：
 
 ```yaml
@@ -260,15 +278,6 @@ Webhook 示例：
           endpoint: https://feedback.example.org/scidata
           tokenEnv: SCIDATA_FEEDBACK_TOKEN   # 该环境变量必须在启动 DSH 前设为非空
           timeoutMs: 10000
-```
-
-GitHub 预填 Issue 示例：
-
-```yaml
-        feedback:
-          channel: github
-          repository: wwweeerrr123/scidata-pipeline
-          labels: [feedback, dsh-plugin]
 ```
 
 子进程继承 DSH 进程的环境变量，并在最上层设置 `PYTHONIOENCODING=utf-8`、`PYTHONUTF8=1`；`PYTHONPATH` 等需由启动 DSH 的环境提供。`request.env` 中的同名变量可覆盖这两个 UTF-8 默认值。
@@ -314,10 +323,10 @@ GitHub 预填 Issue 示例：
    dsh --profile web --no-open --host 127.0.0.1 --port 0
    ```
 
-   实际结果：`plugin add` 退出 0，安装 `dsh-scidata-plugin 0.2.6`；`--dump-config` 合成配置包含插件行；Web 服务启动并打印带 token 的 `dsh web: http://127.0.0.1:<port>/?token=...`；用同一会话抓取首页，HTML 的插件脚本列表包含 `dsh-scidata-plugin/client.js`，合并后的 `plugins/??...` 资源返回 HTTP 200 且包含 `window.__ModuleLoader__.load({ id: 'dsh-scidata-plugin', ...` 与最新表单/主题 token 代码。日志无插件加载错误。随后用本机 Chrome（headless，CDP 真实鼠标/DOM 事件）打开该 DSH 0.3.0-rc.4 页面，在欢迎页实测：按钮常驻可见、点击打开模态表单、填写并提交后收到本地保存回执，反馈 JSON 实际出现在 `~/.dsh/scidata-feedback`（详见下方验证记录）。真实联调中发现并修复了客户端 Cordis 注入缺少 `remote`（只写 `remote.commands` 会报 `cannot get property "remote" without inject`）以及 `shell.overlay` 根槽位需要 `useSessions` 选择会话两个问题。
+   实际结果（`0.2.7` 复跑）：`plugin add` 退出 0，安装 `dsh-scidata-plugin 0.2.7`；`--dump-config` 合成配置包含插件行；Web 服务启动并打印带 token 的 `dsh web: http://127.0.0.1:<port>/?token=...`；HTML 的插件脚本列表包含 `dsh-scidata-plugin/client.js`，合并后的插件资源返回 HTTP 200 且包含本插件模块。日志无插件加载错误。随后用本机 Chrome（headless，CDP 真实鼠标事件）打开该 DSH 0.3.0-rc.4 页面，在“插件”页进入 SciData Pipeline 详情页实测：开关旁按钮可见、点击打开模态表单、填写后用受信任点击提交，默认 GitHub 渠道在新标签页真实打开预填好的 GitHub Issue（详见下方验证记录）。历史联调中还修复过客户端 Cordis 注入缺少 `remote`（只写 `remote.commands` 会报 `cannot get property "remote" without inject`）以及 `0.2.4` 浮窗需要 `useSessions` 选择会话的问题。
 5. 如果 `dsh --patch ... --dump-config` 不带 `--profile` 报 `error: --profile <name> is required`，或 `--profile desktop` 提示由 Electron 独占管理，这是 DSH 的 profile 约束，不是 patch 错误。请按实际 DSH 版本帮助选择可用 profile。
 
-安装后打开 DSH“插件”页并点进 SciData Pipeline，页头那一行的启用开关右边就是“反馈意见 / Feedback”按钮（只在 `dsh-scidata-plugin` 自己的详情页出现）；点击后的表单经由 `/scidata-feedback` 命令提交。模型可调用 `scidata_feedback` 工具（与 UI 同一服务）。真实模型工具调用需要宿主具备可用模型凭据；本机隔离环境无模型凭据，改用编译后 `lib/index.js` + 真实子进程/本地文件/HTTP 服务器的端到端脚本验证。
+安装后打开 DSH“插件”页并点进 SciData Pipeline，页头那一行的启用开关右边就是“反馈意见 / Feedback”按钮（只在 `dsh-scidata-plugin` 自己的详情页出现）；点击后的表单经由 `/scidata-feedback` 命令提交，默认渠道是 GitHub：提交后生成预填 Issue 并在新标签页打开 `github.com` 由你确认提交。模型可调用 `scidata_feedback` 工具（与 UI 同一服务，同样默认返回预填 GitHub Issue 链接）。真实模型工具调用需要宿主具备可用模型凭据；本机隔离环境无模型凭据，改用编译后 `lib/index.js` + 真实子进程/本地文件/HTTP 服务器的端到端脚本验证。
 
 ## 工具参数与返回示例
 
@@ -397,24 +406,24 @@ SciData 子进程级失败返回（非零退出、超时、找不到 Python、`S
 
 取消（`exec.signal` abort）不会包装成 `ok:false`，而是在终止子进程（或硬停止兜底）后抛出 `AbortError`（保留调用方的 `signal.reason` 作为 cause/异常），由 DSH 按取消语义处理。
 
-`scidata_feedback` 规范输出（全部字段必有、`additionalProperties: false`）：
+`scidata_feedback` 规范输出（全部字段必有、`additionalProperties: false`；下面按 `0.2.7` 的默认渠道 `github` 展示）：
 
 ```json
 {
   "ok": true,
   "id": "1a5b...uuid",
   "createdAt": "2026-12-21T13:00:00.000Z",
-  "channel": "local",
-  "status": "saved",
-  "message": "Feedback saved ...\n...",
-  "path": "/home/user/.dsh/scidata-feedback/2026-12-21T13-00-00-000Z-1a5b....json",
-  "url": null,
+  "channel": "github",
+  "status": "ready",
+  "message": "Feedback prepared (id 1a5b...). Open this prefilled GitHub issue to submit it:\nhttps://github.com/wwweeerrr123/scidata-pipeline/issues/new?title=...",
+  "path": null,
+  "url": "https://github.com/wwweeerrr123/scidata-pipeline/issues/new?title=...&body=...",
   "statusCode": null,
   "error": null
 }
 ```
 
-Webhook 成功时 `channel: "webhook"`、`status: "submitted"`、`statusCode: 201`、`path: null`、`url: null`；GitHub 渠道 `channel: "github"`、`status: "ready"`、`url` 为预填链接、`path: null`、`statusCode: null`。失败时 `ok:false`、`status:"failed"`、`error:{code,message}`（Webhook 还可能有 `statusCode`）。`output.render` 把该对象渲染为一个 `text` 内容块。
+显式配置 `channel: local` 时返回 `channel: "local"`、`status: "saved"`、`path` 为本机 JSON 文件绝对路径、`url: null`；Webhook 成功时 `channel: "webhook"`、`status: "submitted"`、`statusCode: 201`、`path: null`、`url: null`；GitHub 渠道 `status: "ready"`、`url` 为预填链接、`path: null`、`statusCode: null`。失败时 `ok:false`、`status:"failed"`、`error:{code,message}`（Webhook 还可能有 `statusCode`）。`output.render` 把该对象渲染为一个 `text` 内容块。
 
 ## 错误码与常见错误（SciData）
 
@@ -448,19 +457,20 @@ Webhook 成功时 `channel: "webhook"`、`status: "submitted"`、`statusCode: 20
 - **取消与超时**：显式监听 `exec.signal` 的 abort，已 abort 的 signal 在 spawn 前就抛 `AbortError`。POSIX 上真实子进程以独立进程组（`detached: true`）启动并把 signal 传给 `spawn`；显式 abort 监听器在 `spawn` **之前**注册，确保 abort 时先于 Node 内置 signal 监听器执行 `process.kill(-pid, 'SIGTERM')` 覆盖整个进程树，默认 2 秒宽限后向进程组发 `SIGKILL`。Node 因转发 signal 发出的 AbortError `error` 事件不会提前 settle/清理，只触发进程树终止并继续等待 `close`。**Windows 上不把 signal 传给 `spawn`**（否则 Node 会先只杀直接子进程，父 PID 消失后 `taskkill /T` 再也找不到后代），而是由显式 abort 监听器在父进程仍存活时首次就执行 `taskkill /pid <pid> /t /f` 终止整棵进程树；宽限后仍存活的再执行一次，taskkill 启动失败/非零退出时回退为直接 `child.kill`。abort 后等待子进程 `close` 再 reject（若后代进程仍挂住管道，则 1 秒硬停止后 reject），避免工具已结束但子进程还在写文件；超时同样先终止进程树，1 秒硬停止兜底后返回 `timedOut: true`（内部 `PythonRunResult`，由工具层映射为 `ok:false` / `TIMEOUT`）。所有定时器在 settle 时清除；没有长期定时器。
 - **stderr 与退出码**：`stdout`/`stderr` 均以 UTF-8 捕获并返回（受 `maxOutputBytes` 限制，保留头尾且按 UTF-8 码点边界截断）；回退尝试失败时把主/回退两段 `stderr` 用 `[primary attempt]` / `[fallback attempt]` 标注合并。非零退出码不吞掉，映射为 `ok:false` 并保留 `exitCode`。
 - **卸载清理**：工具注册在插件 Cordis 作用域内，随插件卸载自动注销；`apply` 通过 `ctx.effect(() => () => bundle.dispose())` 返回 disposer，`PythonRunner.dispose()` 对所有存活子进程立即走强制终止路径并拒绝后续运行，重复调用安全。`activeCount` 可观测当前存活子进程数。用于命令注册的 `ctx.inject(['commands'], ...)` 与客户端 `ctx.effect` / `ctx.slots.inject` 都由 Cordis 作用域管理，卸载时撤销。`dispose()` 通过 `ctx.effect` 包裹且返回清理函数。
-- **反馈安全**：所有入口共用 `parseFeedbackInput`；未知字段拒绝；限制长度与 payload 字节数；本地文件用 `wx`（不覆盖已有文件）与 `0600` 权限；Webhook 仅 http(s)，不允许 URL 内嵌凭据，禁止重定向，超时/取消联动 `AbortController`，错误信息不回显令牌或完整反馈正文；GitHub 链接只允许 `https://github.com/...` 在 UI 中渲染为链接并带 `noopener noreferrer`；`/scidata-feedback` 命令 `recordInput: false` 防止正文进命令日志。反馈内容会按你选择的渠道落盘或发送，**请勿提交密钥、令牌或敏感数据**；`local` 文件不会自动同步到云端。
+- **反馈安全**：所有入口共用 `parseFeedbackInput`；未知字段拒绝；限制长度与 payload 字节数；本地文件用 `wx`（不覆盖已有文件）与 `0600` 权限；Webhook 仅 http(s)，不允许 URL 内嵌凭据，禁止重定向，超时/取消联动 `AbortController`，错误信息不回显令牌或完整反馈正文；GitHub 链接只允许 `https://github.com/...`（由 `buildGithubIssueUrl` 生成并校验，客户端重建时再校验一次）在 UI 中渲染为链接并带 `noopener noreferrer`，默认渠道只用 `window.open(href, '_blank')` 打开该受控链接并立即把返回窗口的 `opener` 置空；`/scidata-feedback` 命令 `recordInput: false` 防止正文进命令日志，命令回执本身也不含正文与 URL。反馈内容会按你选择的渠道落盘或发送（默认 GitHub 渠道会出现在新标签页的 `github.com` 地址里，即浏览器历史与 GitHub 请求中），**请勿提交密钥、令牌或敏感数据**；`local` 文件不会自动同步到云端。
 - **无 Python 核心改动**：插件只包含 TS 源码、客户端 JS、测试、配置与文档；Python 清洗、统计、校验以及旧 CLI/旧入口均未修改。
 
 ## 验证记录（本机，2026-12-21 / 2026-12-22）
 
 - TypeScript 类型检查：`pnpm run typecheck`（源码 + 测试）通过。
 - TypeScript 构建：`pnpm run build`（`tsc -p tsconfig.json`）通过，生成 `lib/`（含 `lib/types/` 声明文件）；`node --check client.js` 通过。
-- TS 单元测试：`pnpm test`（Vitest）4 个测试文件、**179 个用例**全部通过（pythonRunner 21、scidataTools 47、feedback 86、client 25）。覆盖 `defineTool` 参数校验成功/失败、`outlierMethod` 枚举、`chunksize` 校验、输出对象 schema、路径越界/符号链接逃逸、runner 的退出码 0/非 0/超时/abort/EPERM/ENOENT/dispose、abort/spawn 竞态、signal 转发顺序、真实进程树超时/abort、有界输出与 UTF-8 码点边界、严格配置、YAML 边界、`validate` traceback 分类、产物缺失、摘要上限、渲染截断与代理对安全；反馈的输入规范化/限制、local 真实文件（权限与不覆盖）、webhook 2xx/非 2xx/超时/网络错误/令牌/禁止重定向/取消、GitHub URL 与超长拒绝、命令 `recordInput:false`、工具 `ok:false` 与 abort 语义；客户端 jsdom + React 测试验证 `plugins.detail.actions` 注册、只在自身 bundle / row / item 上渲染与依赖注入列表、`useSessions` 主视图/回退会话选择、排除 subagent/side、无会话时提交才按需创建、创建失败本地化报错且不调用命令、按钮渲染、表单校验、提交中禁用、成功回执、GitHub “还差一步”链接与提示、失败展示、关闭/Escape/“再写一条”及远程命令参数。
-- 编译产物端到端（真实进程/文件/HTTP，不 mock 提交逻辑）：见下方发布前实际复跑记录；SciData 三个工具实际调用编译后 `lib/` 与真实 Python，验证 demo 产物 `samples=30`、填充 1、截断 1；`scidata_run` 覆盖 `chunksize=10` / `outlierMethod='mad'`、flow 根映射且 `...` 后带注释、重复键等边界，源配置不变、无临时文件残留；`validate` 原生判定正常。反馈：`scidata_feedback` 默认 local 实际写入临时目录 JSON（0600、内容完整、版本 `0.2.4`）；本地 HTTP server 实际收到 Webhook POST（2xx + 收件结果）；`github` 返回预填链接且不发送网络请求。
+- TS 单元测试：`pnpm test`（Vitest）4 个测试文件、**182 个用例**全部通过（pythonRunner 21、scidataTools 47、feedback 87、client 27）。覆盖 `defineTool` 参数校验成功/失败、`outlierMethod` 枚举、`chunksize` 校验、输出对象 schema、路径越界/符号链接逃逸、runner 的退出码 0/非 0/超时/abort/EPERM/ENOENT/dispose、abort/spawn 竞态、signal 转发顺序、真实进程树超时/abort、有界输出与 UTF-8 码点边界、严格配置、YAML 边界、`validate` traceback 分类、产物缺失、摘要上限、渲染截断与代理对安全；反馈的输入规范化/限制、**默认渠道为 `github` 且无 `fetch`/无 token/不写本机即可生成预填链接**、local 真实文件（权限与不覆盖）、webhook 2xx/非 2xx/超时/网络错误/令牌/禁止重定向/取消、GitHub URL 与超长拒绝、命令 `recordInput:false`、工具 `ok:false` 与 abort 语义；客户端 jsdom + React 测试验证 `plugins.detail.actions` 注册、只在自身 bundle / row / item 上渲染与依赖注入列表、`useSessions` 主视图/回退会话选择、排除 subagent/side、无会话时提交才按需创建、创建失败本地化报错且不调用命令、按钮渲染、表单校验、提交中禁用、成功回执、**GitHub 默认渠道真实调用 `window.open(href, '_blank')` 且把 `opener` 置空**、弹窗被拦截（返回 `null`）与 `window.open` 抛错时保留“在 GitHub 打开 Issue”主按钮、旧版纯文本 GitHub 回执只展示链接不自动打开、失败展示、关闭/Escape/“再写一条”及远程命令参数。
+- 编译产物端到端（真实进程/文件/HTTP，不 mock 提交逻辑）：SciData 三个工具实际调用编译后 `lib/` 与真实 Python，验证 demo 产物 `samples=30`、填充 1、截断 1；`scidata_run` 覆盖 `chunksize=10` / `outlierMethod='mad'`、flow 根映射且 `...` 后带注释、重复键等边界，源配置不变、无临时文件残留；`validate` 原生判定正常。反馈（`0.2.7` 重新核对）：从 pack 产物导入的 `scidata_feedback` 在**默认配置**下返回 `channel: 'github'`、`status: 'ready'` 的预填链接（含 `[category] title` 与 `dsh-scidata-plugin 0.2.7`），不发送网络请求、不创建本机收件箱；显式配置 `local` 时写入临时目录 JSON（0600、内容完整）；本地 HTTP server 实际收到 Webhook POST（2xx + 收件结果）。
 - 原有 Python 回归：`python -m unittest discover -s tests -v` **74 个用例通过**；`python src/run_batch.py --config configs/demo.yaml` 输出“填充缺失 1 个，截断异常 1 个 / 样本数 30”。Python 核心与测试无改动。
-- 发布包检查：`pnpm pack --pack-destination dist` 生成 `dsh-scidata-plugin-0.2.6.tgz`；解包后校验 `exports`、`client.js`、`lib/`、locale/icon、README/CHANGELOG/LICENSE、`yaml` 依赖声明；在隔离安装目录做 pack smoke（真实 `import()`、`Config`、4 工具注册、反馈 local 提交，不依赖仓库源码）。该隔离目录只额外提供了 DSH 运行时同样会注入的 peer `@deepseek-ai/dsh-tools`；不提供任何 peer 的裸 Node.js 环境不属于本插件的支持边界。
-- DSH CLI 与真实加载：`dsh --profile web --patch ./dsh-plugin/cordis.patch.yml --dump-config` 退出 0，包含 `- id: scidata` / `name: dsh-scidata-plugin`。在隔离 `DSH_HOME` 中从 pack 产物执行 `dsh plugin --profile web add <tgz>` 成功安装 `dsh-scidata-plugin 0.2.6`；启动 `dsh --profile web --no-open --host 127.0.0.1 --port 0` 后：① 首页脚本列表含 `dsh-scidata-plugin/client.js`，合并插件 JS 返回 HTTP 200 且包含本插件模块、`反馈意见` 文案与 `/scidata-feedback ` 命令调用；② 以认证后的 DSH RPC `pluginManager/listPlugins` 实测返回 `entryId: "include:scidata"`、`moduleName: "dsh-scidata-plugin"`、`enabled: true`、`fiberPhase: "active"`、`patchId: "scidata"`，并带中英文 `meta.title` / `meta.description` 与 36×36 图标，证明 Host 侧工具/命令/反馈服务确实加载（DSH 运行时解析了 `@deepseek-ai/dsh-tools` peer）。
-- 真实 DSH Web 界面 UAT（`0.2.6` 复测，Windows + 本机 Chrome，headless/CDP，DSH `0.3.0-rc.4`，桌面视口 1418×982）：从 `dsh-scidata-plugin-0.2.6.tgz` 安装到隔离 `DSH_HOME` 后进入“插件”页并打开 SciData Pipeline 详情页（页头显示 `v0.2.6`），DOM 只有一个 `.dsh-sf-root` / `button.dsh-sf-toggle`（“反馈意见 / Feedback”），`display:flex; visibility:visible; pointer-events:auto`，边界 `[1174, 86, 155, 30]`；同一个 `.V7pFBG_detailActions` 容器里的启用开关为 `[1122, 91, 36, 20]`，两者同一行、间距 16px，按钮中心 `elementFromPoint` 命中自身。点击后出现 `section#dsh-scidata-feedback-panel[role=dialog][aria-modal=true]`（`[369, 242, 680, 498]`）、类别/标题/详情/联系方式字段；填写并提交后显示“已保存到本机，尚未发送给维护者”和反馈编号，Chrome 控制台无 error/warning/exception，反馈 JSON 真实写入 `~/.dsh/scidata-feedback`（412 bytes，`plugin.version: 0.2.6`）。模拟移动视口 390×844：按钮自动收成 `[340, 135, 30, 28]` 的图标按钮（文字仅读屏可见），仍在开关 `[288, 139, 36, 20]` 右侧 16px、不溢出；模态 `[8, 176, 374, 492]` 不溢出。`prefers-color-scheme: light` 下按钮背景 `rgba(0,0,0,0)`、边框 `rgba(0,0,0,0.1)`、页面底色 `rgb(255,255,255)`。测试产生的虚拟反馈文件在验证后删除。
+- 发布包检查：`pnpm pack --pack-destination dist` 生成 `dsh-scidata-plugin-0.2.7.tgz`；解包后校验 `exports`、`client.js`、`lib/`、locale/icon、README/CHANGELOG/LICENSE、`yaml` 依赖声明；在隔离安装目录做 pack smoke（真实 `import()`、`Config`、4 工具注册、`scidata_validate` 真实调用、默认配置下 `scidata_feedback` 返回 GitHub 预填链接且不落盘，不依赖仓库源码）。该隔离目录只额外提供了 DSH 运行时同样会注入的 peer `@deepseek-ai/dsh-tools`；不提供任何 peer 的裸 Node.js 环境不属于本插件的支持边界。
+- DSH CLI 与真实加载：`dsh --profile web --patch ./dsh-plugin/cordis.patch.yml --dump-config` 退出 0，包含 `- id: scidata` / `name: dsh-scidata-plugin`。在隔离 `DSH_HOME` 中从 pack 产物执行 `dsh plugin --profile web add <tgz>` 成功安装 `dsh-scidata-plugin 0.2.7`；启动 `dsh --profile web --no-open --host 127.0.0.1 --port 0` 后进入真实页面，插件详情页展示 `v0.2.7`、新描述与开关旁的反馈按钮，Host 侧命令与反馈服务可用（详见下一条 UAT）。`0.2.6` 轮曾以认证后的 DSH RPC `pluginManager/listPlugins` 实测返回 `entryId: "include:scidata"`、`moduleName: "dsh-scidata-plugin"`、`enabled: true`、`fiberPhase: "active"`、`patchId: "scidata"`，并带中英文 `meta.title` / `meta.description` 与 36×36 图标。
+- 真实 DSH Web 界面 UAT（`0.2.7` 复测，Windows + 本机 Chrome，headless/CDP，DSH `0.3.0-rc.4`，桌面视口 1418×982）：从 `dsh-scidata-plugin-0.2.7.tgz` 安装到隔离 `DSH_HOME` 后进入“插件”页并打开 SciData Pipeline 详情页（页头显示 `v0.2.7`），DOM 只有一个 `.dsh-sf-root` / `button.dsh-sf-toggle`（“反馈意见 / Feedback”），`display:flex; visibility:visible; pointer-events:auto`，边界 `[1174, 86, 155, 30]`；同一容器里的启用开关为 `[1122, 91, 36, 20]`，两者同一行、按钮在开关右侧 16px，按钮中心 `elementFromPoint` 命中自身，`title` / `aria-label` 为“打开 SciData 反馈表单（提交后跳转 GitHub 提交 Issue）”。点击后出现 `section#dsh-scidata-feedback-panel[role=dialog][aria-modal=true]`（`[369, 224, 680, 535]`）、类别/标题/详情/联系方式字段；未做任何配置时提交去向显示“GitHub 预填 Issue（提交后跳转 github.com）”，隐私提示写明会生成预填 Issue 并在新标签页打开 `github.com`、不会自动发布、仍需在 GitHub 页面点 “Submit new issue”，主按钮为“提交并跳转 GitHub”。用 CDP `Input.dispatchMouseEvent`（受信任鼠标事件）点击提交后：Host 返回 `channel: 'github'` 结构化回执，客户端重建 `https://github.com/wwweeerrr123/scidata-pipeline/issues/new?...`（`title=[idea] 插件页开关旁反馈入口实测 0.2.7`，正文含提交的详情、`**Feedback ID:** …`、`**Category:** idea`、`**Submitted from:** DSH · dsh-scidata-plugin 0.2.7`、`**Created:** …`、`**Contact:** verify@example.test`）并**真实打开了一个新标签页**（CDP `Target.targetInfoChanged` 捕获到 `openerId` 为 DSH 页面的新 page target；未登录的 headless Chrome 先落在 `https://github.com/login?return_to=…`，`return_to` 解码后正是该预填 `issues/new` 链接，说明 GitHub 原样收到了预填参数）。回执显示“已生成 GitHub Issue，请在 GitHub 页面提交”、“已在新标签页打开预填好的 GitHub Issue…”、反馈编号、预填链接以及“再写一条 / 在 GitHub 打开 Issue / 关闭反馈表单”三个操作（“在 GitHub 打开 Issue”为 `<a target="_blank" rel="noopener noreferrer">` 主按钮）。`~/.dsh/scidata-feedback` 在提交前后均为 0 个文件（默认渠道不落盘），`DSH_HOME` 下也不存在 `.dsh/scidata-feedback`；Chrome 控制台无 error/warning/exception。模拟移动视口 390×844：按钮自动收成 `[340, 135, 30, 28]` 的图标按钮，仍在开关 `[288, 139, 36, 20]` 右侧 16px、不溢出；模态 `[8, 139, 374, 565]` 不溢出，且同样显示 GitHub 渠道与“提交并跳转 GitHub”。`prefers-color-scheme: light` 下按钮背景 `rgba(0,0,0,0)`、边框 `rgba(0,0,0,0.1)`、页面底色 `rgb(255,255,255)`。
+- 真实 DSH Web 界面 UAT（`0.2.6` 历史记录，Windows + 本机 Chrome，headless/CDP，DSH `0.3.0-rc.4`，桌面视口 1418×982）：从 `dsh-scidata-plugin-0.2.6.tgz` 安装到隔离 `DSH_HOME` 后进入“插件”页并打开 SciData Pipeline 详情页（页头显示 `v0.2.6`），DOM 只有一个 `.dsh-sf-root` / `button.dsh-sf-toggle`（“反馈意见 / Feedback”），`display:flex; visibility:visible; pointer-events:auto`，边界 `[1174, 86, 155, 30]`；同一个 `.V7pFBG_detailActions` 容器里的启用开关为 `[1122, 91, 36, 20]`，两者同一行、间距 16px，按钮中心 `elementFromPoint` 命中自身。点击后出现 `section#dsh-scidata-feedback-panel[role=dialog][aria-modal=true]`（`[369, 242, 680, 498]`）、类别/标题/详情/联系方式字段；填写并提交后显示“已保存到本机，尚未发送给维护者”和反馈编号，Chrome 控制台无 error/warning/exception，反馈 JSON 真实写入 `~/.dsh/scidata-feedback`（412 bytes，`plugin.version: 0.2.6`）。模拟移动视口 390×844：按钮自动收成 `[340, 135, 30, 28]` 的图标按钮（文字仅读屏可见），仍在开关 `[288, 139, 36, 20]` 右侧 16px、不溢出；模态 `[8, 176, 374, 492]` 不溢出。`prefers-color-scheme: light` 下按钮背景 `rgba(0,0,0,0)`、边框 `rgba(0,0,0,0.1)`、页面底色 `rgb(255,255,255)`。测试产生的虚拟反馈文件在验证后删除（该轮默认渠道为 local，所以落盘；`0.2.7` 起默认 GitHub 不落盘）。
 - 真实 DSH Web 界面 UAT（`0.2.5` 历史记录，Windows + 本机 Chrome，headless/CDP，DSH `0.3.0-rc.4`，桌面视口 1418×982）：进入“插件”页并打开 SciData Pipeline 详情页后，DOM 只有一个 `.dsh-sf-root` / `button.dsh-sf-toggle`（“反馈意见 / Feedback”），`display:flex; visibility:visible; pointer-events:auto`，边界 `[1174, 86, 155, 30]`；同一个 `.V7pFBG_detailActions` 容器里的启用开关为 `[1122, 91, 36, 20]`，两者同一行、间距 16px，按钮中心 `elementFromPoint` 命中自身。点击后出现 `section#dsh-scidata-feedback-panel[role=dialog][aria-modal=true]`（`[369, 242, 680, 498]`）、类别/标题/详情/联系方式字段；填写并提交后显示“已保存到本机，尚未发送给维护者”和反馈编号，Chrome 控制台无 error/warning/exception，反馈 JSON 真实写入 `~/.dsh/scidata-feedback`（406 bytes，`plugin.version: 0.2.5`）。模拟移动视口 390×844：按钮自动收成 `[340, 135, 30, 28]` 的图标按钮（文字仅读屏可见），仍在开关 `[288, 139, 36, 20]` 右侧 16px、不溢出；模态 `[8, 176, 374, 492]` 不溢出。`prefers-color-scheme: light` 下按钮背景 `rgba(0,0,0,0)`、边框 `rgba(0,0,0,0.1)`、页面底色 `rgb(255,255,255)`。测试产生的虚拟反馈文件在验证后删除。
 - 真实 DSH Web 界面 UAT（`0.2.4` 历史记录，入口为右下角 `shell.overlay` 浮窗；桌面视口 1418×982）：在欢迎页（无任何对话内容、无 composer dock）实测 DOM 只有一个 `button.dsh-sf-toggle`（“反馈意见 / Feedback”），`display:flex; visibility:visible; pointer-events:auto`，边界 `[1229, 928, 169, 34]` 完全在视口内，按钮中心 `elementFromPoint` 命中其自身文本；`.dsh-sf-root` 为 `position:fixed; right:20px; bottom:20px; z-index:30`，位于 `.overlayLayer`（`pointer-events:none`）内且只有按钮区域可点击。点击后出现 `section#dsh-scidata-feedback-panel[role=dialog][aria-modal=true]`、类别/标题/详情/联系方式字段，联系方式标签仅出现一次“联系方式 (选填)”；填写并点击提交后显示“已保存到本机，尚未发送给维护者”和反馈编号，Chrome 控制台无 error/warning/exception；对应 JSON 文件真实写入 `~/.dsh/scidata-feedback`（0600 字节级权限断言不适用于 Windows，Windows 使用继承 ACL），包含规范化标题/详情/联系方式与 `plugin.version: 0.2.4`。同一真实页面还实测了模拟移动视口 390×844：常驻按钮边界 `[209, 798, 169, 34]` 完全在视口内，打开后的模态边界 `[8, 131, 374, 581]` 不溢出且无需纵向滚动；并通过 `prefers-color-scheme: light` 验证亮色主题下按钮可见、背景 `rgb(255,255,255)`、文字 `rgb(15,17,21)`。
 - 已知未完成/限制见下节（含 npm 发布由有凭据的维护者执行）。
@@ -472,6 +482,6 @@ Webhook 成功时 `channel: "webhook"`、`status: "submitted"`、`statusCode: 20
 - `validate` 降级只是存在性检查，不是完整校验；生产环境应保证 Python 包可导入，走真实 `validate`。
 - 超时按“每次子进程调用”计算；回退路径可能使总耗时超过单个 `timeoutMs`（每次调用仍受保护）。
 - POSIX 进程组终止依赖子进程使用默认进程组（`detached: true`）；若 Python 自己再 `setsid` 派生子进程，插件无法保证覆盖。Windows 的进程树终止首次即通过外部 `taskkill.exe /T /F`（此时父进程仍存活），若 `taskkill.exe` 不可用或返回非零则回退为只终止直接子进程，独立的后代进程可能存活；宽限后重试并最终由 1 秒硬停止兜底，避免工具调用永久挂起。
-- **视觉验证边界**：已在本机 Windows + Chrome headless 的真实 DSH Web 页面完成欢迎页可见性、打开表单、填写提交、保存回执与落盘的文件级验证，并覆盖桌面暗色/亮色和 390×844 移动视口布局，有截图记录；未逐一验证所有操作系统、所有 DSH 版本、真实触屏设备或已存在对话的页面布局。`meta.detail` 未提供，列表页会回退到 README 摘要。
-- 反馈 `local` 模式只保存本机文件，不会自动同步或通知维护者；`webhook` 需要接收端支持 Bearer 可选鉴权与 JSON POST；`github` 模式需要用户手动点击提交 Issue（插件不持有 GitHub 写权限）。命令服务不可用时按钮会报错，不会伪装成功。
+- **视觉验证边界**：已在本机 Windows + Chrome headless 的真实 DSH Web 页面完成插件详情页开关旁按钮可见性、打开表单、填写提交、GitHub 默认渠道在新标签页打开预填 Issue 与回执的验证，并覆盖桌面暗色/亮色和 390×844 移动视口布局，有截图记录；未逐一验证所有操作系统、所有 DSH 版本、真实触屏设备或已存在对话的页面布局。`meta.detail` 未提供，列表页会回退到 README 摘要。
+- 反馈默认 `github` 渠道只生成预填 Issue 并在浏览器打开 `github.com`，**不会自动创建 Issue**，需要用户登录 GitHub 并点击 “Submit new issue”（插件不持有 GitHub 写权限，也不要求任何 token）；用户未登录时需先登录再回到预填页面；预填链接会出现在浏览器历史与 GitHub 的请求里。若浏览器拦截弹窗（例如开启了严格弹窗拦截），回执会提示“浏览器阻止了自动打开新标签页”并保留“在 GitHub 打开 Issue”主按钮。`local` 模式只保存本机文件，不会自动同步或通知维护者；`webhook` 需要接收端支持 Bearer 可选鉴权与 JSON POST。命令服务不可用时按钮会报错，不会伪装成功。
 - 本插件是本地 CLI 包装，不提供数据沙箱；对不可信的 YAML/数据集需要调用方在操作系统/容器层限制权限与网络。反馈表单也无法阻止用户主动填入敏感信息，请遵守隐私提示。

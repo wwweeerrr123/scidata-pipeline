@@ -9,7 +9,11 @@ import { PLUGIN_NAME, PLUGIN_VERSION, REPOSITORY_SLUG } from '../version.ts'
 export const FEEDBACK_CATEGORIES = ['bug', 'idea', 'question', 'other'] as const
 export type FeedbackCategory = (typeof FEEDBACK_CATEGORIES)[number]
 
-/** Delivery channels. `local` is the default and persists a real inbox file. */
+/**
+ * Delivery channels. `github` is the default: it prefills a real GitHub new-issue URL
+ * (no token or network call needed) that the client opens in a browser tab. `local`
+ * persists an inbox file; `webhook` POSTs to a configured endpoint.
+ */
 export const FEEDBACK_CHANNELS = ['local', 'webhook', 'github'] as const
 export type FeedbackChannel = (typeof FEEDBACK_CHANNELS)[number]
 
@@ -40,7 +44,7 @@ export const FEEDBACK_LIMITS = {
   githubUrlMax: 8000,
 } as const
 
-export const DEFAULT_FEEDBACK_CHANNEL: FeedbackChannel = 'local'
+export const DEFAULT_FEEDBACK_CHANNEL: FeedbackChannel = 'github'
 export const DEFAULT_FEEDBACK_DIRECTORY = '~/.dsh/scidata-feedback'
 export const DEFAULT_FEEDBACK_REPOSITORY = REPOSITORY_SLUG
 export const DEFAULT_FEEDBACK_TIMEOUT_MS = 10_000
@@ -568,8 +572,9 @@ export interface FeedbackServiceOptions {
 
 /**
  * Single implementation of feedback validation and delivery shared by the UI
- * slash command and the agent tool. Supports a real local inbox (default), a
- * bounded webhook POST, and a prefilled GitHub issue handoff.
+ * slash command and the agent tool. Defaults to a prefilled GitHub issue handoff
+ * (no token or network call needed), and also supports a bounded webhook POST
+ * and a real local inbox file.
  */
 export class FeedbackService {
   readonly config: ResolvedFeedbackConfig
