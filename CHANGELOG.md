@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.2.6（`dsh-scidata-plugin`，不改变 Python 核心版本与行为）
+
+- 依赖与工程维护版本：合并 Dependabot 升级 `typescript` 5.9.3 → 7.1.2、`jsdom` 26.1.0 → 31.3.0、`@types/node` 22.15.3 → 26.6.12（均为开发/测试依赖）与 5 个 GitHub Actions 大版本；`pnpm run check` 179/179 通过，Python 核心与 74 个 Python 测试未变
+- `.github/dependabot.yml` 为 npm 依赖新增 `semver-major` 忽略规则：未来不兼容的大版本不再自动开 PR，需人工评估后手动升级（minor / patch 与安全更新不受影响）
+- 版本号 `0.2.5` → `0.2.6`；README / CHANGELOG / 截图同步重拍
+
 ### DSH Plugin 0.2.5（`dsh-scidata-plugin`，不改变 Python 核心版本与行为）
 
 - 反馈入口从页面右下角的 `shell.overlay` 浮窗移到**插件详情页的启用开关旁边**（`plugins.detail.actions` 槽位，与开关同一行、间距 16px），并加 `subject` 过滤只在 `dsh-scidata-plugin` 自己的页面渲染；窄屏自动收成图标按钮，不溢出视口

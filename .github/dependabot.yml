@@ -19,6 +19,12 @@ updates:
     labels: [dependencies, javascript]
     commit-message:
       prefix: "chore(dsh-deps)"
+    # 不让 Dependabot 自动开大版本升级 PR：npm 大版本（如 typescript 7、jsdom 31、
+    # @types/node 26）可能带破坏性变更、抬高 Node 引擎要求或与当前类型配置不兼容，
+    # 需人工评估后手动升级；minor / patch 版本更新与安全更新不受影响。
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: "/"

@@ -81,7 +81,7 @@ scidata report --config my.yaml       # 生成 Markdown / HTML 报告
 
 ## DSH 插件（可选适配层）
 
-`dsh-plugin/`（插件版本 `0.2.5`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加一个有真实后端的应用内反馈入口；不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。
+`dsh-plugin/`（插件版本 `0.2.6`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加一个有真实后端的应用内反馈入口；不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。
 
 - 插件包名 `dsh-scidata-plugin`，提供 `scidata_demo`、`scidata_run`、`scidata_validate`、`scidata_feedback` 四个工具，参数使用 DSH 的 `ParameterSchemaSpec`，输出为统一的严格 JSON 对象并渲染为文本块；插件配置经 Standard Schema `Config` 严格校验（顶层 `projectRoot`、`pythonPath`、`timeoutMs`、`maxOutputBytes` 与 `feedback` 嵌套对象，拒绝未知键），并带 `locale/en.json`、`locale/zh.json`、`icon.svg` 展示元数据。
 - **反馈入口（0.2.4 新增，0.2.5 调整位置）**：Web 客户端在**插件详情页的启用开关旁边**（`plugins.detail.actions` 槽位，与开关同一行、紧邻开关，只在 `dsh-scidata-plugin` 自己的详情页出现）提供“反馈意见 / Feedback”按钮；点击打开应用内表单，经 DSH 客户端命令通道调用 Host 侧 `/scidata-feedback` 命令真实提交；模型也可调用 `scidata_feedback` 工具，两者共享同一 `FeedbackService`。支持 `local` 本机 JSON 收件箱（默认，`~/.dsh/scidata-feedback`）、`webhook` 真实 HTTP POST（可选 Bearer 令牌）与 `github` 预填 Issue URL（需用户在 GitHub 手动提交，UI 会明确提示“还差一步”）。反馈功能不依赖 Python。
@@ -101,7 +101,7 @@ dsh plugin --profile <你的profile> add <dsh-plugin 的绝对或相对路径>
 dsh --profile <你的profile> --patch ./dsh-plugin/cordis.patch.yml
 ```
 
-DSH Desktop 可在 **Plugins → Add plugin** 选择本地的 `dsh-plugin` 目录安装启用，安装后在“插件”页点进 SciData Pipeline，页头的启用开关右边应看到“反馈意见 / Feedback”按钮。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验已包含客户端 `client.js`；`0.2.4` 已发布到 npm；`0.2.5` 的发布状态以 registry 查询为准（见 `dsh-plugin/CHANGELOG.md`）。
+DSH Desktop 可在 **Plugins → Add plugin** 选择本地的 `dsh-plugin` 目录安装启用，安装后在“插件”页点进 SciData Pipeline，页头的启用开关右边应看到“反馈意见 / Feedback”按钮。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验已包含客户端 `client.js`；`0.2.4`、`0.2.5`、`0.2.6` 已发布到 npm；发布状态以 registry 查询为准（`npm view dsh-scidata-plugin`），详见 `dsh-plugin/CHANGELOG.md`。
 
 ## 真实输出（本机 Windows 11 / Python 3.13 / pandas 2.3.3 实跑）
 
