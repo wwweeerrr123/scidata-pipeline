@@ -6,17 +6,23 @@ import {
   type ToolRunContext,
   type ValueSchemaSpec,
 } from '@deepseek-ai/dsh-tools'
+import { defineFeature, type ConfigSection, type PluginFeature } from '../core/feature.ts'
+import { PLUGIN_NAME, PLUGIN_VERSION } from '../version.ts'
+import { createChannelIds, type FeedbackChannelAdapter } from './channels.ts'
 import {
   FEEDBACK_CATEGORIES,
-  FEEDBACK_CHANNELS,
   FeedbackError,
+  FeedbackService,
   createAbortError,
   decodeFeedbackPayload,
   isAbortError,
+  parseFeedbackConfig,
+  type FeedbackConfig,
   type FeedbackReceipt,
-  type FeedbackService,
-} from './feedbackService.ts'
-import { PLUGIN_NAME, PLUGIN_VERSION } from '../version.ts'
+  type GithubFeedbackReceipt,
+  type LocalFeedbackReceipt,
+  type WebhookFeedbackReceipt,
+} from './service.ts'
 
 /** Versioned envelope used only between the Feedback button and this command. */
 export const FEEDBACK_UI_SCHEMA = 'scidata-feedback/v1'
@@ -34,7 +40,10 @@ const nullableStringSchema = {
   oneOf: [{ type: 'string' }, { type: 'null' }],
 } as const
 
-/** Canonical output schema for `scidata_feedback`. Failures stay structured. */
+/**
+ * Canonical output schema for `scidata_feedback`. Failures stay structured.
+ * `channel` is a plain string so adapter-provided channels validate too.
+ */
 export const feedbackOutputSchema = {
   type: 'object',
   additionalProperties: false,
@@ -42,7 +51,7 @@ export const feedbackOutputSchema = {
     ok: { type: 'boolean', required: true },
     id: { ...nullableStringSchema, required: true },
     createdAt: { ...nullableStringSchema, required: true },
-    channel: { type: 'string', enum: FEEDBACK_CHANNELS, required: true },
+    channel: { type: 'string', required: true },
     status: { type: 'string', enum: ['saved', 'submitted', 'ready', 'failed'], required: true },
     message: { type: 'string', required: true },
     path: { ...nullableStringSchema, required: true },
@@ -83,9 +92,9 @@ function successfulFeedback(receipt: FeedbackReceipt): FeedbackToolOutput {
     channel: receipt.channel,
     status: receipt.status,
     message: receipt.message,
-    path: receipt.channel === 'local' ? receipt.path : null,
-    url: receipt.channel === 'github' ? receipt.url : null,
-    statusCode: receipt.channel === 'webhook' ? receipt.statusCode : null,
+    path: receipt.channel === 'local' ? (receipt as LocalFeedbackReceipt).path : null,
+    url: receipt.channel === 'github' ? (receipt as GithubFeedbackReceipt).url : null,
+    statusCode: receipt.channel === 'webhook' ? (receipt as WebhookFeedbackReceipt).statusCode : null,
     error: null,
   }
 }
@@ -114,9 +123,11 @@ export function formatCommandFeedbackReceipt(receipt: FeedbackReceipt): string {
     case 'local':
       return `Feedback saved (id ${receipt.id}).`
     case 'webhook':
-      return `Feedback delivered (id ${receipt.id}, HTTP ${receipt.statusCode}).`
+      return `Feedback delivered (id ${receipt.id}, HTTP ${(receipt as WebhookFeedbackReceipt).statusCode}).`
     case 'github':
       return `Feedback prepared (id ${receipt.id}). Open the Feedback button to review and submit the prefilled GitHub issue. The feedback body is not repeated in the session log.`
+    default:
+      return `Feedback accepted (id ${receipt.id}, channel ${receipt.channel}, status ${receipt.status}).`
   }
 }
 
@@ -225,16 +236,18 @@ export function createFeedbackCommand(service: FeedbackService): CommandDefiniti
           const result = receipt.channel === 'local'
             ? { id: receipt.id, createdAt: receipt.createdAt, channel: 'local', status: 'saved' }
             : receipt.channel === 'webhook'
-              ? { id: receipt.id, createdAt: receipt.createdAt, channel: 'webhook', status: 'submitted', statusCode: receipt.statusCode }
-              : {
-                  id: receipt.id,
-                  createdAt: receipt.createdAt,
-                  channel: 'github',
-                  status: 'ready',
-                  repository: service.config.repository,
-                  labels: [...service.config.labels],
-                  plugin: { name: PLUGIN_NAME, version: PLUGIN_VERSION },
-                }
+              ? { id: receipt.id, createdAt: receipt.createdAt, channel: 'webhook', status: 'submitted', statusCode: (receipt as WebhookFeedbackReceipt).statusCode }
+              : receipt.channel === 'github'
+                ? {
+                    id: receipt.id,
+                    createdAt: receipt.createdAt,
+                    channel: 'github',
+                    status: 'ready',
+                    repository: service.config.repository,
+                    labels: [...service.config.labels],
+                    plugin: { name: PLUGIN_NAME, version: PLUGIN_VERSION },
+                  }
+                : { id: receipt.id, createdAt: receipt.createdAt, channel: receipt.channel, status: receipt.status }
           return {
             kind: 'success',
             text: JSON.stringify({ schema: FEEDBACK_UI_SCHEMA, ok: true, kind: 'result', result }),
@@ -266,3 +279,65 @@ export function createFeedbackCommand(service: FeedbackService): CommandDefiniti
     },
   }
 }
+
+/** Options the feedback feature reads from the plugin runtime options. */
+export interface FeedbackFeatureOptions {
+  /** Environment snapshot used for defaults and webhook tokens. */
+  env?: NodeJS.ProcessEnv
+  /** Inject a feedback service (tests). By default one is created from `feedback`. */
+  feedbackService?: FeedbackService
+  /** Inject fetch for webhook feedback tests. */
+  fetch?: typeof globalThis.fetch
+  /** Extra delivery channels, appended to the built-in local/webhook/github. */
+  channels?: readonly FeedbackChannelAdapter[]
+}
+
+/** The `feedback` config slice owned by the feedback feature. */
+export interface FeedbackConfigSlice {
+  feedback?: FeedbackConfig
+}
+
+/** Config section for the nested `feedback` key, accepting custom channel ids. */
+export function createFeedbackConfigSection(channelIds: readonly string[]): ConfigSection<FeedbackConfigSlice> {
+  return {
+    keys: ['feedback'],
+    parse(source) {
+      const raw = source.feedback
+      if (raw === undefined) return { ok: true, value: {} }
+      const feedback = parseFeedbackConfig(raw, channelIds)
+      return feedback.ok
+        ? { ok: true, value: { feedback: feedback.value } }
+        : { ok: false, issues: feedback.issues }
+    },
+  }
+}
+
+/**
+ * The feedback feature: owns the `feedback` config key, builds the feedback
+ * service (with any adapter-provided channels) and publishes the
+ * `scidata_feedback` tool, the `/scidata-feedback` command and the `feedback`
+ * service. Pass `channels` to plug in extra delivery channels.
+ */
+export function createFeedbackFeature(featureOptions: FeedbackFeatureOptions = {}): PluginFeature<FeedbackFeatureOptions, FeedbackConfigSlice> {
+  const channelIds = createChannelIds(featureOptions.channels ?? [])
+  return defineFeature({
+    id: 'feedback',
+    config: createFeedbackConfigSection(channelIds),
+    setup({ config, options }) {
+      const env = options.env ?? process.env
+      const feedback = options.feedbackService ?? new FeedbackService(config.feedback ?? {}, {
+        env,
+        ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+        ...(options.channels === undefined ? {} : { channels: options.channels }),
+      })
+      return {
+        tools: [createFeedbackTool(feedback)],
+        commands: [createFeedbackCommand(feedback)],
+        services: { feedback },
+        disposers: [() => feedback.dispose()],
+      }
+    },
+  })
+}
+
+export const feedbackFeature: PluginFeature<FeedbackFeatureOptions, FeedbackConfigSlice> = createFeedbackFeature()

@@ -1,6 +1,6 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.2.7`，适配仓库 `v1.0.3` 的 Python CLI（不要求也不会改动 Python 核心）。
+SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.2.8`，适配仓库 `v1.0.3` 的 Python CLI（不要求也不会改动 Python 核心）。`0.2.8` 把插件重构为可扩展的注册式框架（`core` / `scidata` / `feedback` 三层，工具、命令、服务与反馈渠道均可插拔），并构建为单个 90 KB 的 `lib/index.js`，四个工具与界面行为保持不变。
 
 ## 它能干什么
 
@@ -27,7 +27,7 @@ SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**
 
 ![sample_raw.csv 与 cleaned.csv 并排对比，空值被补、9999.0 被截断](assets/screenshot-4-diff.png)
 
-> 以上四张图是本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、Python `3.13.16`、pandas `3.1.2`）。`0.2.4` 重新实测：`scidata_demo` 521 ms、`scidata_run` 517 ms、`scidata_validate` 389 ms、`scidata_feedback` 3 ms，图里的数字都能在当次 `summary.json` / 收件箱记录里对上。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与“反馈意见 / Feedback”按钮；`0.2.5` 把该按钮从页面右下角的浮窗挪到**插件详情页的启用开关旁边**（见下文）；`0.2.6` 是依赖与工程维护版本，界面与行为不变；`0.2.7` 把反馈的**默认提交渠道改为 GitHub**——点提交后生成预填好类型、标题、详情与插件版本的 GitHub Issue 并在新标签页打开 `github.com`，无需任何令牌（`local` / `webhook` 仍可配置）。
+> 图 2–4 的界面与数字来自本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、Python `3.13.16`、pandas `3.1.2`；`0.2.4` 时重新实测：`scidata_demo` 521 ms、`scidata_run` 517 ms、`scidata_validate` 389 ms、`scidata_feedback` 3 ms，图里的数字都能在当次 `summary.json` / 收件箱记录里对上）。`0.2.8` 重新生成了图 1（耗时改为 0.2.8 基准实测的 432 / 411 / 352 ms，feedback 为本地渠道 3 ms）与图 8，把图 2–4 的窗口徽章统一重绘为 `v0.2.8`（界面与数据未改动），并重拍了图 5–7。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与“反馈意见 / Feedback”按钮；`0.2.5` 把该按钮从页面右下角的浮窗挪到**插件详情页的启用开关旁边**（见下文）；`0.2.6` 是依赖与工程维护版本，界面与行为不变；`0.2.7` 把反馈的**默认提交渠道改为 GitHub**——点提交后生成预填好类型、标题、详情与插件版本的 GitHub Issue 并在新标签页打开 `github.com`，无需任何令牌（`local` / `webhook` 仍可配置）；`0.2.8` 是**框架化与占用优化版本**——模块边界清晰、工具/命令/服务/反馈渠道可插拔注册，构建改为 esbuild 单文件产物，并用真实基准评测了插件 vs 直接调 Python CLI 的一致性与开销（见下文 [0.2.8：可扩展框架与占用优化](#028可扩展框架与占用优化) 与 [`BENCHMARKS.md`](BENCHMARKS.md)）。
 
 **什么时候用得上**：仿真跑完想快速看一眼数据质量；清洗口径要跟同事对齐、需要有据可查的 summary；批量跑实验前先验配置。
 **不适合**：想要图形界面点点点，或者数据源不是 CSV + YAML 的场景。
@@ -46,6 +46,97 @@ dsh plugin --profile web add dsh-scidata-plugin
 >
 > - `scidata_demo` / `scidata_run` / `scidata_validate` 只做三件事：用 `defineTool` 声明参数/输出 schema；在 `execute` 里用异步 `child_process.spawn` 调用现有 Python CLI；转发取消信号、设置超时、捕获有界 `stdout`/`stderr`、映射退出码，并在卸载时清理子进程。清洗、统计、校验规则仍全部由 Python 实现，**没有把清洗逻辑重写成 TypeScript，也没有修改 Python 核心代码或旧入口**。
 > - `0.2.5` 起，**“反馈意见 / Feedback”** 入口挪到了**插件详情页的启用开关旁边**（与开关同一行、紧邻开关，打开插件页即可看到；`0.2.4` 是页面右下角的常驻浮窗）。同时保留 `/scidata-feedback` 命令和 `scidata_feedback` 工具。点击按钮打开可访问的应用内模态对话框，通过 DSH 客户端命令通道提交到 Host 侧真实服务：**`0.2.7` 起默认走 GitHub 渠道**——生成含反馈类型、标题、详情与插件版本的预填 GitHub Issue 并在新标签页真实打开 `github.com`（无 token 也能用；未登录时先跳登录页，登录后回到预填页面），由用户在 GitHub 页面点 “Submit new issue” 完成提交；也可配置为写入本机 JSON 收件箱或 Webhook 真实 POST。**不是只弹一个假提示或 `mailto:` 占位链接。**
+
+## 0.2.8：可扩展框架与占用优化
+
+`0.2.8` 在不改变四个工具参数/输出、反馈行为与界面的前提下，把源码整理成三层可扩展结构，并改用 esbuild 构建单文件产物。
+
+### 模块边界与注册机制
+
+| 模块 | 职责 |
+| --- | --- |
+| `src/core/registry.ts` | 泛型 `Registry<T>`：`register(id, item)` 返回幂等 disposer，拒绝空 id 与重复 id；`require` / `get` / `has` / `ids` / `list` / `entries` / `size` / `registerAll`（原子注册，失败逆序回滚）/ `clear`。工具、命令、服务、反馈渠道都注册在各自的 `Registry` 上。 |
+| `src/core/feature.ts` | `defineConfigSection`、`defineFeature`、`createPluginRuntime({ id, features })`。每个特性声明自己的配置分区（`keys` + `parse`）与 `setup(ctx)` 贡献（`tools` / `commands` / `services` / `disposers`）；运行时启动即校验特性 id 与配置 key 唯一；`parseConfig` 拒绝未知 key 并聚合各分区 issues；`create` 按特性顺序装配，`dispose` 逆序清理且幂等。 |
+| `src/scidata/*`（`scidataFeature`） | `config.ts`（默认值、环境变量、`ScidataToolError`）、`paths.ts`（词法 + realpath 边界校验）、`cli.ts`（`SciDataCli`：`demo` / `run` / `validate`、派生 YAML、**能力三态缓存**）、`output.ts`（严格输出 schema、失败映射、渲染）、`tools.ts`（3 个 SciData 工具与 `scidataFeature`）。 |
+| `src/feedback/*`（`feedbackFeature`） | `model.ts`（输入校验/规范化、回执与错误类型、GitHub Issue URL）、`channels.ts`（`FeedbackChannelAdapter` 接口 + `FeedbackChannelRegistry` + 内置 `local` / `webhook` / `github` 适配器）、`service.ts`（`FeedbackService`：配置解析、渠道校验、提交、在途请求计数与清理）、`tools.ts`（`scidata_feedback` 工具、`/scidata-feedback` 命令、`feedbackFeature`）。 |
+| `src/plugin.ts` | 统一装配：`createScidataRuntime`、`createScidataBundle(options)`、`parseScidataPluginConfig`，并统一再导出全部框架 API 与旧公开符号。 |
+| `src/index.ts` | 仅保留 `name` / `inject` / `Config` / `apply`：解析配置 → `createScidataBundle` → 用 `ctx.effect` 注册 4 个工具、`/scidata-feedback` 命令与卸载清理。 |
+| `src/runtime/pythonRunner.ts` | 与 0.2.7 完全相同（异步 spawn、有界输出、取消/超时、进程树清理）。 |
+
+**能力缓存（`SciDataCli`）**：对 `package` / `demo` / `run` / `clean` / `validate` 各自维护 `unknown | supported | unsupported` 三态。只有「CLI 明确返回 invalid choice 或模块缺失」才缓存为 `unsupported`；spawn 错误、超时、真实业务失败不缓存，下一次调用仍会重新探测。`v1.0.3` 没有 `run` 子命令，因此 `scidata_run` 在进程内首次调用仍会经历一次 `run → clean` 回退，之后直接走 `clean`；`validate` 的回退路径复用首次探测到的 `stderr`。`yaml` 仅在需要派生配置时通过 `await import('yaml')` 懒加载。
+
+### 扩展方式
+
+**追加自定义反馈渠道**：实现 `FeedbackChannelAdapter` 并通过 `channels` 注入，配置校验会自动接受新渠道 id（`feedback.channel` 的可选值 = 内置三渠道 + 追加渠道）：
+
+```ts
+import { createScidataBundle, type FeedbackChannelAdapter } from 'dsh-scidata-plugin'
+
+const consoleChannel: FeedbackChannelAdapter = {
+  id: 'console',
+  deliver(submission) {
+    console.log(submission.id, submission.title)
+    return {
+      ok: true,
+      id: submission.id,
+      createdAt: submission.createdAt,
+      channel: 'console',
+      status: 'submitted',
+      message: 'Feedback accepted by console channel.',
+    }
+  },
+}
+
+const bundle = createScidataBundle({
+  feedback: { channel: 'console' },
+  channels: [consoleChannel],
+})
+```
+
+`local` / `webhook` / `github` 本身就是同一接口的适配器（`createLocalChannelAdapter`、`WebhookChannelAdapter`、`createGithubChannelAdapter`，默认由 `createDefaultChannelRegistry()` 注册），自定义渠道的 `validateConfig` / `pendingCount` / `dispose` 会被 `FeedbackService` 统一调用。
+
+**追加自定义特性（工具/命令/服务/配置分区）**：`createScidataBundle({ features: [...] })` 会把额外特性排在 `scidataFeature` 与 `feedbackFeature` 之后装配；特性可读取自己的配置分区、`options` 与前面特性注册的服务（`runner`、`cli`、`feedback`）：
+
+```ts
+import { createScidataBundle, defineConfigSection, defineFeature } from 'dsh-scidata-plugin'
+
+const auditSection = defineConfigSection<{ enabled: boolean }>({
+  keys: ['audit'],
+  parse(source) {
+    const raw = (source.audit ?? {}) as { enabled?: unknown }
+    if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') {
+      return { ok: false, issues: ['audit.enabled must be a boolean'] }
+    }
+    return { ok: true, value: { enabled: raw.enabled === true } }
+  },
+})
+
+const auditFeature = defineFeature({
+  id: 'audit',
+  config: auditSection,
+  setup(ctx) {
+    if (!ctx.config.enabled) return
+    // ctx.service('cli') / ctx.service('runner') / ctx.service('feedback') 可用
+    return { disposers: [() => {/* 插件卸载时逆序清理 */}] }
+  },
+})
+
+const bundle = createScidataBundle({ features: [auditFeature] })
+```
+
+额外特性贡献的 `tools` / `commands` 会随 `bundle.tools` / `bundle.commands` 一起注册与注销；配置里的 `audit` 键会被 `Config` 与 `apply()` 的严格校验接受（未知 key 仍被拒绝）；特性 id 或配置 key 重复会在 `createScidataRuntime` 阶段直接报错。`src/index.ts` 仍是唯一被 DSH 加载的入口，`apply()` 的注册顺序与清理语义与 0.2.7 完全一致（见 `tests/framework.test.ts` 与既有 `tests/scidataTools.test.ts`）。
+
+### 真实评测（插件 vs 直接调 Python CLI 基线；0.2.7 → 0.2.8）
+
+![0.2.8 框架结构与真实评测总览：模块边界、可插拔渠道、测试/产物/加载/耗时数据](assets/screenshot-8-framework-bench.png)
+
+完整口径、样本与原始数据见 [`BENCHMARKS.md`](BENCHMARKS.md)（原始 JSON 在 `bench/results-0.2.7.json`、`bench/results-0.2.8.json`、`bench/results-load.json`）。要点：
+
+- **一致性 9 / 9 样本**（W1 `scidata_demo`、W2–W6 `scidata_run` 含 `chunksize`/`outlierMethod` 覆盖与 4000 行合成数据、W7–W9 `scidata_validate` 正常/ schema 失败 / 质量失败）：`ok`、`exitCode`、结构化 `summary.json`（排除含绝对路径与时间戳的 `manifest`）深度相等，`cleaned.csv` SHA-256 相同。两侧各自持有隔离的 Python 包拷贝与工作区，override 样本的基线由 PyYAML 独立派生配置。
+- **运行时开销**：热调用均值 403.7 ms（插件）vs 391.7 ms（Python CLI 基线），包装层平均 **+12.0 ms（约 +3.1%）**；`scidata_run` 类样本（W2–W6）均值 **429.6 ms vs 0.2.7 的 779.6 ms（−44.9%）**——0.2.7 每次 `scidata_run` 都要先跑一次必然失败的 `run` 再跑 `clean`，0.2.8 进程内首次探测后走缓存直接 `clean`，产物与基线逐字节一致。
+- **加载与内存**（新 Node 进程 9 次中位数）：`import` 74.12 → **38.07 ms（−48.6%）**，import 后堆增量 5.16 → **2.96 MB（−42.6%）**，RSS 增量 8.91 → **5.98 MB（−32.9%）**。
+- **体积与文件**：`lib/` 12 文件 128 KB → **1 文件 90,190 B**；8 张截图 256 色量化后合计 **1,053,571 B**（原 7 张 2,905,039 B，−63.7%）；npm 包 29 → 20 个文件，tarball 约 2.87 MB → 约 1.08 MB（−62.5%）；运行时依赖仍只有 `yaml@2.9.1`（改为按需加载）。
+- **测试**：Vitest 5 文件 **198 通过**（新增 `tests/framework.test.ts` 16 例）；Python 核心回归 74 通过（核心未改）。
 
 ## 提供的工具
 
@@ -82,7 +173,7 @@ SciData 三个工具的行为细节：
 - 客户端只通过 `dsh.client` 清单在 Web 平台加载（`immediately: true`）；`inject` 精确声明实际依赖的包：`@deepseek-ai/dsh-api-remotes`（`remote`）、`@deepseek-ai/dsh-api-session-controller`（`sessions`）、`@deepseek-ai/dsh-client-locale`（`locale`）、`@deepseek-ai/dsh-client-ui-commands`（远程命令）、`@deepseek-ai/dsh-client-ui-layout`（`slots` 槽位系统）。运行期 Cordis 注入 `slots`、`locale`、`remote`、`remote.commands`、`sessions`（`remote` 与 `remote.commands` 都要声明，否则访问 `ctx.remote.commands` 会被 Cordis 拒绝，这是真实 DSH 联调中修过的问题）。
 - 如果宿主没有 `commands` 服务，三个 SciData 工具仍能注册；`/scidata-feedback` 与按钮所依赖的命令链路不可用。UI 会提示“反馈命令当前不可用，请确认 dsh-scidata-plugin 已加载并重启 DSH”，而不会产生假成功。
 
-### 实际界面（0.2.7 本机实拍）
+### 实际界面（0.2.8 本机实拍）
 
 打开“插件”页并点进本插件，页头那一行的启用开关右边就是“反馈意见 / Feedback”，点开是默认走 GitHub 的表单，提交后在新标签页打开预填好的 GitHub Issue，并给出回执、反馈编号与“在 GitHub 打开 Issue”按钮：
 
@@ -92,7 +183,7 @@ SciData 三个工具的行为细节：
 
 ![提交后的回执：写明“已生成 GitHub Issue，请在 GitHub 页面提交”与“已在新标签页打开预填好的 GitHub Issue”，给出预填链接、反馈编号和“在 GitHub 打开 Issue”主按钮](assets/screenshot-7-feedback-receipt.png)
 
-> 这三张由隔离 `DSH_HOME` + Chromium UAT 的真实截屏合成（白底排版，截屏内容未改动）：按钮 `display:flex; visibility:visible`，中心 `elementFromPoint` 命中自身，同一页只有 1 个 `.dsh-sf-root`；对话框 `[369, 224, 680, 535]`，提交去向为“GitHub 预填 Issue（提交后跳转 github.com）”，提交按钮“提交并跳转 GitHub”。用 CDP `Input.dispatchMouseEvent` 受信任点击提交后，Host 返回 `channel: 'github'` 的结构化回执，客户端重建 `https://github.com/wwweeerrr123/scidata-pipeline/issues/new?...` 并真实打开了一个新标签页（opener 为 DSH 页面；未登录的 headless Chrome 落在 GitHub 登录页，`return_to` 正是该预填链接，含 `title=[idea] 插件页开关旁反馈入口实测 0.2.7`、`**Submitted from:** DSH · dsh-scidata-plugin 0.2.7` 等字段）；回执显示“已生成 GitHub Issue，请在 GitHub 页面提交”与反馈编号，`~/.dsh/scidata-feedback` 提交前后均为 0 个文件（默认渠道不写本机收件箱）。390×844 移动端实测：按钮自动收成 30×28 的图标按钮（文字改为仅对读屏可见的标签），仍在开关右侧 16px、不溢出视口，打开后的模态 374×565 不溢出；浅色主题下按钮背景 `rgba(0,0,0,0)`、边框 `rgba(0,0,0,0.1)`、页面底色 `rgb(255,255,255)`。Chrome 控制台无 error/warning/exception。
+> 这三张由隔离 `DSH_HOME`（全新目录安装 `dsh-scidata-plugin-0.2.8.tgz`）+ Chromium UAT 的真实截屏合成（白底排版，截屏内容未改动）：插件详情页页头显示 `v0.2.8`，按钮 `display:flex; visibility:visible; pointer-events:auto`，边界 `[1174, 86, 155, 30]`，同一容器里启用开关 `[1122, 91, 36, 20]`（同一行，按钮在开关右侧 16px），中心 `elementFromPoint` 命中自身，同一页只有 1 个 `.dsh-sf-root`；对话框 `[369, 224, 680, 535]`，提交去向为“GitHub 预填 Issue（默认；提交后跳转 github.com）”，提交按钮“提交并跳转 GitHub”。用 CDP `Input.dispatchMouseEvent` 受信任点击提交后，Host 返回 `channel: 'github'` 的结构化回执，客户端重建 `https://github.com/wwweeerrr123/scidata-pipeline/issues/new?...` 并真实打开了一个新标签页（CDP `Target.targetInfoChanged` 捕获到 `openerId` 为 DSH 页面的新 page target；未登录的 headless Chrome 落在 GitHub 登录页，`return_to` 解码后正是该预填链接，含 `title=[idea] 插件页开关旁反馈入口实测 0.2.8`、`**Submitted from:** DSH · dsh-scidata-plugin 0.2.8`、`**Feedback ID:** 6be92a50-c780-4991-9419-271b043ec24d` 等字段）；回执显示“已生成 GitHub Issue，请在 GitHub 页面提交”、“已在新标签页打开预填好的 GitHub Issue…”、反馈编号 `6be92a50-c780-4991-9419-271b043ec24d`、预填链接以及“再写一条 / 在 GitHub 打开 Issue / 关闭反馈表单”三个操作（“在 GitHub 打开 Issue”为 `<a target="_blank" rel="noopener noreferrer">` 主按钮）。`~/.dsh/scidata-feedback` 与 `DSH_HOME` 下对应目录在提交前后均为 0 个文件（默认渠道不落盘）。390×844 移动端实测：按钮自动收成 `[340, 135, 30, 28]` 的图标按钮（文字改为仅对读屏可见的标签），仍在开关 `[288, 139, 36, 20]` 右侧 16px、不溢出视口，打开后的模态 `[8, 139, 374, 565]` 不溢出；浅色主题下按钮背景 `rgba(0,0,0,0)`、边框 `rgba(0,0,0,0.1)`、页面底色 `rgb(255,255,255)`。Chrome 控制台无 error/warning/exception。
 
 ### 输入约束（三端一致）
 
@@ -131,27 +222,49 @@ SciData 三个工具的行为细节：
 ```text
 dsh-plugin/
 ├── package.json
-├── tsconfig.json
+├── tsconfig.json             # 源码类型检查（noEmit）
 ├── tsconfig.test.json        # 源码 + 测试一起做类型检查（noEmit）
 ├── cordis.patch.yml
 ├── client.js                 # Web 客户端模块：Feedback 按钮/表单、slot 注册、远程命令调用
 ├── pnpm-lock.yaml            # 固定构建/测试依赖
 ├── pnpm-workspace.yaml       # pnpm 11：hoisted linker + 允许 esbuild 安装脚本
+├── scripts/
+│   └── build.mjs             # esbuild 构建：src/index.ts -> lib/index.js（单文件 ESM）
+├── bench/                    # 评测脚本与原始结果（不进入 npm 包）
+│   ├── bench.mjs             # 插件 vs 直接调 Python CLI：9 样本一致性与耗时
+│   ├── load-probe.mjs        # 新进程 import / createScidataBundle 探针
+│   ├── load-compare.mjs      # 0.2.7 vs 0.2.8 加载/内存对比
+│   └── results-*.json        # 原始结果
 ├── locale/
 │   ├── en.json               # DSH 插件列表展示标题/描述
 │   └── zh.json
 ├── icon.svg                  # DSH 插件列表图标（36×36，原创 SVG）
+├── assets/                   # 8 张白底截图（256 色量化 PNG）
+├── screenshots.json
 ├── CHANGELOG.md
+├── BENCHMARKS.md             # 0.2.8 评测口径、样本、占用对比
 ├── LICENSE
 ├── src/
-│   ├── index.ts              # name / inject / Config / apply / default 与公共导出
-│   ├── version.ts            # 插件名、版本 0.2.7、仓库常量
+│   ├── index.ts              # name / inject / Config / apply 与再导出
+│   ├── plugin.ts             # createScidataRuntime / createScidataBundle / 配置校验 / 公共导出
+│   ├── version.ts            # 插件名、版本 0.2.8、仓库常量
+│   ├── core/
+│   │   ├── registry.ts       # 泛型 Registry<T>（注册/查询/原子 registerAll/逆序清理）
+│   │   └── feature.ts        # defineConfigSection / defineFeature / createPluginRuntime
+│   ├── scidata/
+│   │   ├── config.ts         # 默认值、环境变量、ScidataToolError
+│   │   ├── paths.ts          # projectRoot / workdir / configPath 词法 + realpath 校验
+│   │   ├── cli.ts            # SciDataCli：demo/run/validate、派生 YAML、能力三态缓存
+│   │   ├── output.ts         # 严格输出 schema、失败映射、渲染
+│   │   └── tools.ts          # 3 个 SciData 工具 + scidataFeature
 │   ├── feedback/
-│   │   ├── feedbackService.ts # 校验、规范化、local/webhook/github 渠道、Issue URL
-│   │   └── feedbackTools.ts   # scidata_feedback 工具、/scidata-feedback 命令
-│   ├── tools/scidataTools.ts # SciData 参数/输出 schema、路径校验、CLI 回退、派生 YAML、渲染
-│   └── runtime/pythonRunner.ts # 异步 spawn、有界输出、取消/超时/进程树清理/注册表
+│   │   ├── model.ts          # 输入规范化/校验、回执与错误类型、GitHub Issue URL
+│   │   ├── channels.ts       # FeedbackChannelAdapter + 内置 local/webhook/github 适配器
+│   │   ├── service.ts        # FeedbackService：配置解析、渠道校验、提交、清理
+│   │   └── tools.ts          # scidata_feedback 工具、/scidata-feedback 命令、feedbackFeature
+│   └── runtime/pythonRunner.ts # 异步 spawn、有界输出、取消/超时/进程树清理/注册表（0.2.7 原样）
 ├── tests/
+│   ├── framework.test.ts     # 0.2.8：Registry / 运行时组合 / 能力缓存 / 自定义渠道与特性
 │   ├── client.test.ts        # jsdom + React 测试 UI 交互与命令调用
 │   ├── feedback.test.ts      # 校验、local 收件箱、webhook、github、命令/工具
 │   ├── pythonRunner.test.ts
@@ -159,17 +272,17 @@ dsh-plugin/
 └── README.md
 ```
 
-`lib/` 是 `tsc` 构建产物（`lib/index.js`、`lib/version.js`、`lib/feedback/`、`lib/runtime/`、`lib/tools/`、`lib/types/`），由 `package.json` 的 `prepare` 脚本在安装/打包时构建，已在 `.gitignore` 中忽略。npm 包的 `files` 字段只发布 `lib`、`client.js`、`cordis.patch.yml`、`locale/*.json`、`icon.svg`、`README.md`、`CHANGELOG.md`、`LICENSE`；`src/`、`tests/`、`tsconfig*` 与 `node_modules/` 不进入发布包。
+`lib/` 是 `scripts/build.mjs`（esbuild）生成的**单文件**产物 `lib/index.js`（约 90 KB，ESM；仅外部化 `@deepseek-ai/dsh-tools`，`yaml` 保留动态 `import()`，不再生成 `.d.ts`），由 `prepare` 在安装/打包时构建，已在 `.gitignore` 中忽略。npm 包的 `files` 字段只发布 `lib`、`client.js`、`cordis.patch.yml`、`locale/*.json`、`icon.svg`、`assets/screenshot-*.png`、`screenshots.json`、`README.md`、`CHANGELOG.md`、`BENCHMARKS.md`、`LICENSE`；`src/`、`tests/`、`scripts/`、`bench/`、`tsconfig*` 与 `node_modules/` 不进入发布包。
 
 ## 环境与兼容范围
 
-- Node.js：本地构建/测试用 `v24.22.3`（纯 ESM，`module: esnext`，`moduleResolution: bundler`）；Webhook 渠道运行需要全局 `fetch`（Node.js 18+）。
+- Node.js：纯 ESM（`module: esnext`，`moduleResolution: bundler`）。本机 0.2.8 构建/测试用 Node.js `v22.23.2`（CI 的 `dsh-plugin-ts` job 用 Node 24）；构建脚本 `scripts/build.mjs` 使用 devDependency `esbuild@0.28.2`（`target: node20`），Webhook 渠道运行需要全局 `fetch`（Node.js 18+）。
 - pnpm：`11.28.5`（`pnpm-lock.yaml` 的 lockfile 版本 9.0）。
-- 运行时依赖：`yaml@2.9.1`（派生配置解析/编辑/序列化，随 npm 包安装）。`client.js` 不打包 React，由 DSH 客户端模块加载器注入 `react`。
+- 运行时依赖：`yaml@2.9.1`（派生配置解析/编辑/序列化，随 npm 包安装；0.2.8 起通过动态 `import('yaml')` 仅在需要覆盖 `chunksize` / `outlierMethod` 时加载，首次加载前不占用启动与内存）。`client.js` 不打包 React，由 DSH 客户端模块加载器注入 `react`。
 - Python：`3.9–3.13`，并已安装 SciData-Pipeline 依赖（`pandas` / `numpy` / `PyYAML`），或运行环境可导入 `scidata_pipeline` / 可执行仓库的 `src/run_batch.py`。反馈功能不需要 Python。
 - 发布元数据：`engines.dsh: ">=0.2.0 <0.4.0"`；`peerDependencies`: `@deepseek-ai/cordis: "~4.2.1"`、`@deepseek-ai/dsh-tools: ">=0.2.0 <0.4.0"`，并由 `peerDependenciesMeta` 标为可选（DSH 运行时从安装作用域为 profile 插件解析这些包；独立测试环境用 devDependencies）。**在 DSH 之外直接用裸 Node.js `import()` 解包产物时，需要自行提供 `@deepseek-ai/dsh-tools` 等 peer（等价于 DSH 运行时注入）；本插件不是脱离 DSH 的独立 CLI 库。** 本机实际构建/测试版本：`@deepseek-ai/dsh-tools@0.3.0-rc.4`、`@deepseek-ai/cordis@4.2.1`、`@deepseek-ai/dsh-commands@0.3.0-rc.4`；DSH CLI `0.3.0-rc.4`。**`engines` 范围内其他版本未逐一实跑。**
 - 展示元数据：`locale/en.json`、`locale/zh.json` 的 `meta.title` / `meta.description` 已包含反馈入口说明；`icon.svg` 为 36×36、无脚本/外链/文本的原创图标。`sideEffects: ["./client.js"]` 确保客户端模块产物不被错误摇树；`publishConfig` 指定 `registry.npmjs.org`、`access: public`。
-- npm 上已发布版本以 registry 为准：`0.1.0`、`0.2.0`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`（`latest`）；发布后可用 `npm view dsh-scidata-plugin version dist-tags --json` 复核。
+- npm 上已发布版本以 registry 为准：`0.1.0`、`0.2.0`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`，`0.2.8` 为当前版本（发布结果以 `npm view dsh-scidata-plugin version dist-tags --json` 为准）。0.2.8 起包内不再包含 `.d.ts` 声明文件（`types` 字段已移除），TypeScript 调用方请直接使用 `src/*.ts` 或导出的运行时 API。
 
 ## 安装与构建
 
@@ -183,34 +296,31 @@ python -m pip install -e .
 # 2) 安装依赖、检查、构建、测试 TS 插件
 cd dsh-plugin
 pnpm install --frozen-lockfile
-pnpm run typecheck     # tsc 源码 noEmit + tsc 测试（含 src）
-pnpm run build         # tsc -p tsconfig.json -> lib/
-pnpm test              # vitest run
+pnpm run typecheck     # tsc 源码 noEmit + tsc 测试（含 src），不产出文件
+pnpm run build         # node scripts/build.mjs（esbuild）-> lib/index.js
+pnpm test              # vitest run（5 个文件 198 个用例）
 pnpm run check         # node --check client.js + 类型检查 + 构建 + 测试
+
+# 3) （可选）复现评测：插件 vs 直接调 Python CLI、0.2.7/0.2.8 加载与内存
+node bench/bench.mjs --label 0.2.8 --python <python.exe> --pydeps "<PyYAML/pandas 依赖目录>" --json bench/results-0.2.8.json
+node bench/load-compare.mjs <0.2.7>/lib/index.js lib/index.js 9 --json bench/results-load.json
 ```
 
-构建后主要产物：
+构建后主要产物（单文件，约 90 KB）：
 
 ```text
 lib/index.js
-lib/version.js
-lib/feedback/feedbackService.js
-lib/feedback/feedbackTools.js
-lib/tools/scidataTools.js
-lib/runtime/pythonRunner.js
-lib/types/index.d.ts
-lib/types/version.d.ts
-lib/types/feedback/feedbackService.d.ts
-lib/types/feedback/feedbackTools.d.ts
 ```
+
+> 0.2.7 及以前为 `tsc` 多文件输出（`lib/index.js`、`lib/version.js`、`lib/feedback/*.js`、`lib/tools/*.js`、`lib/runtime/*.js`、`lib/types/*.d.ts`，12 个文件 128 KB）；0.2.8 起改为 esbuild 单文件打包，`tsconfig.json` / `tsconfig.test.json` 只用于 `noEmit` 类型检查，不再发布声明文件。
 
 ### 打包与发布（维护者）
 
 ```bash
 # 在 dsh-plugin 目录；产物 tgz 可放到已被忽略的 dist/ 便于检查
 pnpm pack --pack-destination dist
-tar -tzf dist/dsh-scidata-plugin-0.2.7.tgz   # 核对包内容
-# Windows PowerShell 可用: tar.exe -tzf dist\dsh-scidata-plugin-0.2.7.tgz
+tar -tzf dist/dsh-scidata-plugin-0.2.8.tgz   # 核对包内容（20 个文件，不含 src/tests/scripts/bench）
+# Windows PowerShell 可用: tar.exe -tzf dist\dsh-scidata-plugin-0.2.8.tgz
 
 # 具备 npm 账号权限时（publishConfig 已指定 npmjs 与 public）
 pnpm whoami
@@ -225,7 +335,7 @@ npm view dsh-scidata-plugin version dist-tags.latest dist.tarball
 
 ## 配置项
 
-插件行的 `config`（`src/tools/scidataTools.ts` 中的 `ScidataPluginConfig`）和环境变量，优先级为 `config` > 环境变量 > 默认值：
+插件行的 `config`（`src/plugin.ts` 中的 `ScidataPluginConfig`；由 `scidataFeature` 与 `feedbackFeature` 的配置分区聚合校验）和环境变量，优先级为 `config` > 环境变量 > 默认值：
 
 | 顶层配置项 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -235,7 +345,7 @@ npm view dsh-scidata-plugin version dist-tags.latest dist.tarball
 | `maxOutputBytes` | `SCIDATA_MAX_OUTPUT_BYTES` | `32768`（32 KiB，每个流） | SciData 子进程 `stdout` 与 `stderr` 各自的捕获上限，`1024`–`4194304` 的整数；超限保留开头与滚动尾部并标注省略字节数。 |
 | `feedback` | —（无环境变量） | `{}` | 反馈嵌套配置对象，字段见“反馈渠道配置”。只允许 `channel` / `directory` / `endpoint` / `tokenEnv` / `repository` / `labels` / `timeoutMs`。 |
 
-`Config`（Standard Schema）与 `apply()` 都调用 `parseScidataPluginConfig` 做严格校验：顶层只允许上面 5 个键（`feedback` 内再严格校验），未知键、错误类型、非整数或越界会在插件激活阶段报配置错误，不会被静默忽略。`ScidataToolOptions` 供编程调用/测试注入 `env` 与 `runner`。`feedback.tokenEnv` 指向的令牌环境变量由 DSH 启动环境提供。
+`Config`（Standard Schema）与 `apply()` 都调用 `parseScidataPluginConfig` 做严格校验：顶层只允许上面 5 个键（`feedback` 内再严格校验），未知键、错误类型、非整数或越界会在插件激活阶段报配置错误，不会被静默忽略。`ScidataToolOptions`（`createScidataBundle` 的扁平选项）供编程调用/测试注入 `env`、`runner`、`feedbackService`、`fetch`、`channels`（追加自定义反馈渠道，同时扩展 `feedback.channel` 合法取值）与 `features`（追加自定义特性，可声明额外配置键、工具、命令、服务与清理函数）；未知配置键仍会被拒绝。`feedback.tokenEnv` 指向的令牌环境变量由 DSH 启动环境提供。
 
 示例：在本地副本的 `cordis.patch.yml` 中为插件行补充配置（仓库自带的最小 patch 不含 config，使用默认值）：
 
@@ -323,7 +433,7 @@ Webhook 示例：
    dsh --profile web --no-open --host 127.0.0.1 --port 0
    ```
 
-   实际结果（`0.2.7` 复跑）：`plugin add` 退出 0，安装 `dsh-scidata-plugin 0.2.7`；`--dump-config` 合成配置包含插件行；Web 服务启动并打印带 token 的 `dsh web: http://127.0.0.1:<port>/?token=...`；HTML 的插件脚本列表包含 `dsh-scidata-plugin/client.js`，合并后的插件资源返回 HTTP 200 且包含本插件模块。日志无插件加载错误。随后用本机 Chrome（headless，CDP 真实鼠标事件）打开该 DSH 0.3.0-rc.4 页面，在“插件”页进入 SciData Pipeline 详情页实测：开关旁按钮可见、点击打开模态表单、填写后用受信任点击提交，默认 GitHub 渠道在新标签页真实打开预填好的 GitHub Issue（详见下方验证记录）。历史联调中还修复过客户端 Cordis 注入缺少 `remote`（只写 `remote.commands` 会报 `cannot get property "remote" without inject`）以及 `0.2.4` 浮窗需要 `useSessions` 选择会话的问题。
+   实际结果（`0.2.8` 复跑，全新隔离 `DSH_HOME`）：`dsh plugin --profile web add <dsh-scidata-plugin-0.2.8.tgz>` 退出 0，安装 `dsh-scidata-plugin 0.2.8`；`--dump-config` 合成配置包含 `- id: scidata` / `name: dsh-scidata-plugin`；Web 服务启动并打印带 token 的 `dsh web: http://127.0.0.1:<port>/?token=...`；真实 Chrome（headless + CDP）打开后，“插件”页进入 SciData Pipeline 详情页显示 `v0.2.8`、开关旁按钮可见、点击打开模态表单、填写后用受信任点击提交，默认 GitHub 渠道在新标签页真实打开预填好的 `issues/new` 链接（详见下方验证记录）。历史联调中还修复过客户端 Cordis 注入缺少 `remote`（只写 `remote.commands` 会报 `cannot get property "remote" without inject`）以及 `0.2.4` 浮窗需要 `useSessions` 选择会话的问题。
 5. 如果 `dsh --patch ... --dump-config` 不带 `--profile` 报 `error: --profile <name> is required`，或 `--profile desktop` 提示由 Electron 独占管理，这是 DSH 的 profile 约束，不是 patch 错误。请按实际 DSH 版本帮助选择可用 profile。
 
 安装后打开 DSH“插件”页并点进 SciData Pipeline，页头那一行的启用开关右边就是“反馈意见 / Feedback”按钮（只在 `dsh-scidata-plugin` 自己的详情页出现）；点击后的表单经由 `/scidata-feedback` 命令提交，默认渠道是 GitHub：提交后生成预填 Issue 并在新标签页打开 `github.com` 由你确认提交。模型可调用 `scidata_feedback` 工具（与 UI 同一服务，同样默认返回预填 GitHub Issue 链接）。真实模型工具调用需要宿主具备可用模型凭据；本机隔离环境无模型凭据，改用编译后 `lib/index.js` + 真实子进程/本地文件/HTTP 服务器的端到端脚本验证。
@@ -456,11 +566,23 @@ SciData 子进程级失败返回（非零退出、超时、找不到 Python、`S
 - **校验范围限制**：realpath 边界只约束工具参数 `workdir` / `configPath`（以及插件自己使用的 `src/run_batch.py`）。**YAML 中引用的 `input`、`output_cleaned`、`output_summary` 等路径由 Python 按原配置规则解析，插件不递归限制它们，也不把 Python 放进沙箱**；配置文件和 Python 环境应视为可信输入。`validate` 降级检查同样只检查存在性。不要把不可信 YAML/输入交给具有额外文件权限的 DSH 进程。
 - **取消与超时**：显式监听 `exec.signal` 的 abort，已 abort 的 signal 在 spawn 前就抛 `AbortError`。POSIX 上真实子进程以独立进程组（`detached: true`）启动并把 signal 传给 `spawn`；显式 abort 监听器在 `spawn` **之前**注册，确保 abort 时先于 Node 内置 signal 监听器执行 `process.kill(-pid, 'SIGTERM')` 覆盖整个进程树，默认 2 秒宽限后向进程组发 `SIGKILL`。Node 因转发 signal 发出的 AbortError `error` 事件不会提前 settle/清理，只触发进程树终止并继续等待 `close`。**Windows 上不把 signal 传给 `spawn`**（否则 Node 会先只杀直接子进程，父 PID 消失后 `taskkill /T` 再也找不到后代），而是由显式 abort 监听器在父进程仍存活时首次就执行 `taskkill /pid <pid> /t /f` 终止整棵进程树；宽限后仍存活的再执行一次，taskkill 启动失败/非零退出时回退为直接 `child.kill`。abort 后等待子进程 `close` 再 reject（若后代进程仍挂住管道，则 1 秒硬停止后 reject），避免工具已结束但子进程还在写文件；超时同样先终止进程树，1 秒硬停止兜底后返回 `timedOut: true`（内部 `PythonRunResult`，由工具层映射为 `ok:false` / `TIMEOUT`）。所有定时器在 settle 时清除；没有长期定时器。
 - **stderr 与退出码**：`stdout`/`stderr` 均以 UTF-8 捕获并返回（受 `maxOutputBytes` 限制，保留头尾且按 UTF-8 码点边界截断）；回退尝试失败时把主/回退两段 `stderr` 用 `[primary attempt]` / `[fallback attempt]` 标注合并。非零退出码不吞掉，映射为 `ok:false` 并保留 `exitCode`。
-- **卸载清理**：工具注册在插件 Cordis 作用域内，随插件卸载自动注销；`apply` 通过 `ctx.effect(() => () => bundle.dispose())` 返回 disposer，`PythonRunner.dispose()` 对所有存活子进程立即走强制终止路径并拒绝后续运行，重复调用安全。`activeCount` 可观测当前存活子进程数。用于命令注册的 `ctx.inject(['commands'], ...)` 与客户端 `ctx.effect` / `ctx.slots.inject` 都由 Cordis 作用域管理，卸载时撤销。`dispose()` 通过 `ctx.effect` 包裹且返回清理函数。
+- **卸载清理**：工具注册在插件 Cordis 作用域内，随插件卸载自动注销；`apply` 只调用一次 `createScidataBundle`，再通过 `ctx.effect` 注册 bundle disposer、4 个工具，并在 `ctx.inject(['commands'], ...)` 作用域内注册 1 个命令（共 6 次 effect）。`bundle.dispose()` 走 `createPluginRuntime` 的逆序清理：`FeedbackService.dispose()` 对每个渠道适配器调用 `dispose?.()`（取消在途 Webhook 请求并拒绝后续提交），`PythonRunner.dispose()` 对所有存活子进程立即走强制终止路径并拒绝后续运行；重复调用幂等。`PythonRunner.activeCount` 与 `FeedbackService.activeRequestCount`（汇总各适配器 `pendingCount()`）可观测当前存活子进程与在途反馈请求数。客户端 `ctx.effect` / `ctx.slots.inject` 同样由 Cordis 作用域管理，卸载时撤销。
 - **反馈安全**：所有入口共用 `parseFeedbackInput`；未知字段拒绝；限制长度与 payload 字节数；本地文件用 `wx`（不覆盖已有文件）与 `0600` 权限；Webhook 仅 http(s)，不允许 URL 内嵌凭据，禁止重定向，超时/取消联动 `AbortController`，错误信息不回显令牌或完整反馈正文；GitHub 链接只允许 `https://github.com/...`（由 `buildGithubIssueUrl` 生成并校验，客户端重建时再校验一次）在 UI 中渲染为链接并带 `noopener noreferrer`，默认渠道只用 `window.open(href, '_blank')` 打开该受控链接并立即把返回窗口的 `opener` 置空；`/scidata-feedback` 命令 `recordInput: false` 防止正文进命令日志，命令回执本身也不含正文与 URL。反馈内容会按你选择的渠道落盘或发送（默认 GitHub 渠道会出现在新标签页的 `github.com` 地址里，即浏览器历史与 GitHub 请求中），**请勿提交密钥、令牌或敏感数据**；`local` 文件不会自动同步到云端。
 - **无 Python 核心改动**：插件只包含 TS 源码、客户端 JS、测试、配置与文档；Python 清洗、统计、校验以及旧 CLI/旧入口均未修改。
 
 ## 验证记录（本机，2026-12-21 / 2026-12-22）
+
+### 0.2.8（当前）
+
+- 类型检查与构建（Node v22.23.2 / pnpm 11.28.5）：`pnpm run check` 通过——`node --check client.js`、`tsc -p tsconfig.json`、`tsc -p tsconfig.test.json`（均 0 错）、`node scripts/build.mjs`（esbuild 0.28.2，输出 `lib/index.js` 90,190 B、2338 行，仅外部 import `@deepseek-ai/dsh-tools`，保留 `await import("yaml")` 动态加载）。
+- TS 单元测试：Vitest **5 个文件、198 个用例全部通过**（framework 16、feedback 87、scidataTools 47、client 27、pythonRunner 21）。
+- Python 核心回归（未改动）：`python -m unittest discover -s tests` **74 个用例通过**；`python src/run_batch.py --config configs/demo.yaml` 与 `python -m scidata_pipeline demo` 均退出 0（读取 30 行 4 列，填充缺失 1 个，截断异常 1 个，样本数 30）。
+- 对比评测（口径与样本见 [`BENCHMARKS.md`](BENCHMARKS.md)，原始数据 `bench/results-0.2.7.json` / `results-0.2.8.json` / `results-load.json`）：插件 vs 直接调 Python CLI **9/9 样本一致**（`ok` / `exitCode` / 结构化 `summary.json` / `cleaned.csv` SHA-256）；热调用均值 403.7 ms vs 391.7 ms（包装层 +12.0 ms，约 +3.1%）；`scidata_run` 类热调用均值 429.6 ms，0.2.7 为 779.6 ms（−44.9%）；新进程 import 中位数 74.12 → 38.07 ms（−48.6%），import 堆增量 5.16 → 2.96 MB（−42.6%），RSS 增量 8.91 → 5.98 MB（−32.9%）。
+- 发布包（`pnpm pack --pack-destination dist`）：`dsh-scidata-plugin-0.2.8.tgz` **20 个文件**、tarball 约 1.08 MB（解包约 1.32 MB：截图 8 张 1,053,571 B（256 色量化，原 7 张 2,905,039 B）、JS 140,985 B（`lib/index.js` 90,190 B + `client.js` 50,795 B）、文档类约 0.12 MB）；`lib/` 仅 `index.js`；无 `types` 字段、无 `.d.ts`、无 `src/tests/scripts/bench`；`dependencies` 仅 `yaml@2.9.1`。隔离安装（`npm install`，额外提供 DSH 运行时同样会注入的 peer `@deepseek-ai/dsh-tools`）后运行 pack smoke：从 `node_modules/dsh-scidata-plugin/lib/index.js` 真实 `import()`、`apply()` 注册 6 次 effect（bundle + 4 工具 + 1 命令）、`scidata_validate` 真实调用 `ok:true`、默认 `scidata_feedback` 返回 `channel:'github'` / `status:'ready'` 预填链接（含 `DSH · dsh-scidata-plugin 0.2.8`，`~/.dsh/scidata-feedback` 提交前后均为 0 个文件）、显式 `local` 配置仍真实写入临时收件箱并保存 `plugin.version: "0.2.8"`；逆序 dispose 后工具/命令注册清空。
+- DSH CLI 与真实加载（全新隔离 `DSH_HOME`）：`dsh plugin --profile web add <dsh-scidata-plugin-0.2.8.tgz>` 退出 0，安装 `dsh-scidata-plugin 0.2.8`；`dsh --profile web --dump-config` 含 `- id: scidata` / `name: dsh-scidata-plugin`；`dsh --profile web --no-open --host 127.0.0.1 --port 0` 启动成功并打印带 token 的地址，日志无插件加载错误。
+- 真实 DSH Web 界面 UAT（0.2.8 复测，Windows + 本机 Chrome headless/CDP，DSH `0.3.0-rc.4`，桌面视口 1418×982）：从 `dsh-scidata-plugin-0.2.8.tgz` 安装到全新隔离 `DSH_HOME` 后进入“插件”页打开 SciData Pipeline 详情页，页头与详情均显示 `v0.2.8`；DOM 只有一个 `.dsh-sf-root` / `button.dsh-sf-toggle`（“反馈意见 / Feedback”），`display:flex; visibility:visible; pointer-events:auto`，边界 `[1174, 86, 155, 30]`，同容器启用开关 `[1122, 91, 36, 20]`（同一行、按钮在右侧 16px），按钮中心 `elementFromPoint` 命中自身，`title` / `aria-label` 为“打开 SciData 反馈表单（提交后跳转 GitHub 提交 Issue）”。点击后 `section#dsh-scidata-feedback-panel[role=dialog][aria-modal=true]` 边界 `[369, 224, 680, 535]`，字段 `category/contact/title/details`，提交去向“GitHub 预填 Issue（默认；提交后跳转 github.com）”，主按钮“提交并跳转 GitHub”。CDP `Input.dispatchMouseEvent` 受信任点击提交后：Host 返回 `channel:'github'` 结构化回执，客户端重建预填链接并**真实打开新标签页**（CDP `Target.targetInfoChanged` 捕获 `openerId` 为 DSH 页面的新 target；未登录的 headless Chrome 落在 GitHub 登录页，`return_to` 解码后为 `https://github.com/wwweeerrr123/scidata-pipeline/issues/new?title=[idea] 插件页开关旁反馈入口实测 0.2.8&body=…`，正文含 `**Feedback ID:** 6be92a50-c780-4991-9419-271b043ec24d`、`**Category:** idea`、`**Submitted from:** DSH · dsh-scidata-plugin 0.2.8`、`**Created:** …`、`**Contact:** verify@example.test`）；回执显示“已生成 GitHub Issue，请在 GitHub 页面提交”、“已在新标签页打开预填好的 GitHub Issue…”、反馈编号、预填链接以及“再写一条 / 在 GitHub 打开 Issue / 关闭反馈表单”（主按钮 `<a target="_blank" rel="noopener noreferrer">`）；`~/.dsh/scidata-feedback` 与 `DSH_HOME` 下对应目录提交前后均为 0 个文件。390×844 移动端：按钮收成 `[340, 135, 30, 28]` 图标按钮，仍在开关 `[288, 139, 36, 20]` 右侧 16px、不溢出；模态 `[8, 139, 374, 565]` 不溢出。`prefers-color-scheme: light`：按钮背景 `rgba(0,0,0,0)`、边框 `rgba(0,0,0,0.1)`、页面底色 `rgb(255,255,255)`。Chrome 控制台无 error/warning/exception。UAT 截图见 `assets/screenshot-5/6/7`（白底排版合成，截屏内容未改动）。
+
+### 0.2.7 及以前（历史记录）
 
 - TypeScript 类型检查：`pnpm run typecheck`（源码 + 测试）通过。
 - TypeScript 构建：`pnpm run build`（`tsc -p tsconfig.json`）通过，生成 `lib/`（含 `lib/types/` 声明文件）；`node --check client.js` 通过。
@@ -477,7 +599,7 @@ SciData 子进程级失败返回（非零退出、超时、找不到 Python、`S
 
 ## 已知限制
 
-- `v1.0.3` 没有 `run` 子命令，因此 `scidata_run` 会多一次快速失败尝试（`run` → `clean`）；不影响产物，但会多一个 Python 启动/参数解析过程。
+- `v1.0.3` 没有 `run` 子命令，因此 `scidata_run` 会多一次快速失败尝试（`run` → `clean`）；不影响产物，但会多一个 Python 启动/参数解析过程。`0.2.8` 起该探测结果在进程内缓存为 `unsupported`，仅首次调用多这一次尝试，后续直接走 `clean`（spawn 错误、超时、真实业务失败不缓存）。
 - 产物路径依赖 CLI 固定中文输出行 `[4/4] 结果已保存: ... | ...`；升级 Python CLI 改变输出格式时需同步适配，否则会得到 `INVALID_CLI_OUTPUT`。
 - `validate` 降级只是存在性检查，不是完整校验；生产环境应保证 Python 包可导入，走真实 `validate`。
 - 超时按“每次子进程调用”计算；回退路径可能使总耗时超过单个 `timeoutMs`（每次调用仍受保护）。
