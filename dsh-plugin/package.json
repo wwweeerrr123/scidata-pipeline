@@ -1,6 +1,6 @@
 {
   "name": "dsh-scidata-plugin",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Run SciData-Pipeline from DSH: clean simulation/experiment CSV logs (median fill, iqr/mad/zscore/percentile outlier clipping) into cleaned.csv + summary.json, validate the config before a batch, and submit real in-app feedback through a local inbox, webhook, or prefilled GitHub issue.",
   "license": "MIT",
   "author": {

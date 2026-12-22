@@ -2,6 +2,17 @@
 
 本文件记录 `dsh-scidata-plugin` 的变化；格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。SciData-Pipeline 的 Python 核心版本与其独立维护，本插件的优化不会改变 Python 清洗口径。
 
+## [0.2.6] - 2026-12-22
+
+依赖与工程维护版本。**不改插件功能、界面与行为**；Python 核心（`v1.0.3`）和 179 个 TS 用例保持不变。
+
+### Changed
+
+- 合并 Dependabot 依赖升级（均为开发/测试依赖，不进入运行时包）：`typescript` `5.9.3` → `7.1.2`、`jsdom` `26.1.0` → `31.3.0`、`@types/node` `22.15.3` → `26.6.12`。`pnpm run check` 179/179 通过；TypeScript 7 生成的 `lib/` 与 5.9 相比只有引号风格差异，语义一致。
+- 合并 GitHub Actions 升级：`pnpm/action-setup` v4 → v6、`actions/setup-node` v4 → v7、`actions/upload-pages-artifact` v4 → v5、`actions/upload-artifact` v4 → v7、`actions/setup-python` v5 → v7。
+- `.github/dependabot.yml`：npm（`/dsh-plugin`）忽略 `semver-major` 自动升级（`dependency-name: "*"` + `update-types: ["version-update:semver-major"]`），避免未来不兼容的大版本自动开 PR；minor / patch 与安全更新不受影响。
+- `package.json` / `src/version.ts` 版本 `0.2.5` → `0.2.6`；README、截图与元数据同步到 `0.2.6`。
+
 ## [0.2.5] - 2026-12-22
 
 入口位置微调版本。只改反馈按钮**放在哪里**，反馈的渠道、校验、投递实现与 SciData 三个工具、Python 核心（`v1.0.3`）均未变。
