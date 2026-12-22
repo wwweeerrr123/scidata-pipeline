@@ -1,6 +1,25 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.2.8`，适配仓库 `v1.0.3` 的 Python CLI（不要求也不会改动 Python 核心）。`0.2.8` 把插件重构为可扩展的注册式框架（`core` / `scidata` / `feedback` 三层，工具、命令、服务与反馈渠道均可插拔），并构建为单个 90 KB 的 `lib/index.js`，四个工具与界面行为保持不变。
+SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.3.0`，适配仓库 `v1.0.3` 的 Python CLI（不要求也不会改动 Python 核心）。`0.3.0` 在 0.2.8 可扩展注册式框架与 90 KB 单文件产物基础上，接入 **P0 数据契约 / 漂移门禁 / 质量评测**，并新增**轻量卡片式数据面板**（清洗统计、质量评测、漂移结果、耗时/内存/包体对比与运行指纹）；四个工具、反馈三渠道与旧界面行为保持兼容。本轮按计划延迟 1.5 天发布 npm 与更新社区索引，`0.3.0` 当前已合并 GitHub `main` 并准备本地 tarball 与发布交接，npm 最新已发布版本仍为 `0.2.8`。
+
+## 0.3.0：P0 数据质量工具链与数据面板（当前版本）
+
+`0.3.0` 保持 Python 核心 `1.0.3`（`v1.0.3` tag 指向 `3e3a37ae14c029c9887e78569cd2a9b1ed0d3b3c` 未动）、原有四个工具参数/输出、反馈默认 GitHub 渠道与开关旁入口不变，只新增 P0 能力与数据面板：
+
+- **数据契约 `scidata profile`**：Python 侧 `profile.py` 从真实数据生成 `contract.yaml`（`contract_version: 1`，数值列统计/分位数/21 点 `quantile_grid`/直方图、类别 categories、字符串长度统计、默认门禁阈值）；CLI 为 `scidata profile --input <data> [--config <yaml>] --output contract.yaml`。插件本身不重写清洗逻辑，只把 CLI 能力接进 DSH。
+- **漂移门禁 `scidata validate --baseline`**：`drift.py` 在原有 schema/质量规则之外新增缺列、类型退化、新列（`--strict-new-columns` 可拒绝）与 PSI/JS/KS/缺失率/越界值/均值偏移/未见类别等分布漂移检查；输出 `{ok, schema, drift, thresholds, errors, warnings}`，支持 `--json` / `--report`，失败返回非零退出码。DSH 工具 `scidata_validate` 新增 `baselinePath` 参数：路径必须在 `projectRoot` 内且为已存在文件，越界/空白/缺失/目录路径在 spawn 前直接返回 `PATH_OUTSIDE_ROOT` / `INVALID_BASELINE` / `BASELINE_NOT_FOUND`；drift `WARN` 放行、`FAIL` 映射为 `VALIDATION_FAILED`。
+- **真实清洗效果评测 `scidata quality-bench`**：`quality_bench.py` + `bench/quality/run.py` 固定 seed `20261222` 合成三组各 1200 行场景（缺失注入 239 格、异常注入 60 点、10 列中 5 列漂移），真实执行清洗并输出准确率/F1/修复误差/列级 PSI/核心-CLI-插件一致性。实测：整体准确率 **85.85%**；缺失填充完整率 100.0%（MAE 4.836 / RMSE 5.659）；异常检测准确率 99.42% / F1 0.9381 / 精确率 1.0 / 召回率 88.33% / 修复 MAE 25.58；漂移准确率与 F1 100% / FPR 0%；核心 vs CLI **5/5**、插件 vs CLI **5/5** 一致。完整口径见仓库 [`bench/quality/README.md`](../bench/quality/README.md) 与 `bench/quality/results-0.3.0.json`。
+- **运行指纹**：`manifest.py` 为每次运行生成确定性 `fingerprint`（sha256，覆盖输入/配置/清洗摘要/版本/git commit），写入 `summary.json.manifest`，也是数据面板“运行指纹”卡的数据源。
+- **轻量数据面板**（`client.js`，无新增运行时依赖）：
+  - 插件详情页新增 `plugins.detail.section` 内联摘要：4 个 mini 指标 + “打开完整面板”按钮，仅在自己的插件页显示。
+  - 完整面板：4 个 KPI 卡、清洗统计（环形图 + 图例 + 列缺失/截断条）、质量评测（3 个环形仪表 + 误差/检测指标格 + Q1–Q4 明细表）、漂移结果（Schema/Quality/Drift chips + 列级 PSI 条）、性能对比（插件热调用 / CLI 基线 / 冷启动条、加载内存、包体对比）、运行指纹与 provenance 页脚；支持 backdrop / Escape / 关闭按钮、焦点恢复、Tab 焦点环、响应式与 reduced-motion，全部使用 DSH 主题 token / `color-mix` / `currentColor`，无颜色字面量。
+  - 面板数据由 `scripts/sync-dashboard.mjs` 从真实评测/基准/包体/指纹 JSON 同步并可 `--check` 校验；不手写假数据。
+- **0.3.0 实测评测与占用**（口径与原始数据见 [`BENCHMARKS.md`](BENCHMARKS.md) 与 `bench/results-0.3.0.json` / `results-load-0.3.0.json` / `package-stats-0.3.0.json`）：插件 vs 直接调 Python CLI **9/9 样本一致**（`ok`/退出码/`summary.json`/`cleaned.csv` SHA-256）；插件热调用均值 **502.7 ms** vs CLI **492.8 ms**（+10.0 ms，约 +2.0%），冷启动均值 **847.4 ms**；新进程 import 中位数 0.2.8 **40.26 ms** → 0.3.0 **39.81 ms**，create 3.34 → 3.14 ms，import 堆增量 2.87 → 2.86 MB，RSS 增量 5.52 → 5.67 MB（噪声范围内）；`lib/index.js` 仍为 esbuild 单文件（约 92 KB），tarball 见下文“验证记录”。
+- **测试**：TS **205/205** 通过（client 31、feedback 87、scidataTools 50、framework 16、pythonRunner 21）；Python **87/87** 通过（新增 `tests/test_p0.py` 13 例）；`ruff check .`、`mypy src` 通过；`coverage` 实测 **91%**（≥85 门槛）。
+
+![0.3.0 真实 DSH 数据面板：KPI、清洗环形图、质量仪表、漂移 PSI、性能对比与运行指纹](assets/screenshot-9-dashboard.png)
+
+![0.3.0 插件详情页：启用开关旁的数据面板与反馈按钮，以及内联数据摘要](assets/screenshot-10-plugin-030.png)
 
 ## 它能干什么
 
@@ -27,7 +46,7 @@ SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**
 
 ![sample_raw.csv 与 cleaned.csv 并排对比，空值被补、9999.0 被截断](assets/screenshot-4-diff.png)
 
-> 图 2–4 的界面与数字来自本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、Python `3.13.16`、pandas `3.1.2`；`0.2.4` 时重新实测：`scidata_demo` 521 ms、`scidata_run` 517 ms、`scidata_validate` 389 ms、`scidata_feedback` 3 ms，图里的数字都能在当次 `summary.json` / 收件箱记录里对上）。`0.2.8` 重新生成了图 1（耗时改为 0.2.8 基准实测的 432 / 411 / 352 ms，feedback 为本地渠道 3 ms）与图 8，把图 2–4 的窗口徽章统一重绘为 `v0.2.8`（界面与数据未改动），并重拍了图 5–7。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与“反馈意见 / Feedback”按钮；`0.2.5` 把该按钮从页面右下角的浮窗挪到**插件详情页的启用开关旁边**（见下文）；`0.2.6` 是依赖与工程维护版本，界面与行为不变；`0.2.7` 把反馈的**默认提交渠道改为 GitHub**——点提交后生成预填好类型、标题、详情与插件版本的 GitHub Issue 并在新标签页打开 `github.com`，无需任何令牌（`local` / `webhook` 仍可配置）；`0.2.8` 是**框架化与占用优化版本**——模块边界清晰、工具/命令/服务/反馈渠道可插拔注册，构建改为 esbuild 单文件产物，并用真实基准评测了插件 vs 直接调 Python CLI 的一致性与开销（见下文 [0.2.8：可扩展框架与占用优化](#028可扩展框架与占用优化) 与 [`BENCHMARKS.md`](BENCHMARKS.md)）。
+> 图 2–4 的界面与数字来自本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、Python `3.13.16`、pandas `3.1.2`；`0.2.4` 时重新实测：`scidata_demo` 521 ms、`scidata_run` 517 ms、`scidata_validate` 389 ms、`scidata_feedback` 3 ms，图里的数字都能在当次 `summary.json` / 收件箱记录里对上）。`0.2.8` 重新生成了图 1（耗时改为 0.2.8 基准实测的 432 / 411 / 352 ms，feedback 为本地渠道 3 ms）与图 8，把图 2–4 的窗口徽章统一重绘为 `v0.2.8`（界面与数据未改动），并重拍了图 5–7。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与“反馈意见 / Feedback”按钮；`0.2.5` 把该按钮从页面右下角的浮窗挪到**插件详情页的启用开关旁边**（见下文）；`0.2.6` 是依赖与工程维护版本，界面与行为不变；`0.2.7` 把反馈的**默认提交渠道改为 GitHub**——点提交后生成预填好类型、标题、详情与插件版本的 GitHub Issue 并在新标签页打开 `github.com`，无需任何令牌（`local` / `webhook` 仍可配置）；`0.2.8` 是**框架化与占用优化版本**——模块边界清晰、工具/命令/服务/反馈渠道可插拔注册，构建改为 esbuild 单文件产物，并用真实基准评测了插件 vs 直接调 Python CLI 的一致性与开销（见下文 [0.2.8：可扩展框架与占用优化](#028可扩展框架与占用优化) 与 [`BENCHMARKS.md`](BENCHMARKS.md)）；`0.3.0` 是 **P0 数据质量与数据面板版本**——接入 `profile` 数据契约、`validate --baseline` 漂移门禁与 `quality-bench` 真实评测，并新增插件详情页内联摘要与完整卡片式数据面板（见图 9–10 与上文 0.3.0 章节）。
 
 **什么时候用得上**：仿真跑完想快速看一眼数据质量；清洗口径要跟同事对齐、需要有据可查的 summary；批量跑实验前先验配置。
 **不适合**：想要图形界面点点点，或者数据源不是 CSV + YAML 的场景。
@@ -47,7 +66,7 @@ dsh plugin --profile web add dsh-scidata-plugin
 > - `scidata_demo` / `scidata_run` / `scidata_validate` 只做三件事：用 `defineTool` 声明参数/输出 schema；在 `execute` 里用异步 `child_process.spawn` 调用现有 Python CLI；转发取消信号、设置超时、捕获有界 `stdout`/`stderr`、映射退出码，并在卸载时清理子进程。清洗、统计、校验规则仍全部由 Python 实现，**没有把清洗逻辑重写成 TypeScript，也没有修改 Python 核心代码或旧入口**。
 > - `0.2.5` 起，**“反馈意见 / Feedback”** 入口挪到了**插件详情页的启用开关旁边**（与开关同一行、紧邻开关，打开插件页即可看到；`0.2.4` 是页面右下角的常驻浮窗）。同时保留 `/scidata-feedback` 命令和 `scidata_feedback` 工具。点击按钮打开可访问的应用内模态对话框，通过 DSH 客户端命令通道提交到 Host 侧真实服务：**`0.2.7` 起默认走 GitHub 渠道**——生成含反馈类型、标题、详情与插件版本的预填 GitHub Issue 并在新标签页真实打开 `github.com`（无 token 也能用；未登录时先跳登录页，登录后回到预填页面），由用户在 GitHub 页面点 “Submit new issue” 完成提交；也可配置为写入本机 JSON 收件箱或 Webhook 真实 POST。**不是只弹一个假提示或 `mailto:` 占位链接。**
 
-## 0.2.8：可扩展框架与占用优化
+## 0.2.8：可扩展框架与占用优化（历史版本）
 
 `0.2.8` 在不改变四个工具参数/输出、反馈行为与界面的前提下，把源码整理成三层可扩展结构，并改用 esbuild 构建单文件产物。
 
@@ -229,34 +248,39 @@ dsh-plugin/
 ├── pnpm-lock.yaml            # 固定构建/测试依赖
 ├── pnpm-workspace.yaml       # pnpm 11：hoisted linker + 允许 esbuild 安装脚本
 ├── scripts/
-│   └── build.mjs             # esbuild 构建：src/index.ts -> lib/index.js（单文件 ESM）
+│   ├── build.mjs             # esbuild 构建：src/index.ts -> lib/index.js（单文件 ESM）
+│   ├── sync-dashboard.mjs    # 从真实评测/基准/包体/指纹 JSON 同步 client.js 的 DASHBOARD_DATA（--check 校验）
+│   └── package_stats.py      # 用标准库 tarfile 统计 tarball 体积/文件数/分类字节
 ├── bench/                    # 评测脚本与原始结果（不进入 npm 包）
 │   ├── bench.mjs             # 插件 vs 直接调 Python CLI：9 样本一致性与耗时
+│   ├── quality-plugin.mjs    # P0 清洗评测的插件 vs CLI 一致性
 │   ├── load-probe.mjs        # 新进程 import / createScidataBundle 探针
-│   ├── load-compare.mjs      # 0.2.7 vs 0.2.8 加载/内存对比
+│   ├── load-compare.mjs      # 加载/内存对比（0.2.8 vs 0.3.0）
+│   ├── package-stats-*.json  # 0.2.8 / 0.3.0 tarball 真实统计
+│   ├── dashboard-data-0.3.0.json # 面板同步数据快照
 │   └── results-*.json        # 原始结果
 ├── locale/
-│   ├── en.json               # DSH 插件列表展示标题/描述
+│   ├── en.json               # DSH 插件列表展示标题/描述（0.3.0 更新）
 │   └── zh.json
 ├── icon.svg                  # DSH 插件列表图标（36×36，原创 SVG）
-├── assets/                   # 8 张白底截图（256 色量化 PNG）
-├── screenshots.json
+├── assets/                   # 10 张白底截图（256 色量化 PNG；9–10 为 0.3.0 数据面板/入口）
+├── screenshots.json          # 插件市场截图清单（0.3.0 追加 screenshot-9/10）
 ├── CHANGELOG.md
-├── BENCHMARKS.md             # 0.2.8 评测口径、样本、占用对比
+├── BENCHMARKS.md             # 0.3.0 质量评测 / 插件 vs CLI / 加载 / 包体口径与数据
 ├── LICENSE
 ├── src/
 │   ├── index.ts              # name / inject / Config / apply 与再导出
 │   ├── plugin.ts             # createScidataRuntime / createScidataBundle / 配置校验 / 公共导出
-│   ├── version.ts            # 插件名、版本 0.2.8、仓库常量
+│   ├── version.ts            # 插件名、版本 0.3.0、仓库常量
 │   ├── core/
 │   │   ├── registry.ts       # 泛型 Registry<T>（注册/查询/原子 registerAll/逆序清理）
 │   │   └── feature.ts        # defineConfigSection / defineFeature / createPluginRuntime
 │   ├── scidata/
 │   │   ├── config.ts         # 默认值、环境变量、ScidataToolError
-│   │   ├── paths.ts          # projectRoot / workdir / configPath 词法 + realpath 校验
-│   │   ├── cli.ts            # SciDataCli：demo/run/validate、派生 YAML、能力三态缓存
-│   │   ├── output.ts         # 严格输出 schema、失败映射、渲染
-│   │   └── tools.ts          # 3 个 SciData 工具 + scidataFeature
+│   │   ├── paths.ts          # projectRoot / workdir / configPath / baselinePath 词法 + realpath 校验
+│   │   ├── cli.ts            # SciDataCli：demo/run/validate、baseline 转发、派生 YAML、能力三态缓存
+│   │   ├── output.ts         # 严格输出 schema、失败映射、drift verdict 解析、渲染
+│   │   └── tools.ts          # 3 个 SciData 工具 + scidataFeature（含 validate baselinePath）
 │   ├── feedback/
 │   │   ├── model.ts          # 输入规范化/校验、回执与错误类型、GitHub Issue URL
 │   │   ├── channels.ts       # FeedbackChannelAdapter + 内置 local/webhook/github 适配器
@@ -276,13 +300,13 @@ dsh-plugin/
 
 ## 环境与兼容范围
 
-- Node.js：纯 ESM（`module: esnext`，`moduleResolution: bundler`）。本机 0.2.8 构建/测试用 Node.js `v22.23.2`（CI 的 `dsh-plugin-ts` job 用 Node 24）；构建脚本 `scripts/build.mjs` 使用 devDependency `esbuild@0.28.2`（`target: node20`），Webhook 渠道运行需要全局 `fetch`（Node.js 18+）。
+- Node.js：纯 ESM（`module: esnext`，`moduleResolution: bundler`）。本机 0.3.0 构建/测试用 Node.js `v22.23.2`（CI 的 `dsh-plugin-ts` job 用 Node 24）；构建脚本 `scripts/build.mjs` 使用 devDependency `esbuild@0.28.2`（`target: node20`），Webhook 渠道运行需要全局 `fetch`（Node.js 18+）。
 - pnpm：`11.28.5`（`pnpm-lock.yaml` 的 lockfile 版本 9.0）。
 - 运行时依赖：`yaml@2.9.1`（派生配置解析/编辑/序列化，随 npm 包安装；0.2.8 起通过动态 `import('yaml')` 仅在需要覆盖 `chunksize` / `outlierMethod` 时加载，首次加载前不占用启动与内存）。`client.js` 不打包 React，由 DSH 客户端模块加载器注入 `react`。
 - Python：`3.9–3.13`，并已安装 SciData-Pipeline 依赖（`pandas` / `numpy` / `PyYAML`），或运行环境可导入 `scidata_pipeline` / 可执行仓库的 `src/run_batch.py`。反馈功能不需要 Python。
 - 发布元数据：`engines.dsh: ">=0.2.0 <0.4.0"`；`peerDependencies`: `@deepseek-ai/cordis: "~4.2.1"`、`@deepseek-ai/dsh-tools: ">=0.2.0 <0.4.0"`，并由 `peerDependenciesMeta` 标为可选（DSH 运行时从安装作用域为 profile 插件解析这些包；独立测试环境用 devDependencies）。**在 DSH 之外直接用裸 Node.js `import()` 解包产物时，需要自行提供 `@deepseek-ai/dsh-tools` 等 peer（等价于 DSH 运行时注入）；本插件不是脱离 DSH 的独立 CLI 库。** 本机实际构建/测试版本：`@deepseek-ai/dsh-tools@0.3.0-rc.4`、`@deepseek-ai/cordis@4.2.1`、`@deepseek-ai/dsh-commands@0.3.0-rc.4`；DSH CLI `0.3.0-rc.4`。**`engines` 范围内其他版本未逐一实跑。**
 - 展示元数据：`locale/en.json`、`locale/zh.json` 的 `meta.title` / `meta.description` 已包含反馈入口说明；`icon.svg` 为 36×36、无脚本/外链/文本的原创图标。`sideEffects: ["./client.js"]` 确保客户端模块产物不被错误摇树；`publishConfig` 指定 `registry.npmjs.org`、`access: public`。
-- npm 上已发布版本以 registry 为准：`0.1.0`、`0.2.0`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`，`0.2.8` 为当前版本（发布结果以 `npm view dsh-scidata-plugin version dist-tags --json` 为准）。0.2.8 起包内不再包含 `.d.ts` 声明文件（`types` 字段已移除），TypeScript 调用方请直接使用 `src/*.ts` 或导出的运行时 API。
+- npm 上已发布版本以 registry 为准：`0.1.0`、`0.2.0`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`，`0.3.0` 为当前待发布版本（按本轮要求延迟 1.5 天发布；发布结果以 `npm view dsh-scidata-plugin version dist-tags --json` 为准）。0.2.8 起包内不再包含 `.d.ts` 声明文件（`types` 字段已移除），TypeScript 调用方请直接使用 `src/*.ts` 或导出的运行时 API。
 
 ## 安装与构建
 
@@ -298,12 +322,12 @@ cd dsh-plugin
 pnpm install --frozen-lockfile
 pnpm run typecheck     # tsc 源码 noEmit + tsc 测试（含 src），不产出文件
 pnpm run build         # node scripts/build.mjs（esbuild）-> lib/index.js
-pnpm test              # vitest run（5 个文件 198 个用例）
+pnpm test              # vitest run（5 个文件 205 个用例）
 pnpm run check         # node --check client.js + 类型检查 + 构建 + 测试
 
-# 3) （可选）复现评测：插件 vs 直接调 Python CLI、0.2.7/0.2.8 加载与内存
-node bench/bench.mjs --label 0.2.8 --python <python.exe> --pydeps "<PyYAML/pandas 依赖目录>" --json bench/results-0.2.8.json
-node bench/load-compare.mjs <0.2.7>/lib/index.js lib/index.js 9 --json bench/results-load.json
+# 3) （可选）复现评测：插件 vs 直接调 Python CLI、0.3.0 加载与内存
+node bench/bench.mjs --label 0.3.0 --python <python.exe> --pydeps "<PyYAML/pandas 依赖目录>" --json bench/results-0.3.0.json
+node bench/load-compare.mjs --a <0.2.8>/lib/index.js --b ./lib/index.js --out bench/results-load-0.3.0.json
 ```
 
 构建后主要产物（单文件，约 90 KB）：
@@ -319,8 +343,8 @@ lib/index.js
 ```bash
 # 在 dsh-plugin 目录；产物 tgz 可放到已被忽略的 dist/ 便于检查
 pnpm pack --pack-destination dist
-tar -tzf dist/dsh-scidata-plugin-0.2.8.tgz   # 核对包内容（20 个文件，不含 src/tests/scripts/bench）
-# Windows PowerShell 可用: tar.exe -tzf dist\dsh-scidata-plugin-0.2.8.tgz
+tar -tzf dist/dsh-scidata-plugin-0.3.0.tgz   # 核对包内容（不含 src/tests/scripts/bench）
+# Windows PowerShell 可用: tar.exe -tzf dist\dsh-scidata-plugin-0.3.0.tgz
 
 # 具备 npm 账号权限时（publishConfig 已指定 npmjs 与 public）
 pnpm whoami
@@ -572,7 +596,16 @@ SciData 子进程级失败返回（非零退出、超时、找不到 Python、`S
 
 ## 验证记录（本机，2026-12-21 / 2026-12-22）
 
-### 0.2.8（当前）
+### 0.3.0（当前）
+
+- 类型检查与构建（Node v22.23.2 / pnpm 11.28.5）：`pnpm run check` 通过——`node --check client.js`、`tsc -p tsconfig.json`、`tsc -p tsconfig.test.json`（均 0 错）、`node scripts/build.mjs`（esbuild 0.28.2，输出 `lib/index.js` 约 92 KB，仅外部 import `@deepseek-ai/dsh-tools`，保留 `await import("yaml")` 动态加载）。
+- TS 单元测试：Vitest **5 个文件、205 个用例全部通过**（client 31、feedback 87、scidataTools 50、framework 16、pythonRunner 21）。
+- Python 核心 / CLI / 回归：`ruff check .` 通过、`mypy src` 通过（21 个源文件）、`python -m unittest discover -s tests` **87/87** 通过（新增 `tests/test_p0.py` 13 例）、`coverage` 实测 **91%**（1859 statements / 175 missed）。`python src/run_batch.py --config configs/demo.yaml` 与 `python -m scidata_pipeline demo` 均退出 0；Python 版本仍为 `1.0.3`，`v1.0.3` tag 指向 `3e3a37ae14c029c9887e78569cd2a9b1ed0d3b3c` 未动。
+- P0 真实评测（`bench/quality/results-0.3.0.json`，seed 20261222，口径见 `bench/quality/README.md`）：缺失 1200 行注入 239 格，填充完整率 100.0%、MAE 4.83597 / RMSE 5.658954；异常 1200 行注入 60 个离群点，检测准确率 0.994167、F1 0.938053、精确率 1.0、召回率 0.883333、修复 MAE 25.58065 / RMSE 26.296162；漂移 1200 行 × 10 列（5 列漂移）准确率/F1 1.0、FPR 0.0，漂移列均值 PSI 0.792604、稳定列均值 PSI 0.0；整体准确率 0.858489；核心 vs CLI 5/5、插件 vs CLI 5/5 一致。
+- 对比评测（口径与样本见 [`BENCHMARKS.md`](BENCHMARKS.md)，原始数据 `bench/results-0.3.0.json` / `results-load-0.3.0.json` / `package-stats-0.3.0.json`）：插件 vs 直接调 Python CLI **9/9 样本一致**；插件热调用均值 502.7 ms vs CLI 492.8 ms（+10.0 ms，约 +2.0%），冷启动均值 847.4 ms；新进程 import 中位数 0.2.8 40.26 ms → 0.3.0 39.81 ms，create 3.34 → 3.14 ms，import 堆增量 2.87 → 2.86 MB，RSS 增量 5.52 → 5.67 MB（噪声范围内）。
+- 打包与 DSH 加载、真实界面 UAT：`dist/dsh-scidata-plugin-0.3.0.tgz` 实测 **约 1.34 MB（约 1,371 KiB）、22 个文件、解包约 1.63 MB**（10 张 PNG 1,377,056 B，含新增 screenshot-9 188,257 B / screenshot-10 135,228 B；JS 195,974 B = `lib/index.js` 92,202 B + `client.js` 103,772 B；精确字节以 `bench/package-stats-0.3.0.json` 为准），`node scripts/sync-dashboard.mjs --check` 通过；全新隔离 `DSH_HOME` 执行 `dsh plugin --profile web add` 退出 0 安装 `dsh-scidata-plugin 0.3.0`，`--dump-config` 含 `- id: scidata` / `name: dsh-scidata-plugin`。真实 DSH Web（Chromium headless/CDP，1418×982）验证：页头 `v0.3.0`；开关 `[951,91,36,20]` 右侧 16px 是“反馈意见 / Feedback” `[1003,86,155,30]`，其后 8px 是“数据面板 / Dashboard” `[1166,87,163,28]`，两者中心 `elementFromPoint` 命中自身；详情页内联 `.dsh-sd-section` 渲染 4 个真实指标（综合 PASS、58.1%、0.938、5/5）与“打开完整面板”；点击打开 1180×954 面板（6 张卡、4 个环形图、10 个漂移列、性能/包体/指纹/明细表），Escape 关闭后焦点回到触发按钮、按钮关闭与再次打开均正常；390×844 移动端两个按钮收为 30×28 图标（开关 `[250,139,36,20]`、反馈 `[302,135,30,28]`、面板 `[340,135,30,28]`，无横向溢出），移动端面板全屏 390×844；浅色主题文字/边框正常；控制台无 error/warning/exception、无 404；反馈表单仍默认“GitHub 预填 Issue（提交后跳转 github.com）”，主按钮“提交并跳转 GitHub”。UAT 摘要见 `tmp/ui-feedback-030/uat-summary.json`（仓库外本地验证产物），截图见 `assets/screenshot-9-dashboard.png`、`assets/screenshot-10-plugin-030.png`。
+
+### 0.2.8（历史）
 
 - 类型检查与构建（Node v22.23.2 / pnpm 11.28.5）：`pnpm run check` 通过——`node --check client.js`、`tsc -p tsconfig.json`、`tsc -p tsconfig.test.json`（均 0 错）、`node scripts/build.mjs`（esbuild 0.28.2，输出 `lib/index.js` 90,190 B、2338 行，仅外部 import `@deepseek-ai/dsh-tools`，保留 `await import("yaml")` 动态加载）。
 - TS 单元测试：Vitest **5 个文件、198 个用例全部通过**（framework 16、feedback 87、scidataTools 47、client 27、pythonRunner 21）。

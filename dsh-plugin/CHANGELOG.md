@@ -2,6 +2,35 @@
 
 本文件记录 `dsh-scidata-plugin` 的变化；格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。SciData-Pipeline 的 Python 核心版本与其独立维护，本插件的优化不会改变 Python 清洗口径。
 
+## [0.3.0] - 2026-12-22
+
+P0 数据质量工具链与数据面板版本。Python 核心版本保持 `v1.0.3`（`v1.0.3` tag 指向 `3e3a37ae14c029c9887e78569cd2a9b1ed0d3b3c` 未动），旧工具参数/输出、反馈三渠道与既有界面行为保持兼容。
+
+### Added
+
+- **Python P0：profile / baseline 漂移门禁 / quality bench**（`src/scidata_pipeline/`，属于仓库核心代码，不改变 `1.0.3` 版本号）：
+  - `profile.py` + CLI `scidata profile`：对真实 CSV/JSON 数据生成 `contract.yaml`（`contract_version: 1`），包含数值列统计与分位数、21 点 `quantile_grid`、直方图、类别列 categories、字符串长度统计和默认门禁阈值。
+  - `drift.py` + CLI `scidata validate --baseline <contract.yaml>`：schema 检查（缺列/类型退化/新列，可选 `--strict-new-columns`）、分布漂移（手写 PSI、JS 散度、KS 近似、缺失率/越界值/均值偏移/未见类别）、质量门禁；输出 `{ok, schema, drift, thresholds, errors, warnings}`，支持 `--json` 与 `--report`，失败返回非零退出码。插件 `scidata_validate` 新增 `baselinePath` 参数，越界/空白/缺失/目录路径在 spawn 前拒绝（`INVALID_BASELINE` / `PATH_OUTSIDE_ROOT` / `BASELINE_NOT_FOUND`）。
+  - `quality_bench.py` + CLI `scidata quality-bench`（别名 `bench-quality`）+ `bench/quality/run.py`：确定性合成缺失（1200 行注入 239 个缺失格）、异常（1200 行注入 60 个离群点）、漂移（1200 行 × 10 列，5 列漂移）场景，真实执行清洗并输出缺失/异常/漂移准确率、F1、修复误差、列级漂移指标与核心-CLI-插件一致性。本机 seed 20261222 实测：整体准确率 85.85%，缺失填充完整率 100.0%（MAE 4.836 / RMSE 5.659），异常检测准确率 99.42% / F1 0.9381 / 精确率 1.0 / 召回率 88.33% / 修复 MAE 25.58，漂移准确率与 F1 100% / FPR 0%；核心 vs CLI 5/5、插件 vs CLI 5/5。
+  - `manifest.py` 增加确定性 `fingerprint`（sha256），将输入、配置、清洗摘要、版本与 git commit 纳入指纹，写入每次运行的 `summary.json.manifest`。
+- **轻量数据面板（DSH 客户端 `client.js`，无新增运行时依赖）**：
+  - 插件详情页新增 `plugins.detail.section` 内联摘要（4 个 mini 指标 + “打开完整面板”按钮，与反馈按钮一样仅在自己的插件页显示）。
+  - 完整面板：4 个 KPI 卡、清洗统计（环形图 + 图例 + 列缺失/截断条）、质量评测（3 个环形仪表 + 误差/检测指标格 + Q1–Q4 明细表）、漂移结果（Schema/Quality/Drift chips + 列级 PSI 条与风险状态）、性能对比（插件热调用 / CLI 基线 / 冷启动条、加载内存、包体对比）、运行指纹卡与 provenance 页脚；支持 backdrop / Escape / 关闭按钮、焦点恢复与 Tab 焦点环、响应式与 reduced-motion，仅使用 DSH 主题 token / `color-mix` / `currentColor`，无颜色字面量。
+  - 面板数据由 `scripts/sync-dashboard.mjs` 从真实评测/基准/包体/指纹 JSON 生成并支持 `--check`，不手写假数据；`bench/dashboard-data-0.3.0.json` 为同步输出。
+- **评测与脚本**：`bench/quality/run.py` 与真实产物（`bench/quality/results-0.3.0.json`、`contract-demo.yaml`、`validation-demo.json`、`demo-run-manifest.json`）；`dsh-plugin/bench/quality-plugin.mjs`、`bench/results-0.3.0.json`、`bench/results-load-0.3.0.json`、`scripts/package_stats.py`、`scripts/sync-dashboard.mjs`；`tests/test_p0.py`（13 个 Python 测试）。
+
+### Changed
+
+- 插件版本 `0.2.8` → `0.3.0`：`package.json`、`src/version.ts`、`locale/*.json`（更新 `meta.description`）、README、CHANGELOG、`screenshots.json` 与新增 0.3.0 截图；`package.json` description/keywords 补充 profile / drift / quality / dashboard 能力。
+- 0.3.0 基准（`dsh-plugin/BENCHMARKS.md`，本机真实执行）：插件 vs 直接调 Python CLI 在 9/9 样本上 `ok` / 退出码 / `summary.json` / `cleaned.csv` SHA-256 全部一致；插件热调用均值 502.7 ms vs CLI 492.8 ms（+10.0 ms，约 +2.0%），冷启动均值 847.4 ms；新进程 import 中位数 0.2.8 40.26 ms → 0.3.0 39.81 ms，create 3.34 → 3.14 ms，import 堆增量 2.87 → 2.86 MB（RSS 增量 5.52 → 5.67 MB，处于测量波动范围）。
+- `lib/index.js` 由 esbuild 单文件构建（0.3.0 实测 92,202 B，90.0 KB）；`pnpm pack` 实测 tarball **约 1.34 MB（约 1,371 KiB）**、22 个文件、解包约 1.63 MB（10 张 256 色量化截图 1,377,056 B，其中新增 screenshot-9/10 共 323,485 B；`client.js` 103,772 B；精确字节见 `bench/package-stats-0.3.0.json`）；相对 0.2.8 的 1,077,239 B / 20 文件增长主要来自新增面板/入口截图与 `client.js` 数据面板，运行时依赖仍只有 `yaml@2.9.1`，仍只包含运行时文件、`client.js`、locale、icon、README/CHANGELOG/BENCHMARKS/LICENSE 与截图，不包含源码/测试/bench/scripts。
+- **发布状态**：按本轮要求，npm 发布与 awesome-dsh-plugin 社区更新延迟 1.5 天，当前仅合并到 GitHub `main` 并准备 `dsh-plugin/dist/dsh-scidata-plugin-0.3.0.tgz` 与发布交接；npm registry 仍以 `0.2.8` 为最新已发布版本，未假称已发布。
+
+### Tests
+
+- TS 用例 198 → **205**（5 个文件）：新增 `client.test.ts` 数据面板 4 例（section/actions 注册、打开/关闭、KPI/清洗/质量/漂移/性能/指纹内容、无字面量颜色）、`scidataTools.test.ts` baseline 3 例（转发 + WARN 通过、FAIL 映射 `VALIDATION_FAILED`、非法 baselinePath 在 spawn 前拒绝）；`client 31、feedback 87、scidataTools 50、framework 16、pythonRunner 21`。
+- Python 用例 74 → **87**：新增 `tests/test_p0.py` 13 例（profile/契约 roundtrip/CLI profile、baseline drift+schema/CLI 退出码与报告、manifest 指纹、quality bench 跳过插件/小行数/缺 entry skip/CLI、插件一致性集成测试带 node_modules 条件跳过）；`ruff check .` 与 `mypy src` 通过；`coverage` 实测 91%（1859 statements，175 missed，≥85 门槛通过）。
+
 ## [0.2.8] - 2026-12-22
 
 框架化、可扩展重构与占用优化版本。四个工具的参数/输出、反馈三渠道行为、界面与 Python 核心（`v1.0.3`，tag 未动）均保持不变；`pnpm run check` 198 个 TS 用例通过、Python 74 个回归通过。

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import platform
 import subprocess
 import sys
@@ -75,6 +76,35 @@ def runtime_info() -> Dict[str, Any]:
     }
 
 
+def manifest_fingerprint(manifest: Mapping[str, Any]) -> str:
+    """确定性的运行指纹：覆盖输入哈希、配置、清洗审计、版本与 git commit。
+
+    忽略时间戳、绝对路径与输出路径，因此同一输入 + 配置 + 代码可复现同一指纹。
+    """
+    inputs = []
+    for item in manifest.get("inputs") or []:
+        if isinstance(item, Mapping):
+            inputs.append(
+                {
+                    "name": item.get("name"),
+                    "sha256": item.get("sha256"),
+                    "bytes": item.get("bytes"),
+                }
+            )
+    raw_git = manifest.get("git")
+    git: Mapping[str, Any] = raw_git if isinstance(raw_git, Mapping) else {}
+    core = {
+        "tool": manifest.get("tool"),
+        "version": manifest.get("version"),
+        "inputs": inputs,
+        "config": manifest.get("config"),
+        "cleaning": manifest.get("cleaning"),
+        "git_commit": git.get("commit"),
+    }
+    encoded = json.dumps(core, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
 def build_manifest(
     inputs: Sequence[Path],
     config: Mapping[str, Any],
@@ -105,6 +135,7 @@ def build_manifest(
         "runtime": runtime_info(),
         "cleaning": dict(cleaning) if cleaning else None,
     }
+    manifest["fingerprint"] = manifest_fingerprint(manifest)
     if extra:
         manifest["extra"] = dict(extra)
     return manifest

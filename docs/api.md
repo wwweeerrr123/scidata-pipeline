@@ -30,7 +30,10 @@ print(result["paths"])                   # 本次写了哪些文件
 | `StreamingAggregator` | `metrics` | 在线汇总（分块模式用） |
 | `read_table` / `write_table` / `detect_format` | `io` | 多格式读写 + 格式推断 |
 | `validate_schema` / `validate_quality` | `schema` | 列与质量规则校验 |
-| `build_audit_manifest` | `manifest` | 生成含 SHA256 / git / 环境的 manifest |
+| `build_contract` / `write_contract` / `load_contract` / `resolve_thresholds` | `profile` | 0.3.0：从数据生成/读写 `contract.yaml` 与门禁阈值 |
+| `validate_baseline` / `compute_psi` / `js_divergence` | `drift` | 0.3.0：schema 与分布漂移检查、质量门禁 |
+| `run_quality_bench` / `format_quality_report` | `quality_bench` | 0.3.0：注入缺失/异常/漂移的真实清洗评测 |
+| `build_audit_manifest` / `manifest_fingerprint` | `manifest` | 生成含 SHA256 / git / 环境与确定性指纹的 manifest |
 | `render_markdown` / `render_html` | `report` | 报告渲染 |
 | `register_fill` / `register_outlier` / `load_plugins` | `registry` | 插件机制 |
 | `main(argv)` | `cli` | CLI 入口，返回退出码（测试里直接调它） |

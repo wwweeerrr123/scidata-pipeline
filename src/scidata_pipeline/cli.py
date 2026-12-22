@@ -12,14 +12,17 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from . import __version__
 from .config import load_config
 from .console import ensure_utf8_streams, safe_print
+from .drift import validate_baseline
 from .io import read_table
 from .manifest import runtime_info
 from .pipeline import run as run_pipeline
+from .profile import build_contract, dump_contract, load_contract, write_contract
+from .quality_bench import format_quality_report, run_quality_bench
 from .registry import all_fill_methods, loaded_plugins, outlier_methods
 from .schema import validate_quality, validate_schema
 
@@ -104,31 +107,200 @@ def cmd_summarize(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_profile(args: argparse.Namespace) -> int:
+    cfg = load_config(args.config)
+    input_path = cfg.resolve(cfg.input, cfg.source_path)
+    frame = read_table(input_path, chunksize=None)
+    if not hasattr(frame, "columns"):
+        raise ValueError("profile 需要一次性读取完整数据")
+    table: Any = frame
+    contract = build_contract(table, source=input_path.name)
+    if args.output:
+        target = write_contract(contract, args.output)
+        print(f"[profile] 行数={len(table)} 列={len(table.columns)}")
+        print(f"[profile] contract 已写出: {target}")
+        print(
+            "[profile] 门禁阈值: psi_warn={psi_warn} psi_fail={psi_fail} "
+            "ks_fail={ks_fail} missing_fail={missing_fail_abs}".format(**contract["thresholds"])
+        )
+    else:
+        print(dump_contract(contract), end="")
+    return 0
+
+
+def _build_validation_report(
+    cfg: object,
+    frame: object,
+    baseline_path: Optional[str],
+    thresholds: Optional[dict] = None,
+    strict_new_columns: bool = False,
+) -> dict:
+    assert hasattr(cfg, "schema") and hasattr(cfg, "value_columns") and hasattr(cfg, "quality")
+    config_obj: Any = cfg
+    df: Any = frame
+    schema_report = validate_schema(
+        df,
+        required_columns=config_obj.schema.get("required", []) or [],
+        numeric_columns=config_obj.schema.get("numeric", []) or config_obj.value_columns,
+    )
+    schema_errors = list(schema_report["errors"])
+    schema_warnings = list(schema_report["warnings"])
+    schema_ok = bool(schema_report["ok"])
+    drift_report = None
+    baseline_obj = None
+    if baseline_path:
+        baseline_obj = load_contract(baseline_path)
+        baseline_result = validate_baseline(
+            df,
+            baseline_obj,
+            thresholds=thresholds,
+            strict_new_columns=strict_new_columns,
+        )
+        for error in baseline_result["schema"]["errors"]:
+            if error not in schema_errors:
+                schema_errors.append(error)
+        for warning in baseline_result["schema"]["warnings"]:
+            if warning not in schema_warnings:
+                schema_warnings.append(warning)
+        schema_ok = schema_ok and bool(baseline_result["schema"]["ok"])
+        drift_report = baseline_result
+
+    quality_report: Optional[dict] = None
+    quality_ok = True
+    if config_obj.quality:
+        quality_report = validate_quality(df, config_obj.quality)
+        quality_ok = bool(quality_report["ok"])
+
+    drift_ok = True if drift_report is None else bool(drift_report["drift"]["ok"])
+    overall = schema_ok and quality_ok and drift_ok
+    combined_errors = list(schema_errors)
+    combined_warnings = list(schema_warnings)
+    if drift_report is not None:
+        for column, item in drift_report["drift"]["columns"].items():
+            if item.get("status") == "fail":
+                for reason in item.get("reasons", []):
+                    combined_errors.append(f"{column}: {reason}")
+            elif item.get("status") == "warn":
+                combined_warnings.append(
+                    f"{column}: PSI={item.get('psi', 0.0)} KS={item.get('ks', 0.0)} "
+                    f"JS={item.get('js', 0.0)}"
+                )
+    if quality_report is not None and not quality_report["ok"]:
+        combined_errors.extend(quality_report.get("failures", []))
+
+    report: Dict[str, Any] = {
+        "ok": overall,
+        "rows": int(schema_report["rows"]),
+        "columns": list(schema_report["columns"]),
+        "schema": {"ok": schema_ok, "errors": schema_errors, "warnings": schema_warnings},
+        "quality": (
+            {
+                "ok": bool(quality_report["ok"]),
+                "failures": list(quality_report.get("failures", [])),
+                "details": quality_report.get("details", {}),
+            }
+            if quality_report is not None
+            else None
+        ),
+        "drift": (
+            {
+                "ok": drift_report["drift"]["ok"],
+                "status": drift_report["drift"]["status"],
+                "columns": drift_report["drift"]["columns"],
+                "summary": drift_report["drift"]["summary"],
+                "baseline": str(baseline_path),
+                "thresholds": drift_report["thresholds"],
+            }
+            if drift_report is not None
+            else None
+        ),
+        "baseline": str(baseline_path) if baseline_path else None,
+        "errors": combined_errors,
+        "warnings": combined_warnings,
+    }
+    return report
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     input_path = cfg.resolve(cfg.input, cfg.source_path)
     frame = read_table(input_path, chunksize=None)
-    schema_report = validate_schema(
+    if not hasattr(frame, "columns"):
+        raise ValueError("validate 需要一次性读取完整数据")
+    overrides = {
+        "psi_warn": getattr(args, "psi_warn", None),
+        "psi_fail": getattr(args, "psi_fail", None),
+        "ks_warn": getattr(args, "ks_warn", None),
+        "ks_fail": getattr(args, "ks_fail", None),
+        "missing_warn_abs": getattr(args, "missing_warn", None),
+        "missing_fail_abs": getattr(args, "missing_fail", None),
+    }
+    report = _build_validation_report(
+        cfg,
         frame,
-        required_columns=cfg.schema.get("required", []) or [],
-        numeric_columns=cfg.schema.get("numeric", []) or cfg.value_columns,
+        getattr(args, "baseline", None),
+        thresholds=overrides,
+        strict_new_columns=bool(getattr(args, "strict_new_columns", False)),
     )
-    print(f"[validate] 行数={schema_report['rows']} 列={', '.join(schema_report['columns'])}")
-    print(f"[validate] schema: {'OK' if schema_report['ok'] else 'FAIL'}")
-    for err in schema_report["errors"]:
+    report_path = getattr(args, "report", None)
+    if report_path:
+        Path(report_path).expanduser().write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    if getattr(args, "json", False):
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["ok"] else 1
+
+    print(f"[validate] 行数={report['rows']} 列={', '.join(report['columns'])}")
+    print(f"[validate] schema: {'OK' if report['schema']['ok'] else 'FAIL'}")
+    for err in report["schema"]["errors"]:
         print(f"  - {err}")
-    for warn in schema_report["warnings"]:
+    for warn in report["schema"]["warnings"]:
         print(f"  ! {warn}")
-
-    if cfg.quality:
-        quality_report = validate_quality(frame, cfg.quality)
-        print(f"[validate] quality: {'OK' if quality_report['ok'] else 'FAIL'}")
-        for failure in quality_report["failures"]:
+    if report["quality"] is not None:
+        print(f"[validate] quality: {'OK' if report['quality']['ok'] else 'FAIL'}")
+        for failure in report["quality"]["failures"]:
             print(f"  - {failure}")
-        if not quality_report["ok"]:
-            return 1
+    if report["drift"] is not None:
+        drift = report["drift"]
+        status = str(drift["status"])
+        print(f"[validate] drift: {status}")
+        for column, item in drift["columns"].items():
+            if item.get("status") == "fail":
+                for reason in item.get("reasons", []):
+                    print(f"  - {column}: {reason}")
+            elif item.get("status") == "warn":
+                print(
+                    f"  ! {column}: PSI={item.get('psi', 0.0)} KS={item.get('ks', 0.0)} "
+                    f"JS={item.get('js', 0.0)}"
+                )
+    return 0 if report["ok"] else 1
 
-    return 0 if schema_report["ok"] else 1
+
+def cmd_quality_bench(args: argparse.Namespace) -> int:
+    workdir = getattr(args, "workdir", None)
+    report = run_quality_bench(
+        rows=int(args.rows),
+        seed=int(args.seed),
+        output_path=getattr(args, "output", None),
+        workdir=workdir,
+        run_plugin=not bool(getattr(args, "skip_plugin", False)),
+        keep_workdir=bool(workdir),
+    )
+    if getattr(args, "json", False):
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(format_quality_report(report))
+        if getattr(args, "output", None):
+            print(f"[quality-bench] JSON 已写出: {Path(args.output).expanduser()}")
+    core = report.get("consistency", {}).get("core_vs_cli", {})
+    plugin = report.get("consistency", {}).get("plugin_vs_cli", {})
+    core_ok = bool(core.get("total")) and core.get("matched") == core.get("total")
+    plugin_status = plugin.get("status")
+    plugin_ok = plugin_status == "skipped" or (
+        bool(plugin.get("total")) and plugin.get("matched") == plugin.get("total")
+    )
+    return 0 if core_ok and plugin_ok else 1
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -235,9 +407,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_sum.add_argument("--config", required=True)
     p_sum.set_defaults(func=cmd_summarize)
 
-    p_val = sub.add_parser("validate", help="按 schema / 质量规则检查数据")
+    p_val = sub.add_parser("validate", help="按 schema / 质量规则 / 基线契约检查数据")
     p_val.add_argument("--config", required=True)
+    p_val.add_argument("--baseline", default=None, help="由 profile 生成的 contract.yaml")
+    p_val.add_argument("--psi-warn", type=float, default=None)
+    p_val.add_argument("--psi-fail", type=float, default=None)
+    p_val.add_argument("--ks-warn", type=float, default=None)
+    p_val.add_argument("--ks-fail", type=float, default=None)
+    p_val.add_argument("--missing-warn", type=float, default=None)
+    p_val.add_argument("--missing-fail", type=float, default=None)
+    p_val.add_argument("--strict-new-columns", action="store_true")
+    p_val.add_argument("--json", action="store_true")
+    p_val.add_argument("--report", default=None, help="把校验报告写成 JSON 文件")
     p_val.set_defaults(func=cmd_validate)
+
+    p_profile = sub.add_parser("profile", help="生成数据画像与基线契约 contract.yaml")
+    p_profile.add_argument("--config", required=True)
+    p_profile.add_argument("--output", default=None, help="输出 contract.yaml 路径；省略时打印到 stdout")
+    p_profile.set_defaults(func=cmd_profile)
+
+    p_quality = sub.add_parser(
+        "quality-bench",
+        aliases=["bench-quality"],
+        help="注入缺失/异常/漂移，评测真实清洗效果与一致性",
+    )
+    p_quality.add_argument("--rows", default=1200)
+    p_quality.add_argument("--seed", default=20261222)
+    p_quality.add_argument("--output", default=None, help="写出 JSON 评测结果")
+    p_quality.add_argument("--workdir", default=None, help="保留中间夹具与产物目录")
+    p_quality.add_argument("--skip-plugin", action="store_true", help="跳过 DSH 插件一致性评测")
+    p_quality.add_argument("--json", action="store_true")
+    p_quality.set_defaults(func=cmd_quality_bench)
 
     p_rep = sub.add_parser("report", help="生成 Markdown 或 HTML 报告")
     p_rep.add_argument("--config", required=True)

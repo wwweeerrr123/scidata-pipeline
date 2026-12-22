@@ -183,7 +183,7 @@ export async function finalizeRunOutput(run: PythonRunResult, workdir: string, t
  */
 export function isValidationVerdictFailure(run: PythonRunResult): boolean {
   if (run.spawnError || run.timedOut || run.exitCode !== 1) return false
-  if (!/^\[validate\] (?:schema|quality): (?:OK|FAIL)\r?$/m.test(run.stdout)) return false
+  if (!/^\[validate\] (?:schema|quality|drift): (?:OK|WARN|FAIL)\r?$/m.test(run.stdout)) return false
   return !/Traceback \(most recent call last\):/.test(`${run.stdout}\n${run.stderr}`)
 }
 

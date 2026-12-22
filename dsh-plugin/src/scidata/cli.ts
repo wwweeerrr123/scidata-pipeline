@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { readFile, realpath, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { PythonRunner, PythonRunResult } from '../runtime/pythonRunner.ts'
 import { DEFAULT_CONFIG_PATH, OUTLIER_METHODS, ScidataToolError, formatError } from './config.ts'
 import { isPathInside, resolveScidataPaths, type ResolvedScidataPaths } from './paths.ts'
@@ -40,6 +40,7 @@ export interface RunArgs {
 
 export interface ValidateArgs {
   configPath: string
+  baselinePath?: string
   workdir?: string
 }
 
@@ -186,6 +187,37 @@ export class SciDataCli {
     })
   }
 
+  private async resolveBaseline(paths: ResolvedScidataPaths, baselinePath: string): Promise<string> {
+    if (typeof baselinePath !== 'string' || baselinePath.trim() === '') {
+      throw new ScidataToolError('INVALID_BASELINE', 'baselinePath must be a non-empty path when provided')
+    }
+    const lexical = isAbsolute(baselinePath)
+      ? resolve(baselinePath)
+      : resolve(paths.workdir, baselinePath)
+    if (!isPathInside(paths.projectRoot, lexical)) {
+      throw new ScidataToolError('PATH_OUTSIDE_ROOT', `baselinePath escapes projectRoot: ${baselinePath}`)
+    }
+    let real: string
+    try {
+      real = await realpath(lexical)
+    } catch (error) {
+      throw new ScidataToolError('BASELINE_NOT_FOUND', `baselinePath does not exist or cannot be resolved: ${lexical} (${formatError(error)})`, { cause: error })
+    }
+    if (!isPathInside(paths.projectRoot, real)) {
+      throw new ScidataToolError('PATH_OUTSIDE_ROOT', `baselinePath resolves outside projectRoot: ${baselinePath}`)
+    }
+    let info
+    try {
+      info = await stat(real)
+    } catch (error) {
+      throw new ScidataToolError('INVALID_BASELINE', `baselinePath cannot be inspected: ${real} (${formatError(error)})`, { cause: error })
+    }
+    if (!info.isFile()) {
+      throw new ScidataToolError('INVALID_BASELINE', `baselinePath is not a regular file: ${real}`)
+    }
+    return real
+  }
+
   private async legacy(paths: ResolvedScidataPaths, configPath: string, signal: AbortSignal): Promise<PythonRunResult> {
     const scriptCandidate = resolve(paths.projectRoot, 'src', 'run_batch.py')
     let script: string
@@ -330,7 +362,18 @@ export class SciDataCli {
     if (this.caps.package === 'unsupported' || this.caps.validate === 'unsupported') {
       return { kind: 'fallback', paths, stderr: this.unsupportedStderr }
     }
-    const run = await this.spawn(['-m', 'scidata_pipeline', 'validate', '--config', paths.configPath], paths.workdir, signal)
+    const baseline = args.baselinePath !== undefined
+      ? await this.resolveBaseline(paths, args.baselinePath)
+      : undefined
+    const cliArgs = [
+      '-m',
+      'scidata_pipeline',
+      'validate',
+      '--config',
+      paths.configPath,
+      ...(baseline !== undefined ? ['--baseline', baseline] : []),
+    ]
+    const run = await this.spawn(cliArgs, paths.workdir, signal)
     if (!run.spawnError && !run.timedOut && run.exitCode !== 0) {
       const missing = isMissingCliModule(run.stderr)
       if (missing || isInvalidChoice(run.stderr, 'validate')) {
