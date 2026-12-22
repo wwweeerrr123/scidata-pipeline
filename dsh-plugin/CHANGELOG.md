@@ -2,6 +2,21 @@
 
 本文件记录 `dsh-scidata-plugin` 的变化；格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。SciData-Pipeline 的 Python 核心版本与其独立维护，本插件的优化不会改变 Python 清洗口径。
 
+## [0.2.5] - 2026-12-22
+
+入口位置微调版本。只改反馈按钮**放在哪里**，反馈的渠道、校验、投递实现与 SciData 三个工具、Python 核心（`v1.0.3`）均未变。
+
+### Changed
+
+- **“反馈意见 / Feedback”按钮从右下角浮窗移到插件详情页的启用开关旁边**：槽位由 `shell.overlay`（`position: fixed`，页面右下角）改为 `plugins.detail.actions`（插件详情页页头控件区，渲染在该插件行自身开关与卸载按钮之前，即紧邻开关、同一行）。按钮样式随之由浮标胶囊改为贴合插件页控件的小按钮（28px 高、小圆角、透明底、12px 字号，hover 用主题 token），不再遮挡对话内容，也不需要用户在页面角落寻找。
+- 新增按槽位 `subject` 过滤：`bundle` 比对 `subject.pkg.name`，`row` 比对模块名 / 行 id，`item` 比对条目 id；其它插件的详情页不会出现本插件按钮。
+- `package.json` / `src/version.ts` 版本 `0.2.4` → `0.2.5`。原计划写 `0.2.4.1`，四段版本号不合法（semver 只允许三段 + 预发布标识），故按预发布之外的最小变更取 `0.2.5`。
+- README、`locale/zh.json`、`locale/en.json` 的入口描述同步为“插件详情页开关旁”；截图重拍为插件页形态。
+
+### Tests
+
+- `tests/client.test.ts`：注册断言改为 `plugins.detail.actions` / `order: 10`；新增“只在自己的 bundle / row / item 上渲染，其它插件页保持沉默”用例。TS 用例总数 178 → 179（client 24 → 25）。
+
 ## [0.2.4] - 2026-12-21
 
 应用内反馈入口与质量收尾版本。SciData 三个工具的既有参数与 Python 入口保持兼容；Python 核心与仓库版本（`v1.0.3`）不变。

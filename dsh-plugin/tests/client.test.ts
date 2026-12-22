@@ -53,7 +53,7 @@ interface MountOptions {
 
 const UI_SCHEMA = 'scidata-feedback/v1'
 const DEFAULT_REPOSITORY = 'wwweeerrr123/scidata-pipeline'
-const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.2.4' }
+const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.2.5' }
 
 let loaded: LoadedModule
 let container: HTMLDivElement
@@ -143,7 +143,21 @@ function mountDock(execute = vi.fn(), options: MountOptions = {}) {
   React.act(() => {
     root.render(React.createElement(registration!.component, props))
   })
+  lastProps = { ...props }
+  lastComponent = registration.component
   return { ctx, registration, injected, props, execute, disposers, locales, t, createSession: ctx.sessions.create, infoLoader }
+}
+
+let lastProps: Record<string, unknown> = {}
+let lastComponent: React.ComponentType<Record<string, unknown>> | null = null
+
+function mountProps(): Record<string, unknown> {
+  return { ...lastProps }
+}
+
+function componentOf(): React.ComponentType<Record<string, unknown>> {
+  if (!lastComponent) throw new Error('component was not registered')
+  return lastComponent
 }
 
 function find<T extends Element = HTMLElement>(selector: string): T {
@@ -233,21 +247,42 @@ function decodeCommandPayload(line: string): Record<string, unknown> {
 }
 
 describe('client.js feedback UI', () => {
-  it('loads through __ModuleLoader__ and registers a disposable locale and always-mounted shell overlay', () => {
+  it('loads through __ModuleLoader__ and registers a disposable locale plus the plugin-page action entry', () => {
     expect(loaded.id).toBe('dsh-scidata-plugin')
     const plugin = createPlugin()
     expect(plugin.inject).toEqual(['slots', 'locale', 'remote', 'remote.commands', 'sessions'])
     const { ctx, registration, disposers, injected } = mountDock()
     expect(ctx.effect).toHaveBeenCalledTimes(1)
     expect(ctx.locale.register).toHaveBeenCalledWith('scidataFeedback', expect.objectContaining({ zh: expect.any(Object), en: expect.any(Object) }))
-    expect(ctx.slots.inject).toHaveBeenCalledWith('shell.overlay', expect.any(Function))
-    expect(registration.meta).toMatchObject({ name: 'shell.overlay', id: 'scidata-feedback', order: 20, locale: 'scidataFeedback' })
+    expect(ctx.slots.inject).toHaveBeenCalledWith('plugins.detail.actions', expect.any(Function))
+    expect(registration.meta).toMatchObject({ name: 'plugins.detail.actions', id: 'scidata-feedback', order: 10, locale: 'scidataFeedback' })
     expect(typeof injected.submitFeedback).toBe('function')
     expect(typeof injected.loadFeedbackInfo).toBe('function')
     expect(typeof injected.createFeedbackSession).toBe('function')
     expect(disposers).toHaveLength(1)
     disposers[0]()
     expect(ctx.locale.bind.mock.calls.length).toBeGreaterThan(0)
+  })
+
+  it('renders the entry only for its own bundle, row or item and stays silent elsewhere', async () => {
+    const cases: Array<[Record<string, unknown> | undefined, boolean]> = [
+      [undefined, true],
+      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.2.5' } }, true],
+      [{ kind: 'bundle', pkg: { name: 'other-plugin', version: '1.0.0' } }, false],
+      [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'scidata', moduleName: 'dsh-scidata-plugin' } }, true],
+      [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'mobile', moduleName: 'dsh-mobile-plugin' } }, false],
+      [{ kind: 'item', id: 'ui-cua' }, false],
+    ]
+    for (const [subject, visible] of cases) {
+      await React.act(async () => { root?.unmount() })
+      container.innerHTML = ''
+      root = createRoot(container)
+      const props = mountProps()
+      if (subject !== undefined) props.subject = subject
+      React.act(() => { root.render(React.createElement(componentOf(), props)) })
+      expect(container.querySelector('button.dsh-sf-toggle') !== null).toBe(visible)
+      expect(container.querySelector('section#dsh-scidata-feedback-panel')).toBeNull()
+    }
   })
 
   it('resolves a fallback conversation from useSessions and skips subagent and side sessions', async () => {
@@ -515,7 +550,7 @@ describe('client.js feedback UI', () => {
     expect(body).toContain('It would help to export a summary as CSV.')
     expect(body).toContain('**Feedback ID:** fb-github')
     expect(body).toContain('**Category:** idea')
-    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.4')
+    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.5')
     expect(body).toContain('**Contact:** reviewer@example.test')
     expect(url.searchParams.get('labels')).toBe('feedback,dsh-plugin')
     expect(link.textContent).toBe(link.href)
