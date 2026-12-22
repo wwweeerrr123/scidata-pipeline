@@ -128,7 +128,7 @@ export function formatCommandFeedbackReceipt(receipt: FeedbackReceipt): string {
 export function createFeedbackTool(service: FeedbackService): ToolDefinition {
   return defineTool({
     name: 'scidata_feedback',
-    description: 'Submit feedback about the SciData-Pipeline DSH plugin (bug, idea, question, or other). Delivery follows the plugin feedback.channel setting: "local" (default) writes a real JSON record under the local feedback inbox and returns its receipt path; "webhook" POSTs to a configured HTTP(S) endpoint (prefer HTTPS; optional Bearer token from feedback.tokenEnv); "github" returns a prefilled GitHub new-issue URL for the user to open and submit. Text is validated and normalized; secrets should never be included. Returns {ok, id, createdAt, channel, status, message, path, url, statusCode, error}; failures are structured with ok:false rather than hidden.',
+    description: 'Submit feedback about the SciData-Pipeline DSH plugin (bug, idea, question, or other). Delivery follows the plugin feedback.channel setting: "github" (default) returns a prefilled GitHub new-issue URL (title, body with category/details/plugin version, optional labels) that the user opens and submits on GitHub — no token or network call is needed; "local" writes a real JSON record under the local feedback inbox and returns its receipt path; "webhook" POSTs to a configured HTTP(S) endpoint (prefer HTTPS; optional Bearer token from feedback.tokenEnv). Text is validated and normalized; secrets should never be included. Returns {ok, id, createdAt, channel, status, message, path, url, statusCode, error}; failures are structured with ok:false rather than hidden.',
     parameters: {
       category: {
         type: 'string',
@@ -186,7 +186,7 @@ export function createFeedbackTool(service: FeedbackService): ToolDefinition {
 export function createFeedbackCommand(service: FeedbackService): CommandDefinition {
   return {
     name: 'scidata-feedback',
-    description: 'Submit feedback for the SciData-Pipeline DSH plugin (local inbox, webhook, or prefilled GitHub issue).',
+    description: 'Submit feedback for the SciData-Pipeline DSH plugin (prefilled GitHub issue by default; local inbox or webhook when configured).',
     input: {
       hint: 'Open the Feedback button, pass b64:<base64url JSON> with category, title, details, and optional contact, or use "info" to inspect the active channel.',
     },

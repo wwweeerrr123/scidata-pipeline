@@ -53,7 +53,7 @@ interface MountOptions {
 
 const UI_SCHEMA = 'scidata-feedback/v1'
 const DEFAULT_REPOSITORY = 'wwweeerrr123/scidata-pipeline'
-const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.2.6' }
+const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.2.7' }
 
 let loaded: LoadedModule
 let container: HTMLDivElement
@@ -85,7 +85,14 @@ beforeEach(() => {
 afterEach(async () => {
   await React.act(async () => { root?.unmount() })
   container.remove()
+  vi.restoreAllMocks()
 })
+
+function stubWindowOpen(result: unknown = { opener: {} }): ReturnType<typeof vi.fn> {
+  const open = vi.fn(() => result as Window | null)
+  vi.spyOn(window, 'open').mockImplementation(open as unknown as typeof window.open)
+  return open
+}
 
 function createPlugin() {
   return loaded.factory((id) => {
@@ -267,7 +274,7 @@ describe('client.js feedback UI', () => {
   it('renders the entry only for its own bundle, row or item and stays silent elsewhere', async () => {
     const cases: Array<[Record<string, unknown> | undefined, boolean]> = [
       [undefined, true],
-      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.2.6' } }, true],
+      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.2.7' } }, true],
       [{ kind: 'bundle', pkg: { name: 'other-plugin', version: '1.0.0' } }, false],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'scidata', moduleName: 'dsh-scidata-plugin' } }, true],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'mobile', moduleName: 'dsh-mobile-plugin' } }, false],
@@ -379,16 +386,17 @@ describe('client.js feedback UI', () => {
     expect(panel.querySelector('input[name="title"]')?.hasAttribute('required')).toBe(true)
     expect(panel.querySelector('textarea[name="details"]')?.hasAttribute('required')).toBe(true)
     expect(panel.querySelector('input[name="contact"]')?.hasAttribute('required')).toBe(false)
-    expect(find('.dsh-sf-channel').textContent).toContain('由插件配置决定')
+    expect(find('.dsh-sf-channel').textContent).toContain('GitHub 预填 Issue（默认')
     expect(find('.dsh-sf-note').textContent).toContain('请勿填写密钥')
-    expect(find('button[type="submit"]').textContent).toBe('提交反馈')
+    expect(find('.dsh-sf-note').textContent).toContain('github.com')
+    expect(find('button[type="submit"]').textContent).toBe('提交并跳转 GitHub')
     expect(find('.dsh-sf-icon-btn').getAttribute('aria-label')).toBe('关闭反馈表单')
   })
 
   it.each([
     ['local', '仅本机收件箱', '不会自动发送给维护者'],
     ['webhook', 'Webhook 服务', '发送到部署者配置的 Webhook 服务'],
-    ['github', 'GitHub 预填 Issue（需手动提交）', '仍需你在浏览器中检查并手动提交'],
+    ['github', 'GitHub 预填 Issue（提交后跳转 github.com）', '并在新标签页打开 github.com'],
   ] as const)('discloses the real %s delivery channel and privacy boundary', async (channel, label, boundary) => {
     mountDock(vi.fn().mockResolvedValue(uiInfo(channel)), { infoLoader: async () => parsedUiInfo(channel) })
     await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
@@ -485,7 +493,7 @@ describe('client.js feedback UI', () => {
     expect(execute.mock.calls[0]?.[2]).toEqual([])
     const submit = find<HTMLButtonElement>('button[type="submit"]')
     expect(submit.disabled).toBe(true)
-    expect(submit.textContent).toContain('正在提交')
+    expect(submit.textContent).toContain('正在生成 GitHub Issue')
     await React.act(async () => {
       submit.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       await new Promise((resolve) => setTimeout(resolve, 0))
@@ -523,7 +531,9 @@ describe('client.js feedback UI', () => {
     expect(find('.dsh-sf-success-title').textContent).not.toContain('还差一步')
   })
 
-  it('reconstructs a structured GitHub link from the receipt and keeps the manual-submit notice', async () => {
+  it('reconstructs the prefilled GitHub issue, opens it in a new tab, and keeps the manual-submit notice', async () => {
+    const handle = { opener: {} as unknown }
+    const open = stubWindowOpen(handle)
     const execute = vi.fn().mockResolvedValue(uiResult({
       id: 'fb-github',
       createdAt: '2026-12-21T00:00:00.000Z',
@@ -537,8 +547,9 @@ describe('client.js feedback UI', () => {
     click(find('button.dsh-sf-toggle'))
     fillValidForm()
     await submitForm()
-    expect(find('.dsh-sf-success-title').textContent).toContain('还差一步')
-    expect(find('.dsh-sf-note').textContent).toContain('尚未发送到 GitHub')
+    expect(find('.dsh-sf-success-title').textContent).toContain('已生成 GitHub Issue')
+    expect(find('.dsh-sf-note').textContent).toContain('已在新标签页打开')
+    expect(find('.dsh-sf-note').textContent).toContain('没看到新标签页')
     const link = find<HTMLAnchorElement>('a.dsh-sf-link')
     expect(link.target).toBe('_blank')
     expect(link.rel).toBe('noopener noreferrer')
@@ -550,11 +561,69 @@ describe('client.js feedback UI', () => {
     expect(body).toContain('It would help to export a summary as CSV.')
     expect(body).toContain('**Feedback ID:** fb-github')
     expect(body).toContain('**Category:** idea')
-    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.6')
+    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.7')
     expect(body).toContain('**Contact:** reviewer@example.test')
     expect(url.searchParams.get('labels')).toBe('feedback,dsh-plugin')
     expect(link.textContent).toBe(link.href)
     expect(link.href.length).toBeLessThanOrEqual(8000)
+    // The default channel hands the prefilled issue straight to the browser.
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(open.mock.calls[0]?.[0]).toBe(link.href)
+    expect(open.mock.calls[0]?.[1]).toBe('_blank')
+    expect(handle.opener).toBeNull()
+    const openButton = find<HTMLAnchorElement>('.dsh-sf-actions a.dsh-sf-primary')
+    expect(openButton.href).toBe(link.href)
+    expect(openButton.target).toBe('_blank')
+    expect(openButton.rel).toBe('noopener noreferrer')
+    expect(openButton.textContent).toBe('在 GitHub 打开 Issue')
+    expect(container.querySelector('form.dsh-sf-form')).toBeNull()
+  })
+
+  it('keeps a prominent Open on GitHub button when the browser blocks the new tab', async () => {
+    const open = stubWindowOpen(null)
+    const execute = vi.fn().mockResolvedValue(uiResult({
+      id: 'fb-blocked',
+      createdAt: '2026-12-21T00:00:00.000Z',
+      channel: 'github',
+      status: 'ready',
+      repository: DEFAULT_REPOSITORY,
+      labels: [],
+      plugin: DEFAULT_PLUGIN,
+    }))
+    mountDock(execute)
+    click(find('button.dsh-sf-toggle'))
+    fillValidForm()
+    await submitForm()
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(find('.dsh-sf-success-title').textContent).toContain('已生成 GitHub Issue')
+    expect(find('.dsh-sf-note').textContent).toContain('浏览器阻止了自动打开新标签页')
+    const link = find<HTMLAnchorElement>('a.dsh-sf-link')
+    const url = new URL(link.href)
+    expect(url.pathname).toBe('/wwweeerrr123/scidata-pipeline/issues/new')
+    expect(url.searchParams.get('title')).toBe('[idea] Add export support')
+    const openButton = find<HTMLAnchorElement>('.dsh-sf-actions a.dsh-sf-primary')
+    expect(openButton.href).toBe(link.href)
+    expect(openButton.textContent).toBe('在 GitHub 打开 Issue')
+    expect(container.querySelector('form.dsh-sf-form')).toBeNull()
+  })
+
+  it('still shows the link when window.open throws instead of opening a tab', async () => {
+    vi.spyOn(window, 'open').mockImplementation(() => { throw new Error('popup blocked') })
+    const execute = vi.fn().mockResolvedValue(uiResult({
+      id: 'fb-throw',
+      createdAt: '2026-12-21T00:00:00.000Z',
+      channel: 'github',
+      status: 'ready',
+      repository: DEFAULT_REPOSITORY,
+      labels: [],
+      plugin: DEFAULT_PLUGIN,
+    }))
+    mountDock(execute)
+    click(find('button.dsh-sf-toggle'))
+    fillValidForm()
+    await submitForm()
+    expect(find('.dsh-sf-note').textContent).toContain('浏览器阻止了自动打开新标签页')
+    expect(find<HTMLAnchorElement>('.dsh-sf-actions a.dsh-sf-primary').href).toContain('https://github.com/wwweeerrr123/scidata-pipeline/issues/new?')
   })
 
   it('refuses to render a malformed structured GitHub receipt as a link', async () => {
@@ -619,18 +688,21 @@ describe('client.js feedback UI', () => {
   })
 
   it('renders a legacy GitHub receipt as a safe link with an explicit not-yet-submitted notice', async () => {
+    const open = stubWindowOpen()
     const url = 'https://github.com/wwweeerrr123/scidata-pipeline/issues/new?title=Test&body=Body'
     const execute = vi.fn().mockResolvedValue(legacyResponse(`Feedback prepared (id x). Open this prefilled GitHub issue to submit it:\n${url}`))
     mountDock(execute)
     click(find('button.dsh-sf-toggle'))
     fillValidForm()
     await submitForm()
-    expect(find('.dsh-sf-success-title').textContent).toContain('还差一步')
+    expect(find('.dsh-sf-success-title').textContent).toContain('已生成 GitHub Issue')
     expect(find('.dsh-sf-note').textContent).toContain('尚未发送到 GitHub')
     const link = find<HTMLAnchorElement>('a.dsh-sf-link')
     expect(link.href).toBe(url)
     expect(link.target).toBe('_blank')
     expect(link.rel).toBe('noopener noreferrer')
+    // Older hosts return plain text only; the client cannot rebuild and open it.
+    expect(open).not.toHaveBeenCalled()
   })
 
   it('allows closing while a submission is pending, keeps it running and shows the result on reopen', async () => {

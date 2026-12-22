@@ -2,6 +2,29 @@
 
 本文件记录 `dsh-scidata-plugin` 的变化；格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。SciData-Pipeline 的 Python 核心版本与其独立维护，本插件的优化不会改变 Python 清洗口径。
 
+## [0.2.7] - 2026-12-22
+
+默认反馈渠道调整版本。**不改 SciData 三个工具、反馈校验/投递实现与 Python 核心（`v1.0.3`）**；反馈按钮位置不变（仍在插件详情页启用开关旁边）。
+
+### Changed
+
+- **“反馈意见 / Feedback”默认提交渠道由 `local` 改为 `github`**：`DEFAULT_FEEDBACK_CHANNEL = 'github'`，不配置 `feedback.channel` 时即走 GitHub 渠道——不需要 token、不发送网络请求、不写本机收件箱。表单提交后 Host 侧 `FeedbackService` 返回 `channel: 'github'` / `status: 'ready'` 的结构化回执，客户端用服务端返回并再次校验的仓库/标签/版本元数据与当前草稿重建预填 Issue 链接，包含**反馈类型、标题、详情、插件版本（`0.2.7`）**、反馈编号、创建时间与可选联系方式，然后在新标签页真实打开 `github.com`（`window.open(href, '_blank')`，随即把返回窗口的 `opener` 置空防止脚本回连）。未登录 GitHub 时会先跳转登录页，登录后回到预填的 `issues/new` 页面；仍需用户在 GitHub 页面检查内容并点击 “Submit new issue” 完成提交，插件不持有 GitHub 写权限、也不会自动发帖。
+- **界面文案明确提示会跳转 GitHub**（中文 + 英文同步）：
+  - 插件开关旁按钮 `title` / `aria-label` 改为“打开 SciData 反馈表单（提交后跳转 GitHub 提交 Issue）”，按钮可见文案仍为“反馈意见 / Feedback”。
+  - 表单副标题：“帮助我们改进 SciData DSH 插件；提交后会打开预填好的 GitHub Issue 页面”。
+  - 提交去向：`GitHub 预填 Issue（提交后跳转 github.com）`；渠道尚未加载时显示 `GitHub 预填 Issue（默认；提交后跳转 github.com）`。
+  - 隐私/去向提示说明会生成预填 Issue 并在新标签页打开 `github.com`，不会自动发布、无需任何登录令牌，仍需在 GitHub 页面点 “Submit new issue”。
+  - 提交按钮：“提交并跳转 GitHub”（提交中：“正在生成 GitHub Issue…”）。
+  - 回执：标题“已生成 GitHub Issue，请在 GitHub 页面提交”；自动打开成功时提示“已在新标签页打开预填好的 GitHub Issue…如果没看到新标签页，请点下方‘在 GitHub 打开 Issue’按钮”；被浏览器拦截（`window.open` 返回空或抛错）时提示“浏览器阻止了自动打开新标签页”，并保留醒目的主按钮 `<a href=… target="_blank" rel="noopener noreferrer">在 GitHub 打开 Issue</a>` 与可点击的预填链接；旧的纯文本回执（旧 Host）仍按链接展示、不自动打开。
+- `scidata_feedback` 工具描述、`/scidata-feedback` 命令描述与无参数回执、`locale/zh.json`、`locale/en.json`、`package.json` 描述同步为默认 `github` 口径（`local` 本机收件箱、`webhook` 仍可通过 `feedback.channel` 配置，行为不变）。
+- `package.json` / `src/version.ts` 版本 `0.2.6` → `0.2.7`；README（根与插件）、截图与元数据同步。
+
+### Tests
+
+- TS 用例 179 → **182**（4 个文件）：
+  - `tests/feedback.test.ts`（86 → 87）：默认配置解析为 `github`；默认服务在 `fetch` 不可用、无 token、无环境变量时提交成功并返回带 `[category] title` / 正文 / `dsh-scidata-plugin 0.2.7` 的预填链接，且不创建本机收件箱目录。
+  - `tests/client.test.ts`（25 → 27）：GitHub 结构化回执用例断言 `window.open(href, '_blank')` 被调用一次、`opener` 被置空、回执提示与“在 GitHub 打开 Issue”主按钮；新增“弹窗被拦截（返回 null）”与“`window.open` 抛错”两个兜底用例（仍展示链接与主按钮）；文案/渠道披露断言同步到新口径。
+
 ## [0.2.6] - 2026-12-22
 
 依赖与工程维护版本。**不改插件功能、界面与行为**；Python 核心（`v1.0.3`）和 179 个 TS 用例保持不变。

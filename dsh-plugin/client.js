@@ -21,9 +21,9 @@ window.__ModuleLoader__.load({
 
     const zh = {
       button: '反馈意见 / Feedback',
-      buttonAria: '打开 SciData 反馈表单',
+      buttonAria: '打开 SciData 反馈表单（提交后跳转 GitHub 提交 Issue）',
       dialogTitle: '发送反馈',
-      subtitle: '帮助我们改进 SciData DSH 插件',
+      subtitle: '帮助我们改进 SciData DSH 插件；提交后会打开预填好的 GitHub Issue 页面',
       close: '关闭反馈表单',
       closeWhileSubmitting: '收起表单（提交将在后台继续）',
       categoryLabel: '类别',
@@ -41,22 +41,25 @@ window.__ModuleLoader__.load({
       channelLabel: '提交去向',
       'channel.local': '仅本机收件箱',
       'channel.webhook': 'Webhook 服务',
-      'channel.github': 'GitHub 预填 Issue（需手动提交）',
-      'channel.unknown': '由插件配置决定',
+      'channel.github': 'GitHub 预填 Issue（提交后跳转 github.com）',
+      'channel.unknown': 'GitHub 预填 Issue（默认；提交后跳转 github.com）',
       'privacy.local': '反馈只会保存到这台电脑的反馈收件箱，不会自动发送给维护者；请勿填写密钥、令牌或敏感数据。',
       'privacy.webhook': '反馈将发送到部署者配置的 Webhook 服务；请勿填写密钥、令牌或敏感数据。',
-      'privacy.github': '反馈将用于生成预填的 GitHub Issue，仍需你在浏览器中检查并手动提交；请勿填写密钥、令牌或敏感数据。',
-      'privacy.unknown': '提交渠道由插件配置决定（默认仅保存到本机，也可能为 Webhook 或 GitHub Issue）；请勿填写密钥、令牌或敏感数据。',
-      submit: '提交反馈',
-      submitting: '正在提交…',
+      'privacy.github': '点击“提交并跳转 GitHub”后会生成预填好的 GitHub Issue（含类别、标题、详情与插件版本），并在新标签页打开 github.com；反馈不会自动发布，仍需你在 GitHub 页面检查并点击 “Submit new issue” 完成提交，无需任何登录令牌。请勿填写密钥、令牌或敏感数据。',
+      'privacy.unknown': '默认走 GitHub：提交后会生成预填好的 GitHub Issue（含类别、标题、详情与插件版本）并在新标签页打开 github.com，由你检查并点击 “Submit new issue” 完成提交；部署者也可能改为本机收件箱或 Webhook。请勿填写密钥、令牌或敏感数据。',
+      submit: '提交并跳转 GitHub',
+      submitting: '正在生成 GitHub Issue…',
       cancel: '取消',
       sendAnother: '再写一条',
       localSavedTitle: '已保存到本机，尚未发送给维护者',
       localSavedBody: '反馈已写入本机反馈收件箱。维护者不会自动收到；如需送达，请联系部署者配置 Webhook 或 GitHub 渠道。',
       webhookTitle: '已发送到 Webhook',
       webhookBody: '反馈已交给配置的 Webhook 服务处理（HTTP {status}）。',
-      githubReadyTitle: '还差一步：在 GitHub 提交 Issue',
+      githubReadyTitle: '已生成 GitHub Issue，请在 GitHub 页面提交',
       githubReadyHint: '反馈尚未发送到 GitHub。请打开下方预填的 Issue 链接，检查内容并点击 “Submit new issue” 完成提交。',
+      githubOpenedHint: '已在新标签页打开预填好的 GitHub Issue。反馈还没发出去：请在 GitHub 页面检查内容并点击 “Submit new issue” 完成提交；如果没看到新标签页，请点下方“在 GitHub 打开 Issue”按钮。',
+      githubBlockedHint: '浏览器阻止了自动打开新标签页。请点击下方“在 GitHub 打开 Issue”按钮，检查预填内容并点击 “Submit new issue” 完成提交。',
+      githubOpen: '在 GitHub 打开 Issue',
       successTitle: '反馈已受理',
       successFallback: '反馈已提交。',
       feedbackId: '反馈编号',
@@ -84,9 +87,9 @@ window.__ModuleLoader__.load({
 
     const en = {
       button: 'Feedback / 反馈意见',
-      buttonAria: 'Open the SciData feedback form',
+      buttonAria: 'Open the SciData feedback form (submits via a prefilled GitHub issue)',
       dialogTitle: 'Send feedback',
-      subtitle: 'Help us improve the SciData DSH plugin',
+      subtitle: 'Help us improve the SciData DSH plugin — submitting opens a prefilled GitHub issue',
       close: 'Close feedback form',
       closeWhileSubmitting: 'Hide form (submission continues in the background)',
       categoryLabel: 'Category',
@@ -104,22 +107,25 @@ window.__ModuleLoader__.load({
       channelLabel: 'Delivery',
       'channel.local': 'Local inbox only',
       'channel.webhook': 'Webhook service',
-      'channel.github': 'Prefilled GitHub issue (submit manually)',
-      'channel.unknown': 'Configured by the plugin',
+      'channel.github': 'Prefilled GitHub issue (opens github.com after submit)',
+      'channel.unknown': 'Prefilled GitHub issue (default; opens github.com after submit)',
       'privacy.local': 'Your feedback is saved only to this computer’s inbox and is not sent to the maintainers automatically. Never include secrets, tokens, or sensitive data.',
       'privacy.webhook': 'Your feedback will be sent to the Webhook service configured by the deployer. Never include secrets, tokens, or sensitive data.',
-      'privacy.github': 'Your feedback will be used to prepare a prefilled GitHub issue that you must review and submit manually in your browser. Never include secrets, tokens, or sensitive data.',
-      'privacy.unknown': 'The delivery channel depends on plugin configuration (local inbox by default; possibly a Webhook or GitHub issue). Never include secrets, tokens, or sensitive data.',
-      submit: 'Submit feedback',
-      submitting: 'Submitting…',
+      'privacy.github': 'Submitting builds a prefilled GitHub issue (category, title, details, and plugin version) and opens github.com in a new tab. Nothing is posted automatically: review it on GitHub and click “Submit new issue” to finish. No token is needed. Never include secrets, tokens, or sensitive data.',
+      'privacy.unknown': 'GitHub is the default: submitting builds a prefilled GitHub issue (category, title, details, and plugin version) and opens github.com in a new tab for you to review and submit (the deployer may have configured a local inbox or a Webhook instead). Never include secrets, tokens, or sensitive data.',
+      submit: 'Submit & open GitHub',
+      submitting: 'Preparing GitHub issue…',
       cancel: 'Cancel',
       sendAnother: 'Send another',
       localSavedTitle: 'Saved locally — not sent to the maintainers yet',
       localSavedBody: 'The feedback was written to the local feedback inbox. Maintainers will not automatically receive it; ask the deployer to configure the Webhook or GitHub channel to deliver it.',
       webhookTitle: 'Sent to the Webhook',
       webhookBody: 'The configured Webhook service processed your feedback (HTTP {status}).',
-      githubReadyTitle: 'One more step: submit the GitHub issue',
+      githubReadyTitle: 'GitHub issue ready — submit it on GitHub',
       githubReadyHint: 'Your feedback has not been sent to GitHub yet. Open the prefilled issue link below, review it, and click “Submit new issue” to finish.',
+      githubOpenedHint: 'The prefilled GitHub issue was opened in a new tab. It is not submitted yet: review it on GitHub and click “Submit new issue” to finish. If no tab appeared, use the “Open issue on GitHub” button below.',
+      githubBlockedHint: 'The browser blocked the new tab. Use the “Open issue on GitHub” button below, review the prefilled content, and click “Submit new issue” to finish.',
+      githubOpen: 'Open issue on GitHub',
       successTitle: 'Feedback received',
       successFallback: 'Feedback submitted.',
       feedbackId: 'Feedback ID',
@@ -182,7 +188,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
 .dsh-sf-error-title { font-weight: 600; }
 .dsh-sf-error-detail { margin-top: 4px; font-size: 11px; color: var(--dsw-alias-label-secondary); white-space: pre-wrap; user-select: text; }
 .dsh-sf-actions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
-.dsh-sf-primary, .dsh-sf-secondary { min-height: 36px; border-radius: 8px; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 600; line-height: 1.3; cursor: pointer; }
+.dsh-sf-primary, .dsh-sf-secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; border-radius: 8px; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 600; line-height: 1.3; text-decoration: none; cursor: pointer; }
 .dsh-sf-primary { border: 1px solid var(--dsw-alias-label-primary); background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-base); }
 .dsh-sf-primary:hover:not(:disabled) { opacity: .9; }
 .dsh-sf-secondary { border: 1px solid var(--dsw-alias-border-l2); background: transparent; color: var(--dsw-alias-label-primary); }
@@ -292,6 +298,23 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       }
       const href = url.toString();
       return href.length > GITHUB_URL_MAX ? null : href;
+    }
+
+    // Open the prefilled GitHub issue in a new tab. A real window handle is kept
+    // (no "noopener" feature flag) so a popup block can be reported truthfully;
+    // `opener` is severed immediately before the new page can script back. The
+    // href is always the https://github.com/<owner>/<repo>/issues/new URL that
+    // buildGithubIssueUrl just validated.
+    function openGithubIssue(href) {
+      try {
+        if (typeof window === 'undefined' || typeof window.open !== 'function') return false;
+        const opened = window.open(href, '_blank');
+        if (!opened) return false;
+        try { opened.opener = null; } catch (error) { /* cross-origin handles may refuse writes */ }
+        return true;
+      } catch (error) {
+        return false;
+      }
     }
 
     // The entry lives on the plugin detail page, so it must stay silent for
@@ -509,7 +532,11 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
                 setTitle('');
                 setDetails('');
                 setContact('');
-                setResult({ kind: 'github', id: receipt.id, href });
+                // GitHub is the default channel: hand the prefilled issue straight
+                // to the browser. If the popup is blocked, the receipt keeps a
+                // prominent "Open issue on GitHub" button so submission still works.
+                const opened = openGithubIssue(href);
+                setResult({ kind: 'github', id: receipt.id, href, opened });
               } else {
                 setError({ title: t('error.generic'), detail: '' });
               }
@@ -600,7 +627,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
           resultMeta = t('feedbackId') + ': ' + result.id;
         } else if (result.kind === 'github') {
           resultTitle = t('githubReadyTitle');
-          resultHint = h('p', { className: 'dsh-sf-note' }, t('githubReadyHint'));
+          resultHint = h('p', { className: 'dsh-sf-note' }, t(result.opened ? 'githubOpenedHint' : 'githubBlockedHint'));
           resultBody = h('p', { className: 'dsh-sf-message' }, h('a', {
             className: 'dsh-sf-link',
             href: result.href,
@@ -672,7 +699,15 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
                   resultMeta ? h('div', { className: 'dsh-sf-meta' }, resultMeta) : null,
                   h('div', { className: 'dsh-sf-actions' },
                     h('button', { type: 'button', className: 'dsh-sf-secondary', onClick: sendAnother }, t('sendAnother')),
-                    h('button', { type: 'button', className: 'dsh-sf-primary', onClick: closePanel }, t('close'))
+                    result.kind === 'github'
+                      ? h('a', {
+                          className: 'dsh-sf-primary',
+                          href: result.href,
+                          target: '_blank',
+                          rel: 'noopener noreferrer',
+                        }, t('githubOpen'))
+                      : null,
+                    h('button', { type: 'button', className: result.kind === 'github' ? 'dsh-sf-secondary' : 'dsh-sf-primary', onClick: closePanel }, t('close'))
                   )
                 )
               : h('form', { className: 'dsh-sf-form', onSubmit: handleSubmit, noValidate: true },
