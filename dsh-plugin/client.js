@@ -148,10 +148,10 @@ window.__ModuleLoader__.load({
     // Only host theme tokens and non-literal CSS keywords are used here, so
     // the toggle, modal and controls follow DSH's light and dark themes.
     const STYLES = `
-    .dsh-sf-root { position: fixed; right: 20px; bottom: 20px; z-index: 30; display: inline-flex; align-items: center; max-width: calc(100vw - 32px); box-sizing: border-box; font-family: inherit; color: var(--dsw-alias-label-primary); }
+    .dsh-sf-root { position: relative; z-index: 1; order: 1; display: inline-flex; align-items: center; max-width: 100%; box-sizing: border-box; font-family: inherit; color: var(--dsw-alias-label-primary); }
     .dsh-sf-root *, .dsh-sf-root *::before, .dsh-sf-root *::after { box-sizing: border-box; }
-    .dsh-sf-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-brand-primary); box-shadow: 0 4px 14px color-mix(in srgb, var(--dsw-alias-label-primary) 16%, transparent); font: inherit; font-size: 13px; font-weight: 600; line-height: 1.3; white-space: nowrap; cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease, background .15s ease; }
-.dsh-sf-toggle:hover { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 20%, transparent); }
+    .dsh-sf-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; cursor: pointer; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
+.dsh-sf-toggle:hover { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-2); }
 .dsh-sf-toggle:focus-visible, .dsh-sf-primary:focus-visible, .dsh-sf-secondary:focus-visible, .dsh-sf-icon-btn:focus-visible, .dsh-sf-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .dsh-sf-toggle svg { flex: none; }
 .dsh-sf-backdrop { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 28%, transparent); }
@@ -195,8 +195,8 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
 .dsh-sf-meta { font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .dsh-sf-link { color: var(--dsw-alias-brand-primary); text-decoration: underline; overflow-wrap: anywhere; }
 @media (min-width: 560px) { .dsh-sf-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+    @media (max-width: 720px) { .dsh-sf-toggle { padding: 4px 6px; } .dsh-sf-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; } }
     @media (max-width: 559px) { .dsh-sf-backdrop { padding: 8px; } .dsh-sf-panel { padding: 14px; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); } .dsh-sf-actions { justify-content: stretch; } .dsh-sf-actions .dsh-sf-primary, .dsh-sf-actions .dsh-sf-secondary { flex: 1 1 auto; } }
-    @media (max-width: 559px) { .dsh-sf-root { right: 12px; bottom: 12px; } }
 @media (pointer: coarse) { .dsh-sf-toggle, .dsh-sf-primary, .dsh-sf-secondary, .dsh-sf-icon-btn { min-height: 44px; } .dsh-sf-icon-btn { min-width: 44px; } .dsh-sf-input { font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { .dsh-sf-toggle, .dsh-sf-input { transition: none; } }
 `;
@@ -292,6 +292,27 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       }
       const href = url.toString();
       return href.length > GITHUB_URL_MAX ? null : href;
+    }
+
+    // The entry lives on the plugin detail page, so it must stay silent for
+    // every other bundle, row and official plugin the same slot serves.
+    const PACKAGE_NAME = 'dsh-scidata-plugin';
+    const PACKAGE_ROWS = ['scidata'];
+    function isOwnSubject(subject) {
+      if (!subject || typeof subject !== 'object') return true;
+      if (subject.kind === 'bundle') {
+        return !!subject.pkg && subject.pkg.name === PACKAGE_NAME;
+      }
+      if (subject.kind === 'row') {
+        const row = subject.row && typeof subject.row === 'object' ? subject.row : {};
+        if (row.moduleName === PACKAGE_NAME) return true;
+        if (PACKAGE_ROWS.includes(String(row.rowId || ''))) return true;
+        return !!subject.pkg && subject.pkg.name === PACKAGE_NAME;
+      }
+      if (subject.kind === 'item') {
+        return PACKAGE_ROWS.includes(String(subject.id || ''));
+      }
+      return false;
     }
 
     // shell.overlay is root-scoped, so the button selects the conversation it
@@ -595,6 +616,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       }
 
       const closeLabel = submitting ? t('closeWhileSubmitting') : t('close');
+      if (!isOwnSubject(props.subject)) return null;
 
       return h('div', { className: 'dsh-sf-root', onKeyDown },
         h('style', null, STYLES),
@@ -605,6 +627,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
           'aria-expanded': open,
           'aria-controls': PANEL_ID,
           'aria-haspopup': 'dialog',
+          'aria-label': t('buttonAria'),
           title: t('buttonAria'),
           onClick: toggle,
         },
@@ -612,7 +635,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
             viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor',
             strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
           }, h('path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' })),
-          h('span', null, t('button'))
+          h('span', { className: 'dsh-sf-label' }, t('button'))
         ),
         open ? h('div', {
           className: 'dsh-sf-backdrop',
@@ -790,10 +813,10 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
           }
         };
 
-        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-          name: 'shell.overlay',
+        ctx.slots.inject('plugins.detail.actions', () => ctx.slots.register({
+          name: 'plugins.detail.actions',
           id: 'scidata-feedback',
-          order: 20,
+          order: 10,
           locale: NS,
           inject: () => ({
             submitFeedback: (sessionId, payload) => submitForSession(sessionId, payload),
