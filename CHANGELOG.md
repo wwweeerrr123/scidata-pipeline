@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.2.5（`dsh-scidata-plugin`，不改变 Python 核心版本与行为）
+
+- 反馈入口从页面右下角的 `shell.overlay` 浮窗移到**插件详情页的启用开关旁边**（`plugins.detail.actions` 槽位，与开关同一行、间距 16px），并加 `subject` 过滤只在 `dsh-scidata-plugin` 自己的页面渲染；窄屏自动收成图标按钮，不溢出视口
+- README、locale 元数据与三张反馈截图重拍；TS 用例 178 → 179（新增“只在自己的 bundle / row / item 上渲染”用例）
+
 ### DSH Plugin 0.2.4（`dsh-scidata-plugin`，不改变 Python 核心版本与行为）
 
 - 新增全应用常驻的“反馈意见 / Feedback”按钮（`shell.overlay` 根槽位，固定在页面右下角，欢迎页/空会话页/对话页均可见）、应用内表单、`/scidata-feedback` 命令与 `scidata_feedback` 工具；通过 `useSessions` 选择会话并在无会话时提交才按需创建空白会话；表单经 DSH 远程命令通道调用 Host 侧 `FeedbackService` 真实提交，不是占位入口
