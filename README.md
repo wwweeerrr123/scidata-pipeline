@@ -81,10 +81,10 @@ scidata report --config my.yaml       # 生成 Markdown / HTML 报告
 
 ## DSH 插件（可选适配层）
 
-`dsh-plugin/`（插件版本 `0.2.4`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加一个有真实后端的应用内反馈入口；不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。
+`dsh-plugin/`（插件版本 `0.2.5`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加一个有真实后端的应用内反馈入口；不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。
 
 - 插件包名 `dsh-scidata-plugin`，提供 `scidata_demo`、`scidata_run`、`scidata_validate`、`scidata_feedback` 四个工具，参数使用 DSH 的 `ParameterSchemaSpec`，输出为统一的严格 JSON 对象并渲染为文本块；插件配置经 Standard Schema `Config` 严格校验（顶层 `projectRoot`、`pythonPath`、`timeoutMs`、`maxOutputBytes` 与 `feedback` 嵌套对象，拒绝未知键），并带 `locale/en.json`、`locale/zh.json`、`icon.svg` 展示元数据。
-- **反馈入口（0.2.4 新增）**：Web 客户端通过全应用常驻的 `shell.overlay` 槽位在页面右下角提供明显的“反馈意见 / Feedback”浮动按钮，欢迎页、空会话页和对话页均可见；点击打开应用内表单，经 DSH 客户端命令通道调用 Host 侧 `/scidata-feedback` 命令真实提交；模型也可调用 `scidata_feedback` 工具，两者共享同一 `FeedbackService`。支持 `local` 本机 JSON 收件箱（默认，`~/.dsh/scidata-feedback`）、`webhook` 真实 HTTP POST（可选 Bearer 令牌）与 `github` 预填 Issue URL（需用户在 GitHub 手动提交，UI 会明确提示“还差一步”）。反馈功能不依赖 Python。
+- **反馈入口（0.2.4 新增，0.2.5 调整位置）**：Web 客户端在**插件详情页的启用开关旁边**（`plugins.detail.actions` 槽位，与开关同一行、紧邻开关，只在 `dsh-scidata-plugin` 自己的详情页出现）提供“反馈意见 / Feedback”按钮；点击打开应用内表单，经 DSH 客户端命令通道调用 Host 侧 `/scidata-feedback` 命令真实提交；模型也可调用 `scidata_feedback` 工具，两者共享同一 `FeedbackService`。支持 `local` 本机 JSON 收件箱（默认，`~/.dsh/scidata-feedback`）、`webhook` 真实 HTTP POST（可选 Bearer 令牌）与 `github` 预填 Issue URL（需用户在 GitHub 手动提交，UI 会明确提示“还差一步”）。反馈功能不依赖 Python。
 - `execute` 用异步 `child_process.spawn`（无 `spawnSync`、无 shell 字符串拼接）调用 Python，显式监听并传播 `exec.signal`，支持可配置超时（默认 60s）与每流有界输出捕获（默认 32 KiB，保留头尾且按 UTF-8 码点边界截断）、捕获 `stderr`、原样映射退出码；取消/超时终止整个进程树（POSIX 进程组 `SIGTERM`→`SIGKILL`；Windows 首次即 `taskkill /T /F`，避免先杀父进程导致后代孤儿化），并带 1 秒硬停止兜底，在插件卸载时清理子进程。
 - `v1.0.3` 没有 `run` 子命令：`scidata_run` 会先尝试 `run`，再回退到现有 `clean --config`；`validate` 在 CLI 不可用时只做显式标记的存在性检查，不等价于完整校验，内部 traceback 不会被误报为数据校验失败；`demo` 的 Python 包不可用时回退到 `src/run_batch.py --config`。参数覆盖用 `yaml` 解析并编辑临时派生配置（支持文档结束标记、其后注释与 flow 根映射），不改源配置。
 - 路径安全：`workdir` / `configPath` 经词法 + realpath 校验，必须位于 `projectRoot` 内；YAML 内容里引用的输入/输出路径仍由 Python 按其原有规则解析，插件不提供 Python 沙箱，详见 [dsh-plugin/README.md](dsh-plugin/README.md)。
@@ -101,7 +101,7 @@ dsh plugin --profile <你的profile> add <dsh-plugin 的绝对或相对路径>
 dsh --profile <你的profile> --patch ./dsh-plugin/cordis.patch.yml
 ```
 
-DSH Desktop 可在 **Plugins → Add plugin** 选择本地的 `dsh-plugin` 目录安装启用，安装后在页面右下角应看到“反馈意见 / Feedback”常驻浮动按钮。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验已包含客户端 `client.js`；本机未登录 npm，`0.2.4` 的发布由有 npm 凭据的维护者执行并在发布后以 registry 查询为准。
+DSH Desktop 可在 **Plugins → Add plugin** 选择本地的 `dsh-plugin` 目录安装启用，安装后在“插件”页点进 SciData Pipeline，页头的启用开关右边应看到“反馈意见 / Feedback”按钮。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验已包含客户端 `client.js`；`0.2.4` 已发布到 npm；`0.2.5` 的发布状态以 registry 查询为准（见 `dsh-plugin/CHANGELOG.md`）。
 
 ## 真实输出（本机 Windows 11 / Python 3.13 / pandas 2.3.3 实跑）
 
