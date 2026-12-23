@@ -1,8 +1,8 @@
 {
   "schema": "scidata-audit/v1",
-  "pluginVersion": "0.4.0",
+  "pluginVersion": "0.3.2",
   "algorithm": "sha256",
-  "generatedAt": "2026-12-23T03:14:30.517Z",
+  "generatedAt": "2026-12-23T07:31:09.779Z",
   "checked": 9,
   "total": 9,
   "ok": true,
@@ -37,38 +37,38 @@
       "verified": true
     },
     {
-      "path": "dsh-plugin/bench/results-0.4.0.json",
-      "label": "插件 vs CLI 基准 0.4.0",
-      "sha256": "26888d38836e8e2a0d2259dbb8f69e9fee91edca516db24d1fd99d7de2427f14",
-      "bytes": 9125,
+      "path": "dsh-plugin/bench/results-0.3.2.json",
+      "label": "插件 vs CLI 基准 0.3.2",
+      "sha256": "c420c96fe180499b857d6c40c05b0c1a879e35139d42f5061a7af1ceb069b0e0",
+      "bytes": 9118,
       "verified": true
     },
     {
-      "path": "dsh-plugin/bench/results-load-0.4.0.json",
-      "label": "加载 / 内存对比 0.4.0",
-      "sha256": "f02e4ee8cb502c559d51a4c0168b6560ba4f67cd3429b3cbf6b7b191650d0447",
-      "bytes": 1226,
+      "path": "dsh-plugin/bench/results-load-0.3.2.json",
+      "label": "加载 / 内存对比 0.3.2",
+      "sha256": "51f37aab00971bd0e9138ade08433ec2f30378b561d27a354dc324e9d54056c1",
+      "bytes": 1201,
       "verified": true
     },
     {
-      "path": "dsh-plugin/bench/interaction-0.4.0.json",
-      "label": "交互对比 0.3.0 → 0.4.0",
-      "sha256": "a722a29f94a51fa21f53b2898f0da8cbc3a92f7ce73bf34596e8215513ebcdf2",
-      "bytes": 897,
+      "path": "dsh-plugin/bench/interaction-0.3.2.json",
+      "label": "交互对比 0.3.0 → 0.3.2",
+      "sha256": "852f61ed759cfe4061d5b95606d590bc90473b68b79f7f6e86fc2d714586b929",
+      "bytes": 9161,
       "verified": true
     },
     {
       "path": "dsh-plugin/src/version.ts",
       "label": "插件版本声明",
-      "sha256": "e3948dfe6fa9689840bd0e80e6227fc6ff7af3a5b3387a227c6aac1194e3444e",
+      "sha256": "b4dc2c0b2107276fe469a22b43b03b2cfa3d5ca80f9b71a04ae80d1de7442089",
       "bytes": 478,
       "verified": true
     },
     {
       "path": "dsh-plugin/package.json",
-      "label": "插件 manifest 0.4.0",
-      "sha256": "d45b750b70aec6a423b3084870d51f859f538b75e077c61caa1faa53a1916786",
-      "bytes": 3686,
+      "label": "插件 manifest 0.3.2",
+      "sha256": "b2d6e373136cab0ddec969bea3dbbe41e253a8b80becc3f21adfb0da1e18df42",
+      "bytes": 3564,
       "verified": true
     }
   ]

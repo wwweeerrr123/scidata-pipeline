@@ -1,7 +1,7 @@
 {
   "name": "dsh-scidata-plugin",
-  "version": "0.4.0",
-  "description": "Run SciData-Pipeline from DSH: clean simulation/experiment CSV logs, validate config plus schema/distribution drift gates against a profile contract, submit real in-app feedback through a prefilled GitHub issue (default) or a local inbox / webhook, and inspect a lightweight, draggable/dockable read-only dashboard opened from the conversation header with cleaning, quality, drift, latency/memory/bundle, interaction and runtime audit cards.",
+  "version": "0.3.2",
+  "description": "Run SciData-Pipeline from DSH with explicit-config cleaning, profile contracts, schema/quality/drift gates, real GitHub/local/webhook feedback, and a lightweight read-only dashboard registered as a native conversation tab with progressive card details, drag/dock/resize, runtime fingerprints and reproducibility audits.",
   "license": "MIT",
   "author": {
     "name": "Fei Qingfeng",

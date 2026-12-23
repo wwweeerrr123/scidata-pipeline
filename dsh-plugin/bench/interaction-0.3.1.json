@@ -15,7 +15,7 @@
     "note": "0.3.0 modal opened from button.dsh-sd-toggle on plugin detail page (7 runs, median)"
   },
   "after": {
-    "version": "0.4.0",
+    "version": "0.3.1",
     "openMs": 23.2,
     "domNodes": 476,
     "headerEntryOpenMs": 20.3,
@@ -23,6 +23,6 @@
     "dragMoveMs": 13.8,
     "resizeMoveMs": 6.1,
     "runs": 5,
-    "note": "0.4.0 floating dashboard opened from button.dsh-sd-open on plugin detail page (5 runs, median); header entry open measured separately; filter/drag/resize are real pointer/CDP interactions; final frozen UAT sample"
+    "note": "0.3.1 floating dashboard opened from button.dsh-sd-open on plugin detail page (5 runs, median); header entry open measured separately; filter/drag/resize are real pointer/CDP interactions; final frozen UAT sample"
   }
 }

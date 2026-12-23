@@ -1,6 +1,6 @@
 /** Plugin identity shared by runtime metadata, feedback records, and help text. */
 export const PLUGIN_NAME = 'dsh-scidata-plugin'
-export const PLUGIN_VERSION = '0.4.0'
+export const PLUGIN_VERSION = '0.3.2'
 
 /** Home repository used for feedback links and metadata checks. */
 export const REPOSITORY_OWNER = 'wwweeerrr123'
