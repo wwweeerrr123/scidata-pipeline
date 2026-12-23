@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2 — 2026-12-23
+
+- **Correct native-tab placement**: register `scidata-dashboard` through DSH `conversation.view` (order 20). The real DSH 0.3.0-rc.4 tablist is now `对话 / 轨迹 / 数据面板`; all three tabs have the same parent, y=40, height=35 and centre y=58. Remove the previous `conversation.session.header.utilities` entry, which rendered in the title utility area rather than the requested tab row.
+- **Progressive, lightweight dashboard**: the initial view keeps four KPIs, seven compact card summaries, filters and all window controls, while SVG charts, ten drift rows, quality tables, fingerprints and nine audit rows mount only when a card is expanded. All seven details can be expanded (490 nodes) and collapsed back to 132 nodes.
+- **Performance recovery**: the standard same-script detail-entry benchmark is **8.4 ms / 132 DOM nodes** (7-run median), versus **8.3 ms / 335 nodes** for 0.3.0 and **23.2 ms / 476 nodes** for the corrected 0.3.1 implementation. DOM nodes fall 60.6% versus 0.3.0; the 0.1 ms timing difference is within run noise. Native tab opening is reported separately because it includes DSH view switching.
+- **Interaction refinements**: local per-mount controllers replace the cross-React-root external store; preferences are written at most once per 120 ms and flushed on close; drag/resize pointer moves update geometry directly and commit React state once on release. Drag/dock, eight-way resize, maximize/restore, collapse, zoom, filters, tooltip, keyboard/focus restoration, mobile fullscreen and light/dark themes remain covered.
+- **Real verification**: plugin vs direct Python CLI 9/9 consistent; seven-run load/memory comparison against frozen 0.3.1; real Chrome/CDP UAT with zero console/page/network errors; TS and Python regressions retained. See `BENCHMARKS.md` and `bench/*-0.3.2.json` for exact per-run data.
+- **Smaller real package**: tarball 2,063,064 B → about 1.84 MB (about −222 KB, −10.7%) and PNG assets 2,012,607 → 1,784,863 B, while adding the native-tab/progressive-dashboard logic. Runtime dependencies remain only `yaml@2.9.1`; core `lib/index.js` remains 92,202 B. Exact final bytes are recorded in `bench/package-stats-0.3.2.json`.
+- **No core or publishing change**: Python core remains 1.0.3, all four tools and feedback channels remain compatible, `v1.0.3` is untouched. npm and community publication remain deferred by two days; this release prepares GitHub and handoff artifacts only.
+
 本文件记录 `dsh-scidata-plugin` 的变化；格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。SciData-Pipeline 的 Python 核心版本与其独立维护，本插件的优化不会改变 Python 清洗口径。
 
 ## [0.3.1] - 2026-12-23

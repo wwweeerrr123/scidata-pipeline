@@ -1,8 +1,27 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.3.1`，适配仓库 `v1.0.3` 的 Python CLI（不要求也不会改动 Python 核心）。`0.3.1` 在 0.3.0（0.2.8 可扩展注册式框架）基础上，把只读数据面板升级为**可拖动/停靠/缩放/最大化/折叠/筛选的交互窗口**，入口移到**会话顶部标签栏附近**（官方 `conversation.session.header.utilities` 扩展点，位于“会话面板”按钮旁、`对话/轨迹` 标签正上方），并新增**只读审计卡与 9 个产物的 SHA-256 核对**；Python 核心保持 `1.0.3`（`v1.0.3` tag 指向 `3e3a37ae14c029c9887e78569cd2a9b1ed0d3b3c` 未动），四个工具、反馈三渠道与详情页开关旁入口保持兼容。本轮按约定继续延迟 1.5 天发布 npm/社区，`0.3.1` 只合并 GitHub `main` 并准备本地 tarball 与发布交接，npm 最新已发布版本仍为 `0.2.8`。
+SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.3.2`，适配仓库 `v1.0.3` 的 Python CLI（不要求也不会改动 Python 核心）。`0.3.2` 把“数据面板”改为 DSH 官方 `conversation.view` 注册的**原生标签**，真实位于 `对话 / 轨迹` 同一 tablist 和同一水平行；保留拖动、左右/底部停靠、8 向 resize、最大化/还原、折叠、缩放、筛选、tooltip、键盘/焦点恢复、移动端与浅色主题，并用**按需展开详情、局部 controller、去抖偏好写入和直接几何更新**消除上一版首屏性能回退。Python 核心保持 `1.0.3`，四个工具、反馈三渠道与开关旁反馈入口保持兼容。npm 与 awesome-dsh-plugin 社区更新按最新约定延迟两天，本轮只准备 GitHub 合并与发布交接。
 
-## 0.3.1：交互式只读数据面板与审计（当前版本）
+## 0.3.2：原生标签入口与轻量渐进披露（当前版本）
+
+- **位置已用真实 UAT 证明**：插件通过 `ctx.ui.register('conversation.view', { id: 'scidata-dashboard', order: 20 })` 注册视图。DSH 0.3.0-rc.4 的真实 tab 文本顺序为 `对话 / 轨迹 / 数据面板`；三者的矩形均为 `y=40`、`height=35`、中心 `y=58`，且直接父元素都是 `[data-conversation-tabs]`。旧 `conversation.session.header.utilities` 入口已移除。当前宿主本身只提供“对话/轨迹”两个内置标签，因此截图不会出现用户另一宿主中的“上下文/编队”等标签，但所在行与官方扩展机制相同。
+- **首屏轻、详情完整**：首屏保留 4 个 KPI、7 张卡的标题和关键状态、筛选及全部窗口控制；详细 SVG、漂移列、质量表、运行指纹与 9 行 SHA-256 审计按需展开。七卡全展开为 **490 个节点**，全部收起恢复 **132 个节点**，不是把内容隐藏后仍留在 DOM。
+- **性能回退已重做**：同机、同 Chrome/CDP、同脚本、各 7 次中位数，0.3.0 详情入口为 **8.3 ms / 335 节点**，0.3.2 为 **8.4 ms / 132 节点**；上一版误标实现为 **23.2 ms / 476 节点**。0.3.2 相对 0.3.0 节点数下降 **60.6%**，0.1 ms 差异属于运行波动，不宣称虚假的耗时提升。原生标签切换包含宿主视图切换，单独记录在 `bench/interaction-0.3.2.json`，不与详情入口混算。
+- **交互仍完整**：局部 controller 取代跨 React 根节点的 external store；位置/尺寸/缩放/筛选偏好在交互后 120 ms 合并写入并在关闭时补写；拖动/resize 指针移动期间直接写几何样式，释放时一次提交 React 状态。拖动、左/右/底部停靠、最大化/还原、折叠、90%–120% 缩放、卡片/KPI 筛选、方向键、Alt 快捷键、tooltip、Escape 与焦点恢复、390×844 移动端全屏、浅色/深色主题均保留。
+- **只读边界不变**：面板只完整复述、审计、验证和可视化真实产物，不调用黑盒/LLM 推断，不默认改数据；清洗仍由显式配置驱动。`profile → contract.yaml`、`validate --baseline` 的 schema/分布漂移门禁、`quality-bench` 注入评测、manifest 指纹与 9 文件审计继续可用。
+- **真实数据**：插件 vs 直接 Python CLI **9/9 一致**，热调用均值 **858.43 ms vs 865.01 ms**，冷启动均值 **1337.45 ms**；质量冻结基准整体准确率 **85.85%**、异常 F1 **0.938**、漂移 F1 **1.0**、核心/CLI 与插件/CLI 均 **5/5**。加载对照使用独立冻结的 0.3.1 提交构建，7 次新进程中位：import **44.08 → 43.49 ms**，堆增量约 **2.864 → 2.856 MiB**；create 与 RSS 的小幅波动如实保留在 JSON，核心 `lib/index.js` 仍为 **92,202 B**。
+- **包体真实下降**：0.3.1 → 0.3.2 tarball **2,063,064 B → 约 1.84 MB（约 −10.7%）**，24 个文件；12 张 PNG **2,012,607 → 1,784,863 B**。运行时依赖仍只有 `yaml@2.9.1`，核心包不变。
+- **原始证据与发布状态**：见 `BENCHMARKS.md`、`bench/results-0.3.2.json`、`results-load-0.3.2.json`、`interaction-0.3.2.json`、`audit-0.3.2.json` 和最终真实 UAT 截图。npm/社区本轮不发布，tarball 仅作隔离安装与后续交接。
+
+![0.3.2 原生数据面板：132 节点只读概览与按需展开的质量详情](assets/screenshot-9-dashboard.png)
+
+![0.3.2 数据面板与对话/轨迹同一原生标签行，反馈入口仍紧邻插件开关](assets/screenshot-10-plugin-032.png)
+
+![0.3.2 真实交互：拖动/左侧停靠、最大化、质量筛选与 tooltip](assets/screenshot-11-dashboard-interactions.png)
+
+![0.3.2 390×844 移动端与浅色主题真实 UAT](assets/screenshot-12-dashboard-mobile-light.png)
+
+## 0.3.1：交互式只读数据面板与审计（历史版本，版本号已回正）
 
 - **入口位置**：数据面板入口注册到 DSH 官方扩展点 `conversation.session.header.utilities`（`@deepseek-ai/dsh-client-ui-conversation`），在真实 DSH 0.3.0-rc.4 会话页中与“会话面板”同一行、在其右侧、位于 `对话 / 轨迹` tabs 正上方（实测 header 文本顺序：审查想法的前提与风险 / research-team / 会话面板 / 数据面板 / 对话 / 轨迹）。**为什么不能直接塞进 tabs 行**：DSH 0.3.0-rc.4 的 tabs 行由会话视图注册表（`conversation.view`）驱动，只接受视图 tab，不支持悬浮工具按钮；且当前版本实际只有“对话/轨迹”两个 tab（没有“上下文”tab）。因此使用最接近且官方支持的 header utilities 扩展点，不修改/破坏宿主 DOM。
 - **交互能力**（`client.js`，无新增运行时依赖）：拖拽移动、拖到左/右/底部边缘吸附停靠、工具栏停靠切换（浮窗/左侧/右侧/底部）、8 向 resize、最大化/还原（按钮、双击标题栏、Alt+M）、折叠/展开（Alt+C）、内容缩放 90%–120%（Alt+±/0）、卡片筛选（全部/清洗/质量/漂移/性能/审计 + KPI 快捷筛选 + 方向键）、悬停/聚焦 tooltip、Tab 焦点环、Esc 关闭并把焦点恢复到入口、`localStorage` 记忆窗口位置/尺寸/缩放/筛选、移动端（≤720px）强制全屏且隐藏 resize/停靠控件、浅色/深色主题 token、reduced-motion 支持；窗口为 `role="dialog" aria-modal="false"`，不阻塞会话。
@@ -13,15 +32,7 @@ SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**
   - 真实浏览器交互（Chrome headless/CDP，1440×1080）：0.3.0 详情页 modal 打开中位 **8.0 ms / 335 DOM 节点**；0.3.1 浮窗从详情摘要打开 **23.2 ms / 476 DOM 节点**（顶部入口打开单独测得 **20.3 ms**），筛选切换 **16.7 ms**、拖动响应 **13.8 ms**、resize 响应 **6.1 ms**。0.3.1 为新增交互控件与 9 行审计增加了约 141 个节点和约 14 ms 打开耗时（未优于 0.3.0 的只读 modal），这是明确记录的权衡，未用假数据掩盖。
   - 质量评测沿用冻结的 0.3.0 P0 结果（Python 核心未改，seed 20261222）：整体准确率 **85.85%**，核心 vs CLI **5/5**、插件 vs CLI **5/5**；`bench/quality/results-0.3.0.json` 未改动。
 - **测试**：TS **210/210** 通过（client 36、feedback 87、scidataTools 50、framework 16、pythonRunner 21）；Python 回归 **87/87**；`pnpm run audit`（9/9）与 `node scripts/sync-dashboard.mjs --check` 通过。
-- **验证记录与发布状态**：见下文“验证记录 → 0.3.1（当前）”；`0.3.1` 已准备 `dsh-plugin/dist/dsh-scidata-plugin-0.3.1.tgz` 与发布交接（按分支 → PR → CI → 合并流程提交）；npm 与 awesome-dsh-plugin 按 1.5 天延迟约定本轮不发布、不更新。
-
-![0.3.1 真实 DSH 数据面板：顶部入口打开的可拖动/可停靠只读窗口，含清洗、质量、漂移、性能、审计卡](assets/screenshot-9-dashboard.png)
-
-![0.3.1 会话顶部标签栏附近的数据面板入口与插件详情页反馈按钮](assets/screenshot-10-plugin-031.png)
-
-![0.3.1 交互状态：左侧停靠、最大化、筛选与 tooltip](assets/screenshot-11-dashboard-interactions.png)
-
-![0.3.1 移动端与浅色主题适配](assets/screenshot-12-dashboard-mobile-light.png)
+- **验证记录与发布状态**：见下文“验证记录 → 0.3.1（历史）”；`0.3.1` 曾准备 `dsh-plugin/dist/dsh-scidata-plugin-0.3.1.tgz` 与发布交接，npm 与 awesome-dsh-plugin 未发布、未更新。
 
 ## 它能干什么
 
@@ -311,7 +322,7 @@ dsh-plugin/
 - Python：`3.9–3.13`，并已安装 SciData-Pipeline 依赖（`pandas` / `numpy` / `PyYAML`），或运行环境可导入 `scidata_pipeline` / 可执行仓库的 `src/run_batch.py`。反馈功能不需要 Python。
 - 发布元数据：`engines.dsh: ">=0.2.0 <0.4.0"`；`peerDependencies`: `@deepseek-ai/cordis: "~4.2.1"`、`@deepseek-ai/dsh-tools: ">=0.2.0 <0.4.0"`，并由 `peerDependenciesMeta` 标为可选（DSH 运行时从安装作用域为 profile 插件解析这些包；独立测试环境用 devDependencies）。**在 DSH 之外直接用裸 Node.js `import()` 解包产物时，需要自行提供 `@deepseek-ai/dsh-tools` 等 peer（等价于 DSH 运行时注入）；本插件不是脱离 DSH 的独立 CLI 库。** 本机实际构建/测试版本：`@deepseek-ai/dsh-tools@0.3.0-rc.4`、`@deepseek-ai/cordis@4.2.1`、`@deepseek-ai/dsh-commands@0.3.0-rc.4`；DSH CLI `0.3.0-rc.4`。**`engines` 范围内其他版本未逐一实跑。**
 - 展示元数据：`locale/en.json`、`locale/zh.json` 的 `meta.title` / `meta.description` 已包含反馈入口说明；`icon.svg` 为 36×36、无脚本/外链/文本的原创图标。`sideEffects: ["./client.js"]` 确保客户端模块产物不被错误摇树；`publishConfig` 指定 `registry.npmjs.org`、`access: public`。
-- npm 上已发布版本以 registry 为准：`0.1.0`、`0.2.0`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`，`0.3.0` 为当前待发布版本（按本轮要求延迟 1.5 天发布；发布结果以 `npm view dsh-scidata-plugin version dist-tags --json` 为准）。0.2.8 起包内不再包含 `.d.ts` 声明文件（`types` 字段已移除），TypeScript 调用方请直接使用 `src/*.ts` 或导出的运行时 API。
+- npm 上已发布版本以 registry 为准：`0.1.0`、`0.2.0`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`；`0.3.0`–`0.3.2` 均未发布。本轮 `0.3.2` 按两天延迟约定不发布 npm/社区（发布结果以 `npm view dsh-scidata-plugin version dist-tags --json` 为准）。0.2.8 起包内不再包含 `.d.ts` 声明文件（`types` 字段已移除），TypeScript 调用方请直接使用 `src/*.ts` 或导出的运行时 API。
 
 ## 安装与构建
 
@@ -601,7 +612,14 @@ SciData 子进程级失败返回（非零退出、超时、找不到 Python、`S
 
 ## 验证记录（本机，2026-12-21 / 2026-12-23）
 
-### 0.3.1（当前）
+### 0.3.2（当前）
+
+- **本地检查**：Node v22.23.2 / pnpm 11.28.5；`node --check client.js`、源码与测试 tsconfig、esbuild 构建、Vitest **5 文件 210/210** 通过（client 36、feedback 87、scidataTools 50、framework 16、pythonRunner 21）。Python `unittest` **87/87** 通过；`src/` 与 Python 测试无 diff，核心版本仍 1.0.3。`audit-0.3.2.json` 为 **9/9 SHA-256** 核对，`sync-dashboard.mjs --check` 为真正只读校验。
+- **真实基准**：`results-0.3.2.json` 插件 vs Python CLI **9/9** 一致，热调用 **858.43 ms vs 865.01 ms**、冷启动 **1337.45 ms**；`results-load-0.3.2.json` 使用独立 worktree 的冻结 0.3.1 提交 `c94dcaa4f0e1efd409653a97163641dbcefa7873`，7 次 import **44.08 → 43.49 ms**，核心 `lib/index.js` 两侧均 92,202 B。质量继续沿用未改核心的 0.3.0 P0 冻结结果：整体准确率 85.85%，核心/CLI 与插件/CLI 均 5/5。
+- **真实位置与交互 UAT**：从 tarball 全新安装到隔离 `DSH_HOME`，仓库与安装后的 `client.js` 哈希一致。`对话 / 轨迹 / 数据面板` 同属 `[data-conversation-tabs]`，矩形均为 `y=40`、`height=35`、中心 `y=58`；旧 header utility 入口不存在。标准详情入口 7 次中位 **8.4 ms / 132 节点**，0.3.0 为 **8.3 ms / 335 节点**；七卡展开 490 节点、收起恢复 132。原生标签打开 **22.4 ms**（宿主对话→轨迹 162.5 ms），筛选 30.7 ms、拖动 8.7 ms、resize 10.9 ms，逐次数组见 `interaction-0.3.2.json`，不把帧调度波动包装成全面提升。拖动、左/右/底部停靠、最大化、折叠、缩放、tooltip、键盘/焦点恢复、移动端 390×844 全屏无横向溢出、浅色主题均通过，最终 console/pageerror/HTTP error **0**。
+- **打包与延迟发布**：`dist/dsh-scidata-plugin-0.3.2.tgz` 已生成并做真实 DSH 安装/加载；精确包体与逐文件数据见 `bench/package-stats-0.3.2.json`。npm、awesome-dsh-plugin#25119 与社区索引按最新两天延迟约定**未发布、未更新**；npm 最新已发布仍为 0.2.8，未创建 npm 版本或新 tag。
+
+### 0.3.1（历史）
 
 - 类型检查、构建与测试（Node v22.23.2 / pnpm 11.28.5）：`pnpm run check` 通过——`node --check client.js`、`tsc -p tsconfig.json`、`tsc -p tsconfig.test.json` 均 0 错、`node scripts/build.mjs`（esbuild 0.28.2，`lib/index.js` 92,202 B）、Vitest **5 个文件 210 个用例全部通过**（client 36、feedback 87、scidataTools 50、framework 16、pythonRunner 21）。`pnpm run audit` 输出 `audit ok: 9/9 files verified (sha256, plugin 0.3.1)`；`node scripts/sync-dashboard.mjs --check` 通过。
 - 真实基准（`bench/results-0.3.1.json`）：9 个样本（demo、run 默认/多组覆盖、大样本、validate 成功/schema 失败/quality 失败）插件 vs 直接调 Python CLI `ok`/退出码/`summary.json`/`cleaned.csv` SHA-256 **9/9 一致**；插件热调用均值 740.79 ms vs CLI 739.92 ms（+0.87 ms，+0.12%），冷启动均值 1225.41 ms。加载/内存（`bench/results-load-0.3.1.json`，7 runs 中位）：0.3.0 → 0.3.1 import 41.38 → 42.04 ms、create 3.24 → 3.21 ms、import 堆增量 2,989,320 → 2,984,280 B、RSS 增量 7,110,656 → 7,204,864 B。

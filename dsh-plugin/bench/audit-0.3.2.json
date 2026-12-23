@@ -1,0 +1,75 @@
+{
+  "schema": "scidata-audit/v1",
+  "pluginVersion": "0.3.2",
+  "algorithm": "sha256",
+  "generatedAt": "2026-12-23T07:31:09.779Z",
+  "checked": 9,
+  "total": 9,
+  "ok": true,
+  "note": "哈希在本地由 scripts/audit.mjs 核对；同一输入 + 配置 + 版本可复现同一运行指纹。审计只读，不修改数据。",
+  "files": [
+    {
+      "path": "bench/quality/results-0.3.0.json",
+      "label": "质量评测原始结果（0.3.0 冻结）",
+      "sha256": "e7ecf97889374f06ed24f1b34f820a82c33db1103068124cfd09efe6d9aef9d4",
+      "bytes": 11212,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/contract-demo.yaml",
+      "label": "Profile 契约 contract-demo.yaml",
+      "sha256": "c00a9bc19c86ca6e7f8d388039daf53d03abbdbf01c32264ab4e859526383d04",
+      "bytes": 4546,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/validation-demo.json",
+      "label": "validate --baseline 校验输出",
+      "sha256": "a284d5e5e04225fd50ba9d021751487cb88016aee9f44684a4bc244b35fc1301",
+      "bytes": 2097,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/demo-run-manifest.json",
+      "label": "运行 manifest（确定性指纹）",
+      "sha256": "1895b66ed028bebed97940ea90a97515718dfc1cfba326954b01a5b729db865a",
+      "bytes": 2620,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/results-0.3.2.json",
+      "label": "插件 vs CLI 基准 0.3.2",
+      "sha256": "c420c96fe180499b857d6c40c05b0c1a879e35139d42f5061a7af1ceb069b0e0",
+      "bytes": 9118,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/results-load-0.3.2.json",
+      "label": "加载 / 内存对比 0.3.2",
+      "sha256": "51f37aab00971bd0e9138ade08433ec2f30378b561d27a354dc324e9d54056c1",
+      "bytes": 1201,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/interaction-0.3.2.json",
+      "label": "交互对比 0.3.0 → 0.3.2",
+      "sha256": "852f61ed759cfe4061d5b95606d590bc90473b68b79f7f6e86fc2d714586b929",
+      "bytes": 9161,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/src/version.ts",
+      "label": "插件版本声明",
+      "sha256": "b4dc2c0b2107276fe469a22b43b03b2cfa3d5ca80f9b71a04ae80d1de7442089",
+      "bytes": 478,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/package.json",
+      "label": "插件 manifest 0.3.2",
+      "sha256": "b2d6e373136cab0ddec969bea3dbbe41e253a8b80becc3f21adfb0da1e18df42",
+      "bytes": 3564,
+      "verified": true
+    }
+  ]
+}

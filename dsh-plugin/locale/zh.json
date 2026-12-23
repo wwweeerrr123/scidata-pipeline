@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SciData Pipeline 数据清洗与反馈",
-    "description": "让 DSH 直接跑 SciData-Pipeline：读取仿真/实验日志 CSV，缺失值按中位数或均值填充，离群值按 iqr / mad / zscore / percentile 截断，写出 cleaned.csv 与 summary.json，并支持跑批前的 schema、质量与分布漂移门禁。0.3.1 把只读数据面板升级为可交互浮窗：入口位于会话顶部标签栏附近（官方 conversation.session.header.utilities 扩展点，紧邻“会话面板”按钮、在“对话/轨迹”上方），支持拖动、左右/底部停靠、8 向缩放、最大化/还原、折叠、90%–120% 缩放、卡片筛选、tooltip、键盘与焦点环、移动端全屏与浅色主题，并新增只读审计卡（9 个真实产物的 SHA-256 核对）。继续提供 scidata profile 契约生成、scidata_validate baselinePath 漂移门禁、quality-bench 真实评测，以及 scidata_demo、scidata_run、scidata_validate、scidata_feedback 四个工具；插件详情页启用开关旁有“反馈意见 / Feedback”按钮（默认走 GitHub 预填 Issue，无 token 也能提交）与内联摘要。清洗逻辑仍在 Python 里（核心保持 v1.0.3，只读、不自动改数、无黑盒/LLM 推断），插件只负责把 CLI 接进会话；反馈功能不需要 Python。需要本机 Python 3.9–3.13，且能 import pandas / numpy / PyYAML。"
+    "description": "让 DSH 直接跑 SciData-Pipeline：读取仿真/实验日志 CSV，按显式配置填充缺失值、截断离群值并写出 cleaned.csv 与 summary.json，支持 profile 自动生成 contract.yaml、validate --baseline 的 schema/质量/分布漂移门禁与 quality-bench 真实评测。0.3.2 将“数据面板”通过官方 conversation.view 注册为与“对话/轨迹”（以及宿主提供的“上下文”等视图）同级的原生标签，点击打开可拖动、左右/底部停靠、8 向调整大小、最大化/还原、折叠、90%–120% 缩放、卡片筛选、tooltip、键盘与焦点恢复、移动端全屏及浅色主题的只读浮窗。首屏采用摘要卡与按需展开详情，保留清洗、质量、漂移、性能、运行指纹和 SHA-256 审计数据，同时降低打开耗时与 DOM 节点数。继续提供 scidata_demo、scidata_run、scidata_validate、scidata_feedback 四个工具；反馈按钮仍紧邻插件启用开关，默认生成 GitHub 预填 Issue，无 token 也可提交。Python 核心保持 v1.0.3；插件只读复述、审计、验证和可视化，不使用黑盒/LLM 推断或默认自动改数。需要 Python 3.9–3.13 与 pandas / numpy / PyYAML。"
   }
 }

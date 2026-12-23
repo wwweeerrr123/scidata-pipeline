@@ -25,7 +25,10 @@ def main(path: str) -> int:
         "client_bytes": sum(s for s, n in sizes if n.endswith("/client.js") or n == "package/client.js"),
         "docs_bytes": sum(s for s, n in sizes if n.endswith((".md", ".json", ".svg", ".yml", ".yaml"))),
     }
-    print(json.dumps(out, ensure_ascii=False, indent=1))
+    payload = json.dumps(out, ensure_ascii=False, indent=1)
+    if len(sys.argv) > 2:
+        Path(sys.argv[2]).write_text(payload + "\n", encoding="utf-8")
+    print(payload)
     return 0
 
 
