@@ -1,0 +1,95 @@
+{
+  "cleaning": {
+    "clip": {
+      "cost_ms": {
+        "bounds_scope": "column",
+        "clipped": 0,
+        "high": 134.875,
+        "low": 107.875,
+        "method": "iqr",
+        "methods": [
+          "iqr"
+        ]
+      },
+      "value": {
+        "bounds_scope": "column",
+        "clipped": 1,
+        "high": 104.475,
+        "low": 96.875,
+        "method": "iqr",
+        "methods": [
+          "iqr"
+        ]
+      }
+    },
+    "fill_strategy": "median",
+    "fill_value": 0.0,
+    "filled": {
+      "cost_ms": 0,
+      "value": 1
+    },
+    "iqr_k": 1.5,
+    "mad_k": 3.0,
+    "outlier_chain": [],
+    "outlier_method": "iqr",
+    "percentile": [
+      1.0,
+      99.0
+    ],
+    "rows_dropped": 0,
+    "rows_in": 30,
+    "rows_out": 30,
+    "zscore_k": 3.0
+  },
+  "config": {
+    "cost_column": "cost_ms",
+    "fill_strategy": "median",
+    "id_columns": [
+      "sim_id",
+      "step"
+    ],
+    "input": "C:/Users/admin/Desktop/Deepseek_2/scidata-pipeline/examples/sample_raw.csv",
+    "iqr_k": 1.5,
+    "outlier_method": "iqr",
+    "output_cleaned": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-97l_dwck/cleaned.csv",
+    "output_manifest": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-97l_dwck/manifest.json",
+    "output_summary": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-97l_dwck/summary.json",
+    "value_columns": [
+      "value",
+      "cost_ms"
+    ]
+  },
+  "config_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-97l_dwck\\demo.yaml",
+  "extra": {
+    "chunksize": null,
+    "outputs": {
+      "cleaned": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-97l_dwck\\cleaned.csv",
+      "html": null,
+      "report": null,
+      "summary": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-97l_dwck\\summary.json"
+    }
+  },
+  "fingerprint": "sha256:90222b224999358fb11519553074eef57ce820dbdacc1d072955849415738496",
+  "generated_at": "2026-12-22T14:02:07Z",
+  "git": {
+    "commit": "8b968f8bc7b88a7899e50bfcc6562b2c7d24c5da",
+    "dirty": true
+  },
+  "inputs": [
+    {
+      "bytes": 491,
+      "name": "sample_raw.csv",
+      "path": "C:\\Users\\admin\\Desktop\\Deepseek_2\\scidata-pipeline\\examples\\sample_raw.csv",
+      "sha256": "b1e33c350cdb8f0ab4c2ff2189782773e2b395b30e6166a6db4692a7f57dfa9d"
+    }
+  ],
+  "runtime": {
+    "executable": "D:\\FeverApps\\DeepSeek\\resources\\runtime\\primary-runtime\\dependencies\\python\\python.exe",
+    "implementation": "CPython",
+    "pandas": "2.3.3",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "python": "3.12.14"
+  },
+  "tool": "scidata-pipeline",
+  "version": "1.0.3"
+}

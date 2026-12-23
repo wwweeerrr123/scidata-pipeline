@@ -1,0 +1,449 @@
+{
+  "meta": {
+    "tool": "scidata-pipeline",
+    "quality_bench_version": "1",
+    "plugin_version": "0.3.0",
+    "seed": 20261222,
+    "rows": 1200,
+    "generated_at": "2026-12-22T14:02:07Z",
+    "runtime": {
+      "python": "3.12.14",
+      "implementation": "CPython",
+      "platform": "Windows-11-10.0.26200-SP0",
+      "pandas": "2.3.3",
+      "executable": "D:\\FeverApps\\DeepSeek\\resources\\runtime\\primary-runtime\\dependencies\\python\\python.exe"
+    },
+    "notes": [
+      "All datasets and defects are deterministic synthetic injections; no external data is used.",
+      "missing accuracy = fraction of imputed cells within 1 true std; outlier accuracy = classification accuracy over all rows; outlier repair_accuracy = repaired cells within 4 true std.",
+      "drift metrics are column-level over 10 columns (4 numeric drift + 1 categorical drift, 5 stable).",
+      "core_vs_cli and plugin_vs_cli compare ok/exitCode/summary/cleaned SHA-256 on identical fixtures."
+    ]
+  },
+  "dataset": {
+    "missing_rows": 1200,
+    "outlier_rows": 1200,
+    "drift_rows": 1200,
+    "drift_columns": 10,
+    "drifted_columns": 5,
+    "missing_injected": 239,
+    "outliers_injected": 60
+  },
+  "scenarios": {
+    "missing": {
+      "rows": 1200,
+      "injected_missing": 239,
+      "filled_report": {
+        "value": 151,
+        "cost_ms": 95
+      },
+      "cleaning": {
+        "rows_in": 1200,
+        "rows_out": 1200,
+        "rows_dropped": 0,
+        "fill_strategy": "median",
+        "outlier_method": "iqr",
+        "filled": {
+          "value": 151,
+          "cost_ms": 95
+        },
+        "clip": {
+          "value": {
+            "clipped": 0,
+            "low": 67.1263,
+            "high": 132.5965,
+            "method": "iqr"
+          }
+        }
+      },
+      "metrics": {
+        "accuracy": 0.581301,
+        "imputation_mae": 4.83597,
+        "imputation_rmse": 5.658954,
+        "completeness": 1.0,
+        "clean_preservation": 1.0
+      }
+    },
+    "outlier": {
+      "rows": 1200,
+      "injected_outliers": 60,
+      "clip_report": {
+        "method": "iqr",
+        "methods": [
+          "iqr"
+        ],
+        "low": 73.2085,
+        "high": 127.6199,
+        "clipped": 53,
+        "bounds_scope": "column"
+      },
+      "metrics": {
+        "accuracy": 0.994167,
+        "repair_accuracy": 0.683333,
+        "detection_precision": 1.0,
+        "detection_recall": 0.883333,
+        "detection_f1": 0.938053,
+        "repair_mae": 25.58065,
+        "repair_rmse": 26.296162,
+        "clean_preservation": 1.0
+      }
+    },
+    "drift": {
+      "rows": 1200,
+      "columns": [
+        "x0",
+        "x1",
+        "x2",
+        "x3",
+        "x4",
+        "x5",
+        "x6",
+        "x7",
+        "cat0",
+        "cat1"
+      ],
+      "drifted_columns": [
+        "x0",
+        "x1",
+        "x2",
+        "x3",
+        "cat0"
+      ],
+      "column_metrics": [
+        {
+          "name": "x0",
+          "type": "numeric",
+          "status": "fail",
+          "drifted": true,
+          "psi": 2.525995,
+          "ks": 0.613333,
+          "js": 0.362945,
+          "missing_delta": 0.0,
+          "unseen_ratio": 0.0,
+          "reasons": [
+            "PSI 2.5260 >= 0.25",
+            "KS 0.6133 >= 0.25",
+            "JS 0.3629 >= 0.15"
+          ]
+        },
+        {
+          "name": "x1",
+          "type": "numeric",
+          "status": "fail",
+          "drifted": true,
+          "psi": 0.406606,
+          "ks": 0.151667,
+          "js": 0.071486,
+          "missing_delta": 0.0,
+          "unseen_ratio": 0.0,
+          "reasons": [
+            "PSI 0.4066 >= 0.25"
+          ]
+        },
+        {
+          "name": "x2",
+          "type": "numeric",
+          "status": "warn",
+          "drifted": true,
+          "psi": 0.217461,
+          "ks": 0.201667,
+          "js": 0.038514,
+          "missing_delta": 0.0,
+          "unseen_ratio": 0.0,
+          "reasons": []
+        },
+        {
+          "name": "x3",
+          "type": "numeric",
+          "status": "fail",
+          "drifted": true,
+          "psi": 0.020355,
+          "ks": 0.048291,
+          "js": 0.00366,
+          "missing_delta": 0.22,
+          "unseen_ratio": 0.0,
+          "reasons": [
+            "缺失率上升 0.2200 >= 0.1"
+          ]
+        },
+        {
+          "name": "x4",
+          "type": "numeric",
+          "status": "ok",
+          "drifted": false,
+          "psi": 0.0,
+          "ks": 0.000833,
+          "js": 0.0,
+          "missing_delta": 0.0,
+          "unseen_ratio": 0.0,
+          "reasons": []
+        },
+        {
+          "name": "x5",
+          "type": "numeric",
+          "status": "ok",
+          "drifted": false,
+          "psi": 0.0,
+          "ks": 0.000833,
+          "js": 0.0,
+          "missing_delta": 0.0,
+          "unseen_ratio": 0.0,
+          "reasons": []
+        },
+        {
+          "name": "x6",
+          "type": "numeric",
+          "status": "ok",
+          "drifted": false,
+          "psi": 0.0,
+          "ks": 0.000833,
+          "js": 0.0,
+          "missing_delta": 0.0,
+          "unseen_ratio": 0.0,
+          "reasons": []
+        },
+        {
+          "name": "x7",
+          "type": "numeric",
+          "status": "ok",
+          "drifted": false,
+          "psi": 0.0,
+          "ks": 0.000833,
+          "js": 0.0,
+          "missing_delta": 0.0,
+          "unseen_ratio": 0.0,
+          "reasons": []
+        },
+        {
+          "name": "cat0",
+          "type": "categorical",
+          "status": "fail",
+          "drifted": true,
+          "psi": 5.372519,
+          "ks": 0.0,
+          "js": 0.237876,
+          "missing_delta": 0.0,
+          "unseen_ratio": 0.4,
+          "reasons": [
+            "PSI 5.3725 >= 0.25",
+            "JS 0.2379 >= 0.15",
+            "未见类别比例 0.4000 >= 0.2"
+          ]
+        },
+        {
+          "name": "cat1",
+          "type": "categorical",
+          "status": "ok",
+          "drifted": false,
+          "psi": 0.0,
+          "ks": 0.0,
+          "js": 0.0,
+          "missing_delta": 0.0,
+          "unseen_ratio": 0.0,
+          "reasons": []
+        }
+      ],
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "mean_psi_drifted": 0.792604,
+        "mean_psi_stable": 0.0,
+        "schema_gate_ok": true,
+        "missing_required_fails": true,
+        "new_column_warned": true,
+        "extra_new_column_ok": true
+      },
+      "holdout_detected": [],
+      "missing_column_gate": {
+        "ok": true,
+        "missing_required": true
+      }
+    },
+    "schema": {
+      "metrics": {
+        "missing_required_fails": true,
+        "new_column_warned": true,
+        "extra_new_column_ok": true
+      }
+    }
+  },
+  "consistency": {
+    "core_vs_cli": {
+      "matched": 5,
+      "total": 5,
+      "ratio": 1.0,
+      "samples": [
+        {
+          "id": "Q1-run-missing",
+          "kind": "run",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "summaryMatch": true,
+          "cleanedMatch": true,
+          "match": true
+        },
+        {
+          "id": "Q2-run-outlier",
+          "kind": "run",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "summaryMatch": true,
+          "cleanedMatch": true,
+          "match": true
+        },
+        {
+          "id": "Q3-run-drift",
+          "kind": "run",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "summaryMatch": true,
+          "cleanedMatch": true,
+          "match": true
+        },
+        {
+          "id": "Q4-validate-holdout",
+          "kind": "validate",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "verdictMatch": true,
+          "match": true
+        },
+        {
+          "id": "Q5-validate-drift",
+          "kind": "validate",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "verdictMatch": true,
+          "match": true
+        }
+      ]
+    },
+    "plugin_vs_cli": {
+      "matched": 5,
+      "total": 5,
+      "ratio": 1,
+      "pluginVersion": "0.3.0",
+      "workRoot": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-quality-plugin-ZnrQcH",
+      "samples": [
+        {
+          "id": "Q1-run-missing",
+          "kind": "run",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "summaryMatch": true,
+          "cleanedMatch": true,
+          "verdictMatch": true,
+          "match": true,
+          "plugin": {
+            "ok": true,
+            "exitCode": 0,
+            "errorCode": null
+          },
+          "baseline": {
+            "ok": true,
+            "exitCode": 0
+          }
+        },
+        {
+          "id": "Q2-run-outlier",
+          "kind": "run",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "summaryMatch": true,
+          "cleanedMatch": true,
+          "verdictMatch": true,
+          "match": true,
+          "plugin": {
+            "ok": true,
+            "exitCode": 0,
+            "errorCode": null
+          },
+          "baseline": {
+            "ok": true,
+            "exitCode": 0
+          }
+        },
+        {
+          "id": "Q3-run-drift",
+          "kind": "run",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "summaryMatch": true,
+          "cleanedMatch": true,
+          "verdictMatch": true,
+          "match": true,
+          "plugin": {
+            "ok": true,
+            "exitCode": 0,
+            "errorCode": null
+          },
+          "baseline": {
+            "ok": true,
+            "exitCode": 0
+          }
+        },
+        {
+          "id": "Q4-validate-holdout",
+          "kind": "validate",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "summaryMatch": true,
+          "cleanedMatch": true,
+          "verdictMatch": true,
+          "match": true,
+          "plugin": {
+            "ok": true,
+            "exitCode": 0,
+            "errorCode": null
+          },
+          "baseline": {
+            "ok": true,
+            "exitCode": 0
+          }
+        },
+        {
+          "id": "Q5-validate-drift",
+          "kind": "validate",
+          "okMatch": true,
+          "exitCodeMatch": true,
+          "summaryMatch": true,
+          "cleanedMatch": true,
+          "verdictMatch": true,
+          "match": true,
+          "plugin": {
+            "ok": false,
+            "exitCode": 1,
+            "errorCode": "VALIDATION_FAILED"
+          },
+          "baseline": {
+            "ok": false,
+            "exitCode": 1
+          }
+        }
+      ]
+    }
+  },
+  "summary": {
+    "missing_accuracy": 0.581301,
+    "imputation_mae": 4.83597,
+    "imputation_rmse": 5.658954,
+    "outlier_accuracy": 0.994167,
+    "outlier_repair_accuracy": 0.683333,
+    "outlier_f1": 0.938053,
+    "outlier_precision": 1.0,
+    "outlier_recall": 0.883333,
+    "repair_mae": 25.58065,
+    "repair_rmse": 26.296162,
+    "drift_accuracy": 1.0,
+    "drift_f1": 1.0,
+    "drift_precision": 1.0,
+    "drift_recall": 1.0,
+    "drift_false_positive_rate": 0.0,
+    "overall_accuracy": 0.858489,
+    "core_cli_consistency": 1.0,
+    "plugin_cli_consistency": 1
+  }
+}

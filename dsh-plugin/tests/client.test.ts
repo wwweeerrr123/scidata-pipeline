@@ -53,7 +53,7 @@ interface MountOptions {
 
 const UI_SCHEMA = 'scidata-feedback/v1'
 const DEFAULT_REPOSITORY = 'wwweeerrr123/scidata-pipeline'
-const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.2.8' }
+const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.3.0' }
 
 let loaded: LoadedModule
 let container: HTMLDivElement
@@ -105,6 +105,7 @@ function mountDock(execute = vi.fn(), options: MountOptions = {}) {
   const disposers: Array<() => void> = []
   const locales: Record<string, { zh: Record<string, string>; en: Record<string, string> }> = {}
   let registration: SlotRegistration | undefined
+  const registrations = new Map<string, SlotRegistration>()
   const ctx: FakeContext = {
     locale: {
       bind: vi.fn((namespace: string) => (key: string) => locales[namespace]?.zh[key] ?? key),
@@ -120,8 +121,9 @@ function mountDock(execute = vi.fn(), options: MountOptions = {}) {
     }),
     sessions: { create: options.createSession ?? vi.fn().mockResolvedValue('session-created') },
     slots: {
-      inject: vi.fn((_name: string, callback: () => SlotRegistration) => {
+      inject: vi.fn((name: string, callback: () => SlotRegistration) => {
         registration = callback()
+        registrations.set(name, registration)
         return vi.fn()
       }),
       register: vi.fn((meta: SlotRegistration['meta'], component: SlotRegistration['component']) => ({ meta, component })),
@@ -152,7 +154,7 @@ function mountDock(execute = vi.fn(), options: MountOptions = {}) {
   })
   lastProps = { ...props }
   lastComponent = registration.component
-  return { ctx, registration, injected, props, execute, disposers, locales, t, createSession: ctx.sessions.create, infoLoader }
+  return { ctx, registration, registrations, injected, props, execute, disposers, locales, t, createSession: ctx.sessions.create, infoLoader }
 }
 
 let lastProps: Record<string, unknown> = {}
@@ -274,7 +276,7 @@ describe('client.js feedback UI', () => {
   it('renders the entry only for its own bundle, row or item and stays silent elsewhere', async () => {
     const cases: Array<[Record<string, unknown> | undefined, boolean]> = [
       [undefined, true],
-      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.2.8' } }, true],
+      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.3.0' } }, true],
       [{ kind: 'bundle', pkg: { name: 'other-plugin', version: '1.0.0' } }, false],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'scidata', moduleName: 'dsh-scidata-plugin' } }, true],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'mobile', moduleName: 'dsh-mobile-plugin' } }, false],
@@ -561,7 +563,7 @@ describe('client.js feedback UI', () => {
     expect(body).toContain('It would help to export a summary as CSV.')
     expect(body).toContain('**Feedback ID:** fb-github')
     expect(body).toContain('**Category:** idea')
-    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.2.8')
+    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.3.0')
     expect(body).toContain('**Contact:** reviewer@example.test')
     expect(url.searchParams.get('labels')).toBe('feedback,dsh-plugin')
     expect(link.textContent).toBe(link.href)
@@ -777,6 +779,98 @@ describe('client.js feedback UI', () => {
     expect(source).toContain('@media (pointer: coarse)')
     expect(source).toContain('@media (max-width: 559px)')
     expect(source).toContain('prefers-reduced-motion')
+    expect(source).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
+    expect(source).not.toMatch(/\brgba?\s*\(/)
+    expect(source).not.toMatch(/\bhsla?\s*\(/)
+  })
+})
+
+describe('client.js data dashboard', () => {
+  it('registers the detail section and keeps feedback next to the switch with the dashboard toggle after it', () => {
+    const mounted = mountDock()
+    const section = mounted.registrations.get('plugins.detail.section')
+    expect(section?.meta.name).toBe('plugins.detail.section')
+    expect(section?.meta.id).toBe('scidata-dashboard')
+    expect(mounted.ctx.slots.inject).toHaveBeenCalledWith('plugins.detail.section', expect.any(Function))
+    expect(mounted.registration.meta.name).toBe('plugins.detail.actions')
+    const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('.dsh-sf-root > button'))
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0].className).toBe('dsh-sf-toggle')
+    expect(buttons[1].className).toBe('dsh-sd-toggle')
+    expect(buttons[1].getAttribute('aria-controls')).toBe('dsh-scidata-dashboard-panel')
+    expect(buttons[0].compareDocumentPosition(buttons[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('opens the complete dashboard dialog and closes via backdrop, Escape and the close button', () => {
+    const mounted = mountDock()
+    const toggle = find<HTMLButtonElement>('button.dsh-sd-toggle')
+    click(toggle)
+    const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+    expect(dialog.getAttribute('role')).toBe('dialog')
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    expect(find('#dsh-sd-title').textContent).toContain('数据质量与运行总览')
+    expect(dialog.querySelectorAll('.dsh-sd-kpi')).toHaveLength(4)
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(6)
+    expect(dialog.querySelectorAll('.dsh-sd-fp').length).toBeGreaterThanOrEqual(3)
+    expect(dialog.querySelectorAll('.dsh-sd-drift-row').length).toBeGreaterThanOrEqual(6)
+    expect(dialog.querySelectorAll('.dsh-sd-table tbody tr').length).toBe(4)
+    expect(dialog.textContent).toContain('58.1%')
+    expect(dialog.textContent).toContain('0.938')
+    expect(dialog.textContent).toContain('100%')
+    expect(dialog.textContent).toContain('results-0.3.0.json')
+    click(find('.dsh-sd-backdrop'))
+    expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
+    expect(document.activeElement).toBe(toggle)
+    click(toggle)
+    React.act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
+    expect(document.activeElement).toBe(toggle)
+    click(toggle)
+    click(find('button.dsh-sd-close'))
+    expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
+    expect(document.activeElement).toBe(toggle)
+    expect(mounted.locales.scidataFeedback.zh.dashboardButton).toBe('数据面板 / Dashboard')
+    expect(mounted.locales.scidataFeedback.en.dashboardButton).toBe('Dashboard / 数据面板')
+  })
+
+  it('renders the detail section summary only for its own subject and opens the modal from it', async () => {
+    const mounted = mountDock()
+    const section = mounted.registrations.get('plugins.detail.section')
+    if (!section) throw new Error('dashboard section was not registered')
+    await React.act(async () => { root.unmount() })
+    container.innerHTML = ''
+    root = createRoot(container)
+    React.act(() => {
+      root.render(React.createElement(section.component, {
+        t: mounted.t,
+        subject: { kind: 'bundle', pkg: { name: 'another-plugin' } },
+      }))
+    })
+    expect(container.querySelector('.dsh-sd-section')).toBeNull()
+    await React.act(async () => { root.unmount() })
+    container.innerHTML = ''
+    root = createRoot(container)
+    React.act(() => {
+      root.render(React.createElement(section.component, { t: mounted.t }))
+    })
+    const openButton = find<HTMLButtonElement>('button.dsh-sd-open')
+    expect(container.querySelectorAll('.dsh-sd-mini')).toHaveLength(4)
+    expect(find('.dsh-sd-section').textContent).toContain('0.3.0')
+    click(openButton)
+    expect(find('section#dsh-scidata-dashboard-panel')).not.toBeNull()
+    click(find('button.dsh-sd-close'))
+    expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
+    expect(document.activeElement).toBe(openButton)
+  })
+
+  it('embeds synced benchmark data and styles the dashboard exclusively with host theme tokens', () => {
+    const source = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
+    expect(source).toContain('BEGIN GENERATED DASHBOARD DATA')
+    expect(source).toContain('bench/results-0.3.0.json')
+    expect(source).toContain('bench/quality/results-0.3.0.json')
+    expect(source).toContain('--dsw-alias-state-success-primary')
     expect(source).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(source).not.toMatch(/\brgba?\s*\(/)
     expect(source).not.toMatch(/\bhsla?\s*\(/)

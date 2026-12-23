@@ -1,0 +1,61 @@
+{
+ "tarball": "dist\\dsh-scidata-plugin-0.3.0.tgz",
+ "tarball_bytes": 1403721,
+ "files": 22,
+ "uncompressed_bytes": 1708671,
+ "largest": [
+  {
+   "path": "package/assets/screenshot-7-feedback-receipt.png",
+   "bytes": 244850
+  },
+  {
+   "path": "package/assets/screenshot-9-dashboard.png",
+   "bytes": 188257
+  },
+  {
+   "path": "package/assets/screenshot-5-feedback-button.png",
+   "bytes": 178249
+  },
+  {
+   "path": "package/assets/screenshot-10-plugin-030.png",
+   "bytes": 135228
+  },
+  {
+   "path": "package/assets/screenshot-8-framework-bench.png",
+   "bytes": 134151
+  },
+  {
+   "path": "package/assets/screenshot-6-feedback-dialog.png",
+   "bytes": 131539
+  },
+  {
+   "path": "package/client.js",
+   "bytes": 103772
+  },
+  {
+   "path": "package/assets/screenshot-2-demo.png",
+   "bytes": 100143
+  },
+  {
+   "path": "package/assets/screenshot-1-tools.png",
+   "bytes": 95474
+  },
+  {
+   "path": "package/assets/screenshot-3-override.png",
+   "bytes": 94693
+  },
+  {
+   "path": "package/README.md",
+   "bytes": 92689
+  },
+  {
+   "path": "package/lib/index.js",
+   "bytes": 92202
+  }
+ ],
+ "png_bytes": 1377056,
+ "js_bytes": 195974,
+ "lib_bytes": 92202,
+ "client_bytes": 103772,
+ "docs_bytes": 134561
+}

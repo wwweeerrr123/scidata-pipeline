@@ -1099,6 +1099,52 @@ describe('scidata_validate', () => {
     expect(timedOut.stderr).toBe('slow')
     expectValidOutput(timedOut)
   })
+
+  it('forwards baselinePath to validate --baseline and accepts a drift WARN verdict', async () => {
+    await writeFile(join(root, 'contract.yaml'), 'contract_version: 1\n')
+    const baselineReal = await realpath(join(root, 'contract.yaml'))
+    const runner = new ScriptedRunner(() => runResult({
+      stdout: '[validate] 行数=30 列=2\n[validate] schema: OK\n[validate] quality: OK\n[validate] drift: WARN\n',
+    }))
+    const validate = toolNamed(bundleWith(runner).tools, 'scidata_validate')
+    const output = await validate.execute({ configPath: 'configs/demo.yaml', baselinePath: 'contract.yaml' }, context()) as ScidataToolOutput
+    expect(runner.calls).toHaveLength(1)
+    expect(runner.calls[0].args).toEqual([
+      '-m', 'scidata_pipeline', 'validate', '--config', configReal, '--baseline', baselineReal,
+    ])
+    expect(output).toMatchObject({ ok: true, exitCode: 0, summary: { kind: 'validate', mode: 'cli', valid: true } })
+    expect(output.stdout).toContain('[validate] drift: WARN')
+    expectValidOutput(output)
+  })
+
+  it('maps a drift FAIL verdict to VALIDATION_FAILED instead of NON_ZERO_EXIT', async () => {
+    await writeFile(join(root, 'contract.yaml'), 'contract_version: 1\n')
+    const baselineReal = await realpath(join(root, 'contract.yaml'))
+    const runner = new ScriptedRunner(() => runResult({
+      exitCode: 1,
+      stdout: '[validate] 行数=30 列=2\n[validate] schema: OK\n[validate] quality: OK\n[validate] drift: FAIL\n',
+      stderr: '  - value: PSI 1.84 >= 0.25\n',
+    }))
+    const validate = toolNamed(bundleWith(runner).tools, 'scidata_validate')
+    const output = await validate.execute({ configPath: 'configs/demo.yaml', baselinePath: 'contract.yaml' }, context()) as ScidataToolOutput
+    expect(runner.calls[0].args).toEqual([
+      '-m', 'scidata_pipeline', 'validate', '--config', configReal, '--baseline', baselineReal,
+    ])
+    expect(output).toMatchObject({ ok: false, exitCode: 1, summary: null, error: { code: 'VALIDATION_FAILED' } })
+    expect(output.stdout).toContain('drift: FAIL')
+    expectValidOutput(output)
+  })
+
+  it('rejects invalid, missing, directory and escaping baselinePath values before spawning', async () => {
+    await mkdir(join(root, 'contract-dir'), { recursive: true })
+    const runner = new ScriptedRunner()
+    const validate = toolNamed(bundleWith(runner).tools, 'scidata_validate')
+    await expect(validate.execute({ configPath: 'configs/demo.yaml', baselinePath: '   ' }, context())).rejects.toMatchObject({ code: 'INVALID_BASELINE' })
+    await expect(validate.execute({ configPath: 'configs/demo.yaml', baselinePath: '../outside.yaml' }, context())).rejects.toMatchObject({ code: 'PATH_OUTSIDE_ROOT' })
+    await expect(validate.execute({ configPath: 'configs/demo.yaml', baselinePath: 'missing-contract.yaml' }, context())).rejects.toMatchObject({ code: 'BASELINE_NOT_FOUND' })
+    await expect(validate.execute({ configPath: 'configs/demo.yaml', baselinePath: 'contract-dir' }, context())).rejects.toMatchObject({ code: 'INVALID_BASELINE' })
+    expect(runner.calls).toHaveLength(0)
+  })
 })
 
 describe('plugin entry lifecycle', () => {
