@@ -79,7 +79,7 @@ class ProfileContractTests(unittest.TestCase):
         self.assertEqual(contract["columns"]["note"]["type"], "string")
         self.assertEqual(contract["columns"]["value"]["missing_ratio"], round(1 / 60, 6))
         self.assertTrue(contract["columns"]["value"]["required"])
-        self.assertFalse(contract["columns"]["value"]["nullable"] is False)
+        self.assertIsNot(contract["columns"]["value"]["nullable"], False)
         self.assertIn("histogram", contract["columns"]["value"])
         self.assertIn("quantile_grid", contract["columns"]["value"])
         self.assertEqual(len(contract["columns"]["value"]["quantile_grid"]), 21)
