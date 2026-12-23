@@ -1,7 +1,7 @@
 {
   "name": "dsh-scidata-plugin",
-  "version": "0.3.0",
-  "description": "Run SciData-Pipeline from DSH: clean simulation/experiment CSV logs, validate config plus schema/distribution drift gates against a profile contract, submit real in-app feedback through a prefilled GitHub issue (default) or a local inbox / webhook, and inspect a lightweight local dashboard with cleaning, quality, drift, latency/memory/bundle and runtime fingerprint cards.",
+  "version": "0.4.0",
+  "description": "Run SciData-Pipeline from DSH: clean simulation/experiment CSV logs, validate config plus schema/distribution drift gates against a profile contract, submit real in-app feedback through a prefilled GitHub issue (default) or a local inbox / webhook, and inspect a lightweight, draggable/dockable read-only dashboard opened from the conversation header with cleaning, quality, drift, latency/memory/bundle, interaction and runtime audit cards.",
   "license": "MIT",
   "author": {
     "name": "Fei Qingfeng",
@@ -28,6 +28,8 @@
     "data-quality",
     "drift-detection",
     "dashboard",
+    "interactive",
+    "dockable",
     "data-profiling"
   ],
   "type": "module",
@@ -71,6 +73,7 @@
         "@deepseek-ai/dsh-api-session-controller",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-commands",
+        "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-layout"
       ]
     }
@@ -109,6 +112,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "check": "node --check client.js && tsc -p tsconfig.json && tsc -p tsconfig.test.json && node scripts/build.mjs && vitest run",
+    "audit": "node scripts/audit.mjs --check",
     "prepare": "node scripts/build.mjs",
     "prepublishOnly": "node --check client.js && tsc -p tsconfig.json && tsc -p tsconfig.test.json && vitest run"
   },

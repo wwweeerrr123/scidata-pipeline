@@ -1,8 +1,16 @@
 # BENCHMARKS — dsh-scidata-plugin
 
-本文件记录 `dsh-scidata-plugin` 的真实评测，所有数字由仓库内脚本在本机执行生成，不对结果取整放大或手填。原始 JSON 与复现命令一并列出。当前版本 **0.3.0** 的历史基线包括 `0.2.7` / `0.2.8`（原始数据保留在 `bench/`）。
+本文件记录 `dsh-scidata-plugin` 的真实评测，所有数字由仓库内脚本在本机执行生成，不对结果取整放大或手填。原始 JSON 与复现命令一并列出。当前版本 **0.4.0**，历史基线包括 `0.2.7` / `0.2.8` / `0.3.0`（原始数据保留在 `bench/`）。
 
 本机环境：Windows 11、Node.js `v22.23.2`、pnpm `11.28.5`、Python `3.12.14`、pandas `2.3.3`、numpy `2.3.5`、PyYAML `6.0.5`、DSH CLI `0.3.0-rc.4`。
+
+## 0. 0.4.0 真实对比（当前版本，2026-12-23）
+
+- **插件 vs 直接调 Python CLI**（`bench/results-0.4.0.json`）：9 个样本 `ok`/退出码/`summary.json`/`cleaned.csv` SHA-256 **9/9 一致**；插件热调用均值 **740.79 ms** vs CLI **739.92 ms**（+0.87 ms，约 +0.12%），冷启动均值 **1225.41 ms**；样本 W1–W9 热调用插件/CLI（ms）分别 785.89/778.69、782.85/792.57、783.24/784.83、777.67/800.32、806.67/798.96、813.45/803.74、639.72/639.88、646.53/628.87、631.05/631.40。原始结果与 0.3.0 文件名不同，保留 0.3.0 数据用于历史对照。
+- **加载 / 内存**（`bench/results-load-0.4.0.json`，7 runs 新进程探针，中位数）：0.3.0 → 0.4.0：import 41.38 → 42.04 ms、create 3.24 → 3.21 ms、import 堆增量 2,989,320 → 2,984,280 B（2.861 → 2.846 MiB）、import RSS 增量 7,110,656 → 7,204,864 B（6.78 → 6.87 MiB）；核心 `lib/index.js` 未改动，仍 92,202 B。
+- **真实浏览器交互**（`bench/interaction-0.4.0.json`，Chrome headless/CDP 1440×1080，详情页入口，中位数）：0.3.0 modal 打开 8.0 ms / 335 DOM 节点（7 runs）；0.4.0 浮窗从详情摘要打开 23.2 ms / 476 DOM 节点（5 runs，首轮冷启动 79.9 ms 未计入中位），从会话顶部入口打开 20.3 ms；0.4.0 筛选切换 16.7 ms、拖动响应 13.8 ms、resize 响应 6.1 ms。结论：0.4.0 新增拖拽/停靠/resize/筛选/审计行，打开延迟与 DOM 节点高于 0.3.0 只读 modal（+15.2 ms、+141 节点），这是公开记录的负向权衡，未通过删减真实内容或改口径隐藏。
+- **质量评测**：Python 核心未改，沿用冻结的 `bench/quality/results-0.3.0.json`（seed 20261222，三组各 1200 行；缺失准确率 58.1%/MAE 4.836、异常 F1 0.938/修复 MAE 25.58、漂移 F1 1.0/FPR 0%，整体 85.85%，核心 vs CLI 5/5、插件 vs CLI 5/5）。
+- **包体与依赖**（`bench/package-stats-0.4.0.json`）：tarball 约 **2.06 MB（约 1.97 MiB，精确字节以 `bench/package-stats-0.4.0.json` 为准）**、**24 个文件**、解包约 2.41 MB；其中 12 张 256 色 PNG 2,012,607 B（较 0.3.0 的 10 张 1,377,056 B 净增 635,551 B：新增 3 张交互/移动端/浅色截图并重制 9，删除旧 0.3.0 入口图）、JS 253,105 B（`lib/index.js` 92,202 B 未变 + `client.js` 160,903 B，较 0.3.0 +57,131 B）、文档约 147 KB；运行时依赖仍仅 `yaml@2.9.1`，发布包不含 `src/tests/scripts/bench`。tarball 相对 0.3.0（1,403,721 B）增长主要来自新增真实截图资产（+635,551 B），JS/核心增量仅 +57,131 B。
 
 ## 1. 0.3.0 P0：真实清洗效果评测（`bench/quality/results-0.3.0.json`）
 
@@ -29,7 +37,7 @@
 
 漂移列结果（`scenarios.drift.column_metrics`）：`x0` fail（PSI 2.525995）、`x1` fail（0.406606）、`x2` warn（0.217461）、`x3` fail（0.020355，缺失率漂移）、`x4..x7` ok（0）、`cat0` fail（5.372519，未见类别 40%）、`cat1` ok（0）。清洗场景计数：缺失场景填充 246 格（`value` 151 / `cost_ms` 95）；异常场景截断 53 格（区间 `[73.2085, 127.6199]`）。
 
-## 2. 插件 vs 直接调 Python CLI（`bench/results-0.3.0.json`）
+## 2. 插件 vs 直接调 Python CLI（`bench/results-0.3.0.json`）（0.3.0 历史）
 
 - 复现：`node bench/bench.mjs --label 0.3.0 --python <python.exe> --pydeps "<pandas/numpy/PyYAML 目录>" --iterations 5 --json bench/results-0.3.0.json`
 - 样本（9 个）：`W1-demo`、`W2-run-default`、`W3-override-17-mad`、`W4-override-9-zscore`、`W5-override-5-percentile`、`W6-large-synthetic`、`W7-validate-ok`、`W8-validate-schema-fail`、`W9-validate-quality-fail`。
@@ -44,7 +52,7 @@
 
 样本明细（热调用中位数，ms）：W1 561.3/553.0、W2 534.0/540.5、W3 560.3/549.2、W4 560.6/555.9、W5 564.9/555.1、W6 570.9/555.3、W7 389.4/379.5、W8 395.1/374.3、W9 388.1/372.1（插件/CLI）。
 
-## 3. 加载与内存（`bench/results-load-0.3.0.json`）
+## 3. 加载与内存（`bench/results-load-0.3.0.json`）（0.3.0 历史）
 
 - 复现：`node bench/load-compare.mjs --a <0.2.8>/lib/index.js --b ./lib/index.js --out bench/results-load-0.3.0.json`（7 runs，新进程探针；0.2.8 侧使用 `tmp/pack-install-028` 中已带 peer 依赖的 0.2.8 产物副本）。
 - 口径：每次在全新 Node 进程中 `import()` 指定 entry，记录 import 耗时、`create` 耗时、import 后堆增量与 RSS 增量；取 7 次中位数。不同机器/负载下绝对值会波动，重点看同机同轮对比。

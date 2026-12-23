@@ -1,0 +1,388 @@
+{
+  "meta": {
+    "label": "0.4.0",
+    "pluginEntry": "C:\\Users\\admin\\Desktop\\Deepseek_2\\scidata-pipeline\\dsh-plugin\\lib\\index.js",
+    "pluginVersion": "0.4.0",
+    "node": "v22.23.2",
+    "platform": "win32-x64",
+    "cpu": "Intel(R) Core(TM) Ultra 7 251HX",
+    "pythonVersion": "3.12.14",
+    "pythonDeps": "pandas 2.3.3 numpy 2.3.5 pyyaml 6.0.5",
+    "iterations": 5,
+    "generatedAt": "2026-12-23T02:40:34.589Z",
+    "workRoot": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-bench-7cfvln",
+    "notes": [
+      "summary comparison excludes manifest (contains absolute paths, timestamps, git/runtime info).",
+      "timing: cold = fresh bundle (empty capability cache, yaml not loaded); warm = median of N calls on one reused bundle after one warm-up.",
+      "baseline timing = median of N spawnSync(python -m scidata_pipeline ...) calls after one warm-up.",
+      "override samples: baseline uses a PyYAML-derived copy of the config (independent of the plugin yaml parser)."
+    ]
+  },
+  "accuracy": {
+    "samples": 9,
+    "matched": 9,
+    "ratio": 1
+  },
+  "samples": [
+    {
+      "id": "W1-demo",
+      "title": "scidata_demo vs python -m scidata_pipeline demo",
+      "kind": "demo",
+      "accuracy": {
+        "okMatch": true,
+        "exitCodeMatch": true,
+        "expectedOutcomeMatch": null,
+        "summaryMatch": true,
+        "cleanedMatch": true,
+        "match": true
+      },
+      "plugin": {
+        "version": "0.4.0",
+        "ok": true,
+        "exitCode": 0,
+        "errorCode": null,
+        "coldMs": 1159.38,
+        "warmMedianMs": 785.89,
+        "warmMs": [
+          800.71,
+          778.44,
+          829.72,
+          782.55,
+          785.89
+        ]
+      },
+      "baseline": {
+        "ok": true,
+        "exitCode": 0,
+        "medianMs": 778.69,
+        "ms": [
+          750.79,
+          778.69,
+          789.98,
+          796.64,
+          771.13
+        ]
+      }
+    },
+    {
+      "id": "W2-run-default",
+      "title": "scidata_run configs/demo.yaml vs clean --config configs/demo.yaml",
+      "kind": "run",
+      "accuracy": {
+        "okMatch": true,
+        "exitCodeMatch": true,
+        "expectedOutcomeMatch": null,
+        "summaryMatch": true,
+        "cleanedMatch": true,
+        "match": true
+      },
+      "plugin": {
+        "version": "0.4.0",
+        "ok": true,
+        "exitCode": 0,
+        "errorCode": null,
+        "coldMs": 1445.13,
+        "warmMedianMs": 782.85,
+        "warmMs": [
+          782.85,
+          816.27,
+          764.24,
+          796.09,
+          782.58
+        ]
+      },
+      "baseline": {
+        "ok": true,
+        "exitCode": 0,
+        "medianMs": 792.57,
+        "ms": [
+          754.59,
+          784.13,
+          799.71,
+          792.57,
+          793.71
+        ]
+      }
+    },
+    {
+      "id": "W3-override-17-mad",
+      "title": "scidata_run chunksize=17 + outlierMethod=mad vs clean on PyYAML-derived config",
+      "kind": "run",
+      "accuracy": {
+        "okMatch": true,
+        "exitCodeMatch": true,
+        "expectedOutcomeMatch": null,
+        "summaryMatch": true,
+        "cleanedMatch": true,
+        "match": true
+      },
+      "plugin": {
+        "version": "0.4.0",
+        "ok": true,
+        "exitCode": 0,
+        "errorCode": null,
+        "coldMs": 2196.35,
+        "warmMedianMs": 783.24,
+        "warmMs": [
+          827.03,
+          782.38,
+          783.24,
+          835.28,
+          758.4
+        ]
+      },
+      "baseline": {
+        "ok": true,
+        "exitCode": 0,
+        "medianMs": 784.83,
+        "ms": [
+          746.84,
+          798.78,
+          738.68,
+          786.68,
+          784.83
+        ]
+      }
+    },
+    {
+      "id": "W4-override-9-zscore",
+      "title": "scidata_run chunksize=9 + outlierMethod=zscore vs clean on PyYAML-derived config",
+      "kind": "run",
+      "accuracy": {
+        "okMatch": true,
+        "exitCodeMatch": true,
+        "expectedOutcomeMatch": null,
+        "summaryMatch": true,
+        "cleanedMatch": true,
+        "match": true
+      },
+      "plugin": {
+        "version": "0.4.0",
+        "ok": true,
+        "exitCode": 0,
+        "errorCode": null,
+        "coldMs": 1453.98,
+        "warmMedianMs": 777.67,
+        "warmMs": [
+          771.75,
+          806.42,
+          777.67,
+          841.45,
+          774.33
+        ]
+      },
+      "baseline": {
+        "ok": true,
+        "exitCode": 0,
+        "medianMs": 800.32,
+        "ms": [
+          810.98,
+          768.57,
+          797.54,
+          800.32,
+          816.63
+        ]
+      }
+    },
+    {
+      "id": "W5-override-5-percentile",
+      "title": "scidata_run chunksize=5 + outlierMethod=percentile vs clean on PyYAML-derived config",
+      "kind": "run",
+      "accuracy": {
+        "okMatch": true,
+        "exitCodeMatch": true,
+        "expectedOutcomeMatch": null,
+        "summaryMatch": true,
+        "cleanedMatch": true,
+        "match": true
+      },
+      "plugin": {
+        "version": "0.4.0",
+        "ok": true,
+        "exitCode": 0,
+        "errorCode": null,
+        "coldMs": 1432.13,
+        "warmMedianMs": 806.67,
+        "warmMs": [
+          795.43,
+          807.49,
+          852.05,
+          790.65,
+          806.67
+        ]
+      },
+      "baseline": {
+        "ok": true,
+        "exitCode": 0,
+        "medianMs": 798.96,
+        "ms": [
+          798.96,
+          824.54,
+          765.52,
+          834.99,
+          744.28
+        ]
+      }
+    },
+    {
+      "id": "W6-large-synthetic",
+      "title": "scidata_run configs/large.yaml (4000 rows, 2 value columns, mad) vs clean --config configs/large.yaml",
+      "kind": "run",
+      "accuracy": {
+        "okMatch": true,
+        "exitCodeMatch": true,
+        "expectedOutcomeMatch": null,
+        "summaryMatch": true,
+        "cleanedMatch": true,
+        "match": true
+      },
+      "plugin": {
+        "version": "0.4.0",
+        "ok": true,
+        "exitCode": 0,
+        "errorCode": null,
+        "coldMs": 1431.42,
+        "warmMedianMs": 813.45,
+        "warmMs": [
+          817.52,
+          813.45,
+          803.64,
+          814.6,
+          764.27
+        ]
+      },
+      "baseline": {
+        "ok": true,
+        "exitCode": 0,
+        "medianMs": 803.74,
+        "ms": [
+          783.31,
+          808.9,
+          782.16,
+          822.73,
+          803.74
+        ]
+      }
+    },
+    {
+      "id": "W7-validate-ok",
+      "title": "scidata_validate configs/demo.yaml vs validate --config configs/demo.yaml",
+      "kind": "validate",
+      "accuracy": {
+        "okMatch": true,
+        "exitCodeMatch": true,
+        "expectedOutcomeMatch": true,
+        "summaryMatch": true,
+        "cleanedMatch": true,
+        "match": true
+      },
+      "plugin": {
+        "version": "0.4.0",
+        "ok": true,
+        "exitCode": 0,
+        "errorCode": null,
+        "coldMs": 647.8,
+        "warmMedianMs": 639.72,
+        "warmMs": [
+          633.19,
+          639.72,
+          624.02,
+          668.92,
+          657.29
+        ]
+      },
+      "baseline": {
+        "ok": true,
+        "exitCode": 0,
+        "medianMs": 639.88,
+        "ms": [
+          639.88,
+          636.48,
+          664.53,
+          608.46,
+          671.56
+        ]
+      }
+    },
+    {
+      "id": "W8-validate-schema-fail",
+      "title": "scidata_validate (schema failure) vs validate --config configs/validate-fail-schema.yaml",
+      "kind": "validate",
+      "accuracy": {
+        "okMatch": true,
+        "exitCodeMatch": true,
+        "expectedOutcomeMatch": true,
+        "summaryMatch": true,
+        "cleanedMatch": true,
+        "match": true
+      },
+      "plugin": {
+        "version": "0.4.0",
+        "ok": false,
+        "exitCode": 1,
+        "errorCode": "VALIDATION_FAILED",
+        "coldMs": 637.01,
+        "warmMedianMs": 646.53,
+        "warmMs": [
+          625.37,
+          645.49,
+          650.29,
+          665.46,
+          646.53
+        ]
+      },
+      "baseline": {
+        "ok": false,
+        "exitCode": 1,
+        "medianMs": 628.87,
+        "ms": [
+          628.87,
+          625.58,
+          679.94,
+          604.68,
+          660.25
+        ]
+      }
+    },
+    {
+      "id": "W9-validate-quality-fail",
+      "title": "scidata_validate (quality failure) vs validate --config configs/validate-fail-quality.yaml",
+      "kind": "validate",
+      "accuracy": {
+        "okMatch": true,
+        "exitCodeMatch": true,
+        "expectedOutcomeMatch": true,
+        "summaryMatch": true,
+        "cleanedMatch": true,
+        "match": true
+      },
+      "plugin": {
+        "version": "0.4.0",
+        "ok": false,
+        "exitCode": 1,
+        "errorCode": "VALIDATION_FAILED",
+        "coldMs": 625.52,
+        "warmMedianMs": 631.05,
+        "warmMs": [
+          622.61,
+          621.61,
+          631.05,
+          641.22,
+          657.4
+        ]
+      },
+      "baseline": {
+        "ok": false,
+        "exitCode": 1,
+        "medianMs": 631.4,
+        "ms": [
+          643.44,
+          603.98,
+          657.54,
+          631.4,
+          621.66
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "schema": "scidata-interaction/v1",
+  "generatedAt": "2026-12-23T03:14:30.405Z",
+  "environment": {
+    "browser": "Chrome headless CDP (1440x1080, detail inline open; header entry separately 20.3 ms)",
+    "node": "v22.23.2",
+    "os": "Windows"
+  },
+  "runs": 5,
+  "before": {
+    "version": "0.3.0",
+    "openMs": 8,
+    "domNodes": 335,
+    "runs": 7,
+    "note": "0.3.0 modal opened from button.dsh-sd-toggle on plugin detail page (7 runs, median)"
+  },
+  "after": {
+    "version": "0.4.0",
+    "openMs": 23.2,
+    "domNodes": 476,
+    "headerEntryOpenMs": 20.3,
+    "filterSwitchMs": 16.7,
+    "dragMoveMs": 13.8,
+    "resizeMoveMs": 6.1,
+    "runs": 5,
+    "note": "0.4.0 floating dashboard opened from button.dsh-sd-open on plugin detail page (5 runs, median); header entry open measured separately; filter/drag/resize are real pointer/CDP interactions; final frozen UAT sample"
+  }
+}

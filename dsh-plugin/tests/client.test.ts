@@ -53,7 +53,7 @@ interface MountOptions {
 
 const UI_SCHEMA = 'scidata-feedback/v1'
 const DEFAULT_REPOSITORY = 'wwweeerrr123/scidata-pipeline'
-const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.3.0' }
+const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.4.0' }
 
 let loaded: LoadedModule
 let container: HTMLDivElement
@@ -78,11 +78,13 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  window.localStorage.clear()
   container = document.createElement('div')
   document.body.append(container)
 })
 
 afterEach(async () => {
+  React.act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
   await React.act(async () => { root?.unmount() })
   container.remove()
   vi.restoreAllMocks()
@@ -104,7 +106,6 @@ function createPlugin() {
 function mountDock(execute = vi.fn(), options: MountOptions = {}) {
   const disposers: Array<() => void> = []
   const locales: Record<string, { zh: Record<string, string>; en: Record<string, string> }> = {}
-  let registration: SlotRegistration | undefined
   const registrations = new Map<string, SlotRegistration>()
   const ctx: FakeContext = {
     locale: {
@@ -122,8 +123,8 @@ function mountDock(execute = vi.fn(), options: MountOptions = {}) {
     sessions: { create: options.createSession ?? vi.fn().mockResolvedValue('session-created') },
     slots: {
       inject: vi.fn((name: string, callback: () => SlotRegistration) => {
-        registration = callback()
-        registrations.set(name, registration)
+        const registered = callback()
+        registrations.set(name, registered)
         return vi.fn()
       }),
       register: vi.fn((meta: SlotRegistration['meta'], component: SlotRegistration['component']) => ({ meta, component })),
@@ -132,9 +133,10 @@ function mountDock(execute = vi.fn(), options: MountOptions = {}) {
   }
   const plugin = createPlugin()
   plugin.apply(ctx)
-  if (!registration) throw new Error('dock was not registered')
+  const feedbackRegistration = registrations.get('plugins.detail.actions')
+  if (!feedbackRegistration) throw new Error('dock was not registered')
   const t = ctx.locale.bind.mock.results[0]?.value as (key: string) => string
-  const injected = registration.meta.inject()
+  const injected = feedbackRegistration.meta.inject()
   // Channel discovery is an optional enhancement. Tests that are not about
   // discovery use an inert loader so the remote execute call count stays clear.
   const infoLoader = options.infoLoader === undefined
@@ -150,11 +152,11 @@ function mountDock(execute = vi.fn(), options: MountOptions = {}) {
   }
   root = createRoot(container)
   React.act(() => {
-    root.render(React.createElement(registration!.component, props))
+    root.render(React.createElement(feedbackRegistration.component, props))
   })
   lastProps = { ...props }
-  lastComponent = registration.component
-  return { ctx, registration, registrations, injected, props, execute, disposers, locales, t, createSession: ctx.sessions.create, infoLoader }
+  lastComponent = feedbackRegistration.component
+  return { ctx, registration: feedbackRegistration, registrations, injected, props, execute, disposers, locales, t, createSession: ctx.sessions.create, infoLoader }
 }
 
 let lastProps: Record<string, unknown> = {}
@@ -276,7 +278,7 @@ describe('client.js feedback UI', () => {
   it('renders the entry only for its own bundle, row or item and stays silent elsewhere', async () => {
     const cases: Array<[Record<string, unknown> | undefined, boolean]> = [
       [undefined, true],
-      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.3.0' } }, true],
+      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.4.0' } }, true],
       [{ kind: 'bundle', pkg: { name: 'other-plugin', version: '1.0.0' } }, false],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'scidata', moduleName: 'dsh-scidata-plugin' } }, true],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'mobile', moduleName: 'dsh-mobile-plugin' } }, false],
@@ -563,7 +565,7 @@ describe('client.js feedback UI', () => {
     expect(body).toContain('It would help to export a summary as CSV.')
     expect(body).toContain('**Feedback ID:** fb-github')
     expect(body).toContain('**Category:** idea')
-    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.3.0')
+    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.4.0')
     expect(body).toContain('**Contact:** reviewer@example.test')
     expect(url.searchParams.get('labels')).toBe('feedback,dsh-plugin')
     expect(link.textContent).toBe(link.href)
@@ -786,62 +788,103 @@ describe('client.js feedback UI', () => {
 })
 
 describe('client.js data dashboard', () => {
-  it('registers the detail section and keeps feedback next to the switch with the dashboard toggle after it', () => {
+  async function resetRoot() {
+    await React.act(async () => { root?.unmount() })
+    container.innerHTML = ''
+    root = createRoot(container)
+  }
+
+  function renderSlots(mounted: ReturnType<typeof mountDock>, names: string[], extraProps: Record<string, unknown> = {}) {
+    const components = names.map((name) => {
+      const registration = mounted.registrations.get(name)
+      if (!registration) throw new Error(`slot not registered: ${name}`)
+      return registration.component
+    })
+    React.act(() => {
+      root.render(React.createElement(React.Fragment, null,
+        ...components.map((Component, index) => React.createElement(Component, { key: names[index], t: mounted.t, ...extraProps }))
+      ))
+    })
+  }
+
+  function pointer(type: string, x: number, y: number, extra: Record<string, unknown> = {}) {
+    return new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ...extra })
+  }
+
+  it('registers official header/overlay slots, keeps feedback alone next to the switch, and drops the old detail action', () => {
     const mounted = mountDock()
     const section = mounted.registrations.get('plugins.detail.section')
     expect(section?.meta.name).toBe('plugins.detail.section')
     expect(section?.meta.id).toBe('scidata-dashboard')
+    expect(section?.meta.order).toBe(10)
+    const header = mounted.registrations.get('conversation.session.header.utilities')
+    expect(header?.meta.id).toBe('scidata-dashboard-entry')
+    expect(header?.meta.order).toBe(10)
+    const overlay = mounted.registrations.get('shell.overlay')
+    expect(overlay?.meta.id).toBe('scidata-dashboard-overlay')
     expect(mounted.ctx.slots.inject).toHaveBeenCalledWith('plugins.detail.section', expect.any(Function))
+    expect(mounted.ctx.slots.inject).toHaveBeenCalledWith('plugins.detail.actions', expect.any(Function))
+    expect(mounted.ctx.slots.inject).toHaveBeenCalledWith('conversation.session.header.utilities', expect.any(Function))
+    expect(mounted.ctx.slots.inject).toHaveBeenCalledWith('shell.overlay', expect.any(Function))
     expect(mounted.registration.meta.name).toBe('plugins.detail.actions')
     const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('.dsh-sf-root > button'))
-    expect(buttons).toHaveLength(2)
+    expect(buttons).toHaveLength(1)
     expect(buttons[0].className).toBe('dsh-sf-toggle')
-    expect(buttons[1].className).toBe('dsh-sd-toggle')
-    expect(buttons[1].getAttribute('aria-controls')).toBe('dsh-scidata-dashboard-panel')
-    expect(buttons[0].compareDocumentPosition(buttons[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(container.querySelector('button.dsh-sd-toggle')).toBeNull()
   })
 
-  it('opens the complete dashboard dialog and closes via backdrop, Escape and the close button', () => {
+  it('opens from the session header entry into a non-modal draggable window and restores focus on close', async () => {
     const mounted = mountDock()
-    const toggle = find<HTMLButtonElement>('button.dsh-sd-toggle')
-    click(toggle)
+    await resetRoot()
+    renderSlots(mounted, ['conversation.session.header.utilities', 'shell.overlay'])
+    const entry = find<HTMLButtonElement>('button.dsh-sd-entry')
+    expect(entry.getAttribute('aria-expanded')).toBe('false')
+    expect(entry.getAttribute('aria-label')).toContain('数据面板')
+    expect(entry.textContent).toContain('数据面板')
+    click(entry)
+    expect(entry.getAttribute('aria-expanded')).toBe('true')
     const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
     expect(dialog.getAttribute('role')).toBe('dialog')
-    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    expect(dialog.getAttribute('aria-modal')).toBe('false')
+    expect(dialog.className).toContain('mode-float')
+    expect(document.activeElement).toBe(dialog)
     expect(find('#dsh-sd-title').textContent).toContain('数据质量与运行总览')
     expect(dialog.querySelectorAll('.dsh-sd-kpi')).toHaveLength(4)
-    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(6)
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(7)
+    expect(dialog.querySelectorAll('.dsh-sd-filter')).toHaveLength(6)
     expect(dialog.querySelectorAll('.dsh-sd-fp').length).toBeGreaterThanOrEqual(3)
     expect(dialog.querySelectorAll('.dsh-sd-drift-row').length).toBeGreaterThanOrEqual(6)
     expect(dialog.querySelectorAll('.dsh-sd-table tbody tr').length).toBe(4)
+    expect(dialog.querySelectorAll('.dsh-sd-copy').length).toBeGreaterThanOrEqual(3)
+    expect(dialog.querySelector('[data-card="audit"]')).not.toBeNull()
+    expect(dialog.textContent).toContain('只读')
     expect(dialog.textContent).toContain('58.1%')
     expect(dialog.textContent).toContain('0.938')
     expect(dialog.textContent).toContain('100%')
     expect(dialog.textContent).toContain('results-0.3.0.json')
-    click(find('.dsh-sd-backdrop'))
+    expect(dialog.querySelectorAll('.dsh-sd-resize')).toHaveLength(8)
+    click(find('button.dsh-sd-close'))
     expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
-    expect(document.activeElement).toBe(toggle)
-    click(toggle)
+    expect(entry.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(entry)
+    click(entry)
     React.act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
-    expect(document.activeElement).toBe(toggle)
-    click(toggle)
+    expect(document.activeElement).toBe(entry)
+    click(entry)
     click(find('button.dsh-sd-close'))
-    expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
-    expect(document.activeElement).toBe(toggle)
-    expect(mounted.locales.scidataFeedback.zh.dashboardButton).toBe('数据面板 / Dashboard')
-    expect(mounted.locales.scidataFeedback.en.dashboardButton).toBe('Dashboard / 数据面板')
+    expect(mounted.locales.scidataFeedback.zh.dashboardEntry).toBe('数据面板')
+    expect(mounted.locales.scidataFeedback.en.dashboardEntry).toBe('Dashboard')
   })
 
-  it('renders the detail section summary only for its own subject and opens the modal from it', async () => {
+  it('shows the detail summary only for its own subject and opens the same global overlay from it', async () => {
     const mounted = mountDock()
     const section = mounted.registrations.get('plugins.detail.section')
-    if (!section) throw new Error('dashboard section was not registered')
-    await React.act(async () => { root.unmount() })
-    container.innerHTML = ''
-    root = createRoot(container)
+    const overlay = mounted.registrations.get('shell.overlay')
+    if (!section || !overlay) throw new Error('dashboard slots were not registered')
+    await resetRoot()
     React.act(() => {
       root.render(React.createElement(section.component, {
         t: mounted.t,
@@ -853,24 +896,224 @@ describe('client.js data dashboard', () => {
     container.innerHTML = ''
     root = createRoot(container)
     React.act(() => {
-      root.render(React.createElement(section.component, { t: mounted.t }))
+      root.render(React.createElement(React.Fragment, null,
+        React.createElement(section.component, { t: mounted.t }),
+        React.createElement(overlay.component, { t: mounted.t })
+      ))
     })
     const openButton = find<HTMLButtonElement>('button.dsh-sd-open')
     expect(container.querySelectorAll('.dsh-sd-mini')).toHaveLength(4)
-    expect(find('.dsh-sd-section').textContent).toContain('0.3.0')
+    expect(find('.dsh-sd-section').textContent).toContain('0.4.0')
+    expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
     click(openButton)
-    expect(find('section#dsh-scidata-dashboard-panel')).not.toBeNull()
+    expect(find('section#dsh-scidata-dashboard-panel').className).toContain('mode-float')
+    expect(openButton.getAttribute('aria-expanded')).toBe('true')
     click(find('button.dsh-sd-close'))
     expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
     expect(document.activeElement).toBe(openButton)
   })
 
+  it('filters cards via toolbar chips, KPI shortcuts and arrow keys without losing the read-only audit cards', async () => {
+    const mounted = mountDock()
+    await resetRoot()
+    renderSlots(mounted, ['conversation.session.header.utilities', 'shell.overlay'])
+    click(find('button.dsh-sd-entry'))
+    const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+    const qualityFilter = find<HTMLButtonElement>('button.dsh-sd-filter[data-filter="quality"]')
+    expect(qualityFilter.getAttribute('aria-pressed')).toBe('false')
+    click(qualityFilter)
+    expect(qualityFilter.getAttribute('aria-pressed')).toBe('true')
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(2)
+    expect(dialog.querySelector('[data-card="quality"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-card="benchmark"]')).not.toBeNull()
+    const kpiMissing = find<HTMLButtonElement>('.dsh-sd-kpi-missing')
+    expect(kpiMissing.getAttribute('aria-pressed')).toBe('true')
+    click(kpiMissing)
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(7)
+    expect(kpiMissing.getAttribute('aria-pressed')).toBe('false')
+    const allFilter = find<HTMLButtonElement>('button.dsh-sd-filter[data-filter="all"]')
+    allFilter.focus()
+    React.act(() => {
+      allFilter.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(find('button.dsh-sd-filter[data-filter="cleaning"]'))
+    expect(find('button.dsh-sd-filter[data-filter="cleaning"]').getAttribute('aria-pressed')).toBe('true')
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(1)
+    expect(dialog.querySelector('[data-card="cleaning"]')).not.toBeNull()
+    click(find('button.dsh-sd-filter[data-filter="repro"]'))
+    expect(dialog.querySelector('[data-card="fingerprint"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-card="audit"]')).not.toBeNull()
+    click(find('button.dsh-sd-close'))
+  })
+
+  it('drags, snaps to dock edges, docks via controls, resizes and restores via dock buttons', async () => {
+    const mounted = mountDock()
+    await resetRoot()
+    renderSlots(mounted, ['conversation.session.header.utilities', 'shell.overlay'])
+    click(find('button.dsh-sd-entry'))
+    const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+    const dragBar = find('.dsh-sd-drag')
+    const startLeft = parseInt(dialog.style.left, 10)
+    const startTop = parseInt(dialog.style.top, 10)
+    const startWidth = parseInt(dialog.style.width, 10)
+    const startHeight = parseInt(dialog.style.height, 10)
+    React.act(() => { dragBar.dispatchEvent(pointer('pointerdown', 200, 80)) })
+    React.act(() => { window.dispatchEvent(pointer('pointermove', 220, 100)) })
+    expect(dialog.className).toContain('is-dragging')
+    expect(parseInt(dialog.style.left, 10)).toBe(startLeft + 20)
+    expect(parseInt(dialog.style.top, 10)).toBe(startTop + 20)
+    React.act(() => { window.dispatchEvent(pointer('pointermove', 12, 100)) })
+    expect(find('.dsh-sd-dock-hint').className).toContain('is-left')
+    React.act(() => { window.dispatchEvent(pointer('pointerup', 12, 100)) })
+    expect(dialog.className).toContain('mode-left')
+    expect(container.querySelector('.dsh-sd-dock-hint')).toBeNull()
+    click(find('button.dsh-sd-dockbtn[aria-label="浮窗"]'))
+    expect(dialog.className).toContain('mode-float')
+    click(find('button.dsh-sd-dockbtn[aria-label="右侧停靠"]'))
+    expect(dialog.className).toContain('mode-right')
+    click(find('button.dsh-sd-dockbtn[aria-label="底部停靠"]'))
+    expect(dialog.className).toContain('mode-bottom')
+    click(find('button.dsh-sd-dockbtn[aria-label="浮窗"]'))
+    expect(dialog.className).toContain('mode-float')
+    const handle = find('.dsh-sd-resize.is-se')
+    React.act(() => { handle.dispatchEvent(pointer('pointerdown', 500, 400)) })
+    React.act(() => { window.dispatchEvent(pointer('pointermove', 580, 460)) })
+    React.act(() => { window.dispatchEvent(pointer('pointerup', 580, 460)) })
+    expect(parseInt(dialog.style.width, 10)).toBe(Math.min(startWidth + 80, window.innerWidth - 8 - parseInt(dialog.style.left, 10)))
+    expect(parseInt(dialog.style.height, 10)).toBe(Math.min(startHeight + 60, window.innerHeight - 8 - parseInt(dialog.style.top, 10)))
+    expect(handle).not.toBeNull()
+  })
+
+  it('maximizes and restores via button, double click and keyboard, collapses, zooms and persists preferences', async () => {
+    const mounted = mountDock()
+    await resetRoot()
+    renderSlots(mounted, ['conversation.session.header.utilities', 'shell.overlay'])
+    click(find('button.dsh-sd-entry'))
+    let dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+    const maxButton = () => find<HTMLButtonElement>('button.dsh-sd-winbtn[aria-label="最大化"]')
+    click(maxButton())
+    expect(dialog.className).toContain('mode-max')
+    click(find('button.dsh-sd-winbtn[aria-label="还原"]'))
+    expect(dialog.className).toContain('mode-float')
+    React.act(() => { find('.dsh-sd-drag').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) })
+    expect(dialog.className).toContain('mode-max')
+    React.act(() => { dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', altKey: true, bubbles: true, cancelable: true })) })
+    expect(dialog.className).toContain('mode-float')
+    click(find('button.dsh-sd-winbtn[aria-label="折叠"]'))
+    expect(dialog.className).toContain('is-collapsed')
+    expect(dialog.querySelector('.dsh-sd-body')).toBeNull()
+    expect(dialog.querySelector('.dsh-sd-toolbar')).toBeNull()
+    click(find('button.dsh-sd-winbtn[aria-label="展开"]'))
+    expect(dialog.querySelector('.dsh-sd-body')).not.toBeNull()
+    click(find('button[aria-label="放大面板内容"]'))
+    expect(find('button.dsh-sd-zoom-value').textContent).toBe('110%')
+    click(find('button.dsh-sd-zoom-value'))
+    expect(find('button.dsh-sd-zoom-value').textContent).toBe('100%')
+    expect((dialog.querySelector('.dsh-sd-content') as HTMLElement).style.zoom).toBe('1')
+    click(find('button.dsh-sd-filter[data-filter="drift"]'))
+    click(find('button[aria-label="放大面板内容"]'))
+    const saved = JSON.parse(window.localStorage.getItem('dsh.scidata.dashboard.v1') || '{}')
+    expect(saved.filter).toBe('drift')
+    expect(saved.zoom).toBe(1.1)
+    click(find('button.dsh-sd-close'))
+    await resetRoot()
+    renderSlots(mounted, ['conversation.session.header.utilities', 'shell.overlay'])
+    click(find('button.dsh-sd-entry'))
+    dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+    expect(find('button.dsh-sd-zoom-value').textContent).toBe('110%')
+    expect(find('button.dsh-sd-filter[data-filter="drift"]').getAttribute('aria-pressed')).toBe('true')
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(1)
+    click(find('button.dsh-sd-close'))
+  })
+
+  it('shows tooltips, traps Tab focus, copies fingerprints and supports keyboard zoom/collapse shortcuts', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    const mounted = mountDock()
+    await resetRoot()
+    renderSlots(mounted, ['conversation.session.header.utilities', 'shell.overlay'])
+    click(find('button.dsh-sd-entry'))
+    const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+    const copyButton = find<HTMLButtonElement>('button.dsh-sd-copy')
+    React.act(() => {
+      copyButton.dispatchEvent(new MouseEvent('pointerover', { bubbles: true, clientX: 100, clientY: 100 }))
+    })
+    const tooltip = find('.dsh-sd-tooltip')
+    expect(tooltip.getAttribute('role')).toBe('tooltip')
+    expect(tooltip.textContent?.length).toBeGreaterThan(8)
+    React.act(() => {
+      copyButton.dispatchEvent(new MouseEvent('pointerout', { bubbles: true }))
+    })
+    expect(container.querySelector('.dsh-sd-tooltip')).toBeNull()
+    await React.act(async () => {
+      copyButton.click()
+      await Promise.resolve()
+    })
+    expect(writeText).toHaveBeenCalledTimes(1)
+    expect(find('button.dsh-sd-copy').textContent).toBe('已复制')
+    const firstFocusable = dialog.querySelector<HTMLButtonElement>('.dsh-sd-zoom button')!
+    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex="0"]'))
+    const lastFocusable = focusable[focusable.length - 1]
+    expect(lastFocusable.getAttribute('tabindex')).toBe('0')
+    lastFocusable.focus()
+    React.act(() => {
+      lastFocusable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(firstFocusable)
+    expect(firstFocusable.getAttribute('aria-label')).toBe('缩小面板内容')
+    React.act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: '+', altKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(find('button.dsh-sd-zoom-value').textContent).toBe('110%')
+    React.act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: '0', altKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(find('button.dsh-sd-zoom-value').textContent).toBe('100%')
+    React.act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', altKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(dialog.className).toContain('is-collapsed')
+    React.act(() => {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', altKey: true, bubbles: true, cancelable: true }))
+    })
+    expect(dialog.className).not.toContain('is-collapsed')
+    click(find('button.dsh-sd-close'))
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+  })
+
+  it('forces a full-screen layout on narrow mobile viewports without resize handles', async () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true })
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true })
+    try {
+      const mounted = mountDock()
+      await resetRoot()
+      renderSlots(mounted, ['conversation.session.header.utilities', 'shell.overlay'])
+      const entry = find<HTMLButtonElement>('button.dsh-sd-entry')
+      click(entry)
+      const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+      expect(dialog.className).toContain('mode-max')
+      expect(dialog.style.left).toBe('')
+      expect(dialog.querySelectorAll('.dsh-sd-resize')).toHaveLength(0)
+      expect(dialog.querySelector('button.dsh-sd-winbtn[aria-label="最大化"]')).toBeNull()
+      expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(7)
+      click(find('button.dsh-sd-close'))
+      expect(document.activeElement).toBe(entry)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true })
+      Object.defineProperty(window, 'innerHeight', { value: originalHeight, configurable: true })
+    }
+  })
+
   it('embeds synced benchmark data and styles the dashboard exclusively with host theme tokens', () => {
     const source = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
     expect(source).toContain('BEGIN GENERATED DASHBOARD DATA')
-    expect(source).toContain('bench/results-0.3.0.json')
+    expect(source).toContain('bench/results-0.4.0.json')
     expect(source).toContain('bench/quality/results-0.3.0.json')
     expect(source).toContain('--dsw-alias-state-success-primary')
+    expect(source).toContain('@media (max-width: 720px)')
+    expect(source).toContain('@media (pointer: coarse)')
     expect(source).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(source).not.toMatch(/\brgba?\s*\(/)
     expect(source).not.toMatch(/\bhsla?\s*\(/)
