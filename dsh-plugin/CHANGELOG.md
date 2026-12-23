@@ -2,7 +2,9 @@
 
 本文件记录 `dsh-scidata-plugin` 的变化；格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。SciData-Pipeline 的 Python 核心版本与其独立维护，本插件的优化不会改变 Python 清洗口径。
 
-## [0.4.0] - 2026-12-23
+## [0.3.1] - 2026-12-23
+
+> **版本更正**：本条目对应的交互面板此前在 PR #50 中误标为 `0.4.0`；它从未发布到 npm，也没有创建 `v0.4.0` tag。现通过普通提交把代码、文档、测试、界面和基准文件名统一回正为 `0.3.1`，不改写既有 Git 历史。
 
 交互式只读数据面板与审计版本。Python 核心保持 `v1.0.3`（`v1.0.3` tag 指向 `3e3a37ae14c029c9887e78569cd2a9b1ed0d3b3c` 未动），四个工具参数/输出、反馈三渠道与详情页开关旁入口保持兼容；面板仍为只读复述/审计/验证/可视化层，不改数据、无黑盒/LLM 推断。按 1.5 天延迟约定本轮不发布 npm/社区，只合并 main 并准备发布交接。
 
@@ -10,20 +12,20 @@
 
 - **会话顶部入口（官方扩展点）**：`conversation.session.header.utilities`（`@deepseek-ai/dsh-client-ui-conversation`，`package.json` 的 `dsh.client.inject` 已加入该包）挂载 `DashboardEntryButton`（“数据面板 / Dashboard”，`aria-controls`/`aria-expanded`）；实测位于“会话面板”按钮同一行右侧、`对话/轨迹` tabs 正上方。DSH 0.3.0-rc.4 的 tabs 行只接受 `conversation.view` 视图，不能直接注入工具按钮，且当前 tabs 只有“对话/轨迹”（无“上下文”），因此采用最接近的官方 header 扩展点，不修改宿主 DOM。
 - **可交互完整面板**（`shell.overlay` 根作用域）：`DashboardWindow` 支持拖拽移动、拖到左/右/底部边缘吸附停靠、工具栏停靠切换（浮窗/左侧/右侧/底部）、8 向 resize、最大化/还原（按钮/双击标题栏/Alt+M）、折叠/展开（Alt+C）、内容缩放 90%–120%（Alt+±/0）、卡片筛选（全部/清洗/质量/漂移/性能/审计 + KPI 快捷筛选 + 方向键）、tooltip、Tab 焦点环、Esc 关闭并恢复入口焦点、`localStorage`（`dsh.scidata.dashboard.v1`）持久化位置/模式/恢复状态/缩放/折叠/筛选；移动端（≤720px）强制全屏、隐藏 resize/停靠/缩放控件，且不把移动端尺寸写回桌面窗口；仅使用 DSH 主题 token、`color-mix`、`currentColor`，支持 reduced-motion。
-- **只读审计卡**：`scripts/audit.mjs`（`--write` / `--check`）生成 `bench/audit-0.4.0.json`，核对 9 个真实输入文件（0.3.0 质量评测、contract-demo、validation-demo、demo-run-manifest、0.4.0 结果/加载/交互基准、version.ts、package.json）的 SHA-256；面板 Audit 卡展示逐项校验、哈希前缀、只读声明与复制指纹（`navigator.clipboard` + `execCommand` fallback）。`bench/package-stats-0.4.0.json` 不参与自引用哈希。
-- **评测与基准**：`bench/results-0.4.0.json`（9/9 插件 vs CLI 一致，插件热调用均值 740.79 ms vs CLI 739.92 ms，冷启动 1225.41 ms）、`bench/results-load-0.4.0.json`（7 runs：0.3.0→0.4.0 import 41.38→42.04 ms，create 3.24→3.21 ms，堆增量 2,989,320→2,984,280 B，RSS 增量 7,110,656→7,204,864 B）、`bench/interaction-0.4.0.json`（0.3.0 modal 8.0 ms/335 节点；0.4.0 浮窗 23.2 ms/476 节点、顶部入口 20.3 ms、筛选 16.7 ms、拖动 13.8 ms、resize 6.1 ms；如实记录新增交互带来的开销）、`bench/dashboard-data-0.4.0.json`。
+- **只读审计卡**：`scripts/audit.mjs`（`--write` / `--check`）生成 `bench/audit-0.3.1.json`，核对 9 个真实输入文件（0.3.0 质量评测、contract-demo、validation-demo、demo-run-manifest、0.3.1 结果/加载/交互基准、version.ts、package.json）的 SHA-256；面板 Audit 卡展示逐项校验、哈希前缀、只读声明与复制指纹（`navigator.clipboard` + `execCommand` fallback）。`bench/package-stats-0.3.1.json` 不参与自引用哈希。
+- **评测与基准**：`bench/results-0.3.1.json`（9/9 插件 vs CLI 一致，插件热调用均值 740.79 ms vs CLI 739.92 ms，冷启动 1225.41 ms）、`bench/results-load-0.3.1.json`（7 runs：0.3.0→0.3.1 import 41.38→42.04 ms，create 3.24→3.21 ms，堆增量 2,989,320→2,984,280 B，RSS 增量 7,110,656→7,204,864 B）、`bench/interaction-0.3.1.json`（0.3.0 modal 8.0 ms/335 节点；0.3.1 浮窗 23.2 ms/476 节点、顶部入口 20.3 ms、筛选 16.7 ms、拖动 13.8 ms、resize 6.1 ms；如实记录新增交互带来的开销）、`bench/dashboard-data-0.3.1.json`。
 
 ### Changed
 
-- 插件版本 `0.3.0` → `0.4.0`：`package.json`、`src/version.ts`、`locale/zh.json`、`locale/en.json`、`README.md`（根与插件）、`BENCHMARKS.md`、`screenshots.json`、CHANGELOG 与截图资产（`screenshot-9/10/11/12`，移除 0.3.0 的 `screenshot-10-plugin-030.png`）；`package.json` description/keywords 补充 `interactive`/`dockable`，`scripts.audit` 新增。
-- `scripts/sync-dashboard.mjs` 升级到 0.4.0 输入/输出：读取 interaction/audit/package-stats，生成含 7 张卡（清洗/质量/漂移/性能/明细/运行指纹/只读审计）的面板数据；仍可 `--check` 校验；tarball/client/截图字节按 KiB 取整避免自引用振荡。
+- 插件版本 `0.3.0` → `0.3.1`：`package.json`、`src/version.ts`、`locale/zh.json`、`locale/en.json`、`README.md`（根与插件）、`BENCHMARKS.md`、`screenshots.json`、CHANGELOG 与截图资产（`screenshot-9/10/11/12`，移除 0.3.0 的 `screenshot-10-plugin-030.png`）；`package.json` description/keywords 补充 `interactive`/`dockable`，`scripts.audit` 新增。
+- `scripts/sync-dashboard.mjs` 升级到 0.3.1 输入/输出：读取 interaction/audit/package-stats，生成含 7 张卡（清洗/质量/漂移/性能/明细/运行指纹/只读审计）的面板数据；仍可 `--check` 校验；tarball/client/截图字节按 KiB 取整避免自引用振荡。
 - 面板详情页内联摘要（`plugins.detail.section`）与“打开完整面板”按钮保留，旧 `.dsh-sd-toggle` 面板按钮移除；反馈按钮仍仅在插件详情页开关旁渲染（`plugins.detail.actions`），`shell.overlay` 只渲染数据面板窗口，不污染反馈入口。
-- 文档说明：`README.md` 记录 0.4.0 入口/交互/只读审计/真实基准与 UAT；发布状态仍为“npm/社区延迟 1.5 天、本轮未发布”，npm 最新已发布为 0.2.8。
+- 文档说明：`README.md` 记录 0.3.1 入口/交互/只读审计/真实基准与 UAT；发布状态仍为“npm/社区延迟 1.5 天、本轮未发布”，npm 最新已发布为 0.2.8。
 
 ### Tests
 
-- TS 用例 205 → **210**（5 个文件）：`client.test.ts` 36 例（dashboard 9 例覆盖 header/overlay 注册、入口打开与焦点恢复、详情摘要、筛选/KPI/方向键、拖动吸附停靠/resize、最大化/折叠/缩放/持久化、tooltip/Tab 焦点环/复制/快捷键、移动端全屏、无字面量颜色与同步数据）；`feedback.test.ts`、`framework.test.ts` 版本断言更新为 0.4.0（保留 0.3.0 历史结果文件名）。
-- 打包：`dist/dsh-scidata-plugin-0.4.0.tgz` 24 个文件、tarball 约 2.06 MB（约 1.97 MiB，精确字节见 `bench/package-stats-0.4.0.json`）、解包约 2.41 MB（PNG 12 张 2,012,607 B、`lib/index.js` 92,202 B、`client.js` 160,903 B；相对 0.3.0 的增量主要是新增真实截图 +635,551 B 与 client +57,131 B，核心 `lib/index.js` 与运行时依赖未变）；
+- TS 用例 205 → **210**（5 个文件）：`client.test.ts` 36 例（dashboard 9 例覆盖 header/overlay 注册、入口打开与焦点恢复、详情摘要、筛选/KPI/方向键、拖动吸附停靠/resize、最大化/折叠/缩放/持久化、tooltip/Tab 焦点环/复制/快捷键、移动端全屏、无字面量颜色与同步数据）；`feedback.test.ts`、`framework.test.ts` 版本断言更新为 0.3.1（保留 0.3.0 历史结果文件名）。
+- 打包：`dist/dsh-scidata-plugin-0.3.1.tgz` 24 个文件、tarball 约 2.06 MB（约 1.97 MiB，精确字节见 `bench/package-stats-0.3.1.json`）、解包约 2.41 MB（PNG 12 张 2,012,607 B、`lib/index.js` 92,202 B、`client.js` 160,903 B；相对 0.3.0 的增量主要是新增真实截图 +635,551 B 与 client +57,131 B，核心 `lib/index.js` 与运行时依赖未变）；
 - Python 核心回归 `unittest discover` **87/87** 通过（未改动 Python 源码）；`pnpm run check`、`pnpm run audit`、`sync-dashboard --check` 通过；真实 DSH Web UAT 通过（详见 README 验证记录）。
 
 ## [0.3.0] - 2026-12-22

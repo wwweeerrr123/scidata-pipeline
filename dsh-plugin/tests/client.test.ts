@@ -53,7 +53,7 @@ interface MountOptions {
 
 const UI_SCHEMA = 'scidata-feedback/v1'
 const DEFAULT_REPOSITORY = 'wwweeerrr123/scidata-pipeline'
-const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.4.0' }
+const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.3.1' }
 
 let loaded: LoadedModule
 let container: HTMLDivElement
@@ -278,7 +278,7 @@ describe('client.js feedback UI', () => {
   it('renders the entry only for its own bundle, row or item and stays silent elsewhere', async () => {
     const cases: Array<[Record<string, unknown> | undefined, boolean]> = [
       [undefined, true],
-      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.4.0' } }, true],
+      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.3.1' } }, true],
       [{ kind: 'bundle', pkg: { name: 'other-plugin', version: '1.0.0' } }, false],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'scidata', moduleName: 'dsh-scidata-plugin' } }, true],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'mobile', moduleName: 'dsh-mobile-plugin' } }, false],
@@ -565,7 +565,7 @@ describe('client.js feedback UI', () => {
     expect(body).toContain('It would help to export a summary as CSV.')
     expect(body).toContain('**Feedback ID:** fb-github')
     expect(body).toContain('**Category:** idea')
-    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.4.0')
+    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.3.1')
     expect(body).toContain('**Contact:** reviewer@example.test')
     expect(url.searchParams.get('labels')).toBe('feedback,dsh-plugin')
     expect(link.textContent).toBe(link.href)
@@ -903,7 +903,7 @@ describe('client.js data dashboard', () => {
     })
     const openButton = find<HTMLButtonElement>('button.dsh-sd-open')
     expect(container.querySelectorAll('.dsh-sd-mini')).toHaveLength(4)
-    expect(find('.dsh-sd-section').textContent).toContain('0.4.0')
+    expect(find('.dsh-sd-section').textContent).toContain('0.3.1')
     expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
     click(openButton)
     expect(find('section#dsh-scidata-dashboard-panel').className).toContain('mode-float')
@@ -1109,7 +1109,7 @@ describe('client.js data dashboard', () => {
   it('embeds synced benchmark data and styles the dashboard exclusively with host theme tokens', () => {
     const source = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
     expect(source).toContain('BEGIN GENERATED DASHBOARD DATA')
-    expect(source).toContain('bench/results-0.4.0.json')
+    expect(source).toContain('bench/results-0.3.1.json')
     expect(source).toContain('bench/quality/results-0.3.0.json')
     expect(source).toContain('--dsw-alias-state-success-primary')
     expect(source).toContain('@media (max-width: 720px)')

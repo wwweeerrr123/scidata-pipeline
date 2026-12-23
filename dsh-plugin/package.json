@@ -1,6 +1,6 @@
 {
   "name": "dsh-scidata-plugin",
-  "version": "0.4.0",
+  "version": "0.3.1",
   "description": "Run SciData-Pipeline from DSH: clean simulation/experiment CSV logs, validate config plus schema/distribution drift gates against a profile contract, submit real in-app feedback through a prefilled GitHub issue (default) or a local inbox / webhook, and inspect a lightweight, draggable/dockable read-only dashboard opened from the conversation header with cleaning, quality, drift, latency/memory/bundle, interaction and runtime audit cards.",
   "license": "MIT",
   "author": {

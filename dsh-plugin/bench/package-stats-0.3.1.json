@@ -1,5 +1,5 @@
 {
- "tarball": "dist\\dsh-scidata-plugin-0.4.0.tgz",
+ "tarball": "dist\\dsh-scidata-plugin-0.3.1.tgz",
  "tarball_bytes": 2063064,
  "files": 24,
  "uncompressed_bytes": 2413918,
@@ -9,7 +9,7 @@
    "bytes": 287631
   },
   {
-   "path": "package/assets/screenshot-10-plugin-040.png",
+   "path": "package/assets/screenshot-10-plugin-031.png",
    "bytes": 255009
   },
   {

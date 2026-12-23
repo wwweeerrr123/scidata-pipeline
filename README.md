@@ -88,12 +88,12 @@ scidata quality-bench --rows 1200 --seed 20261222 --json
 
 ## DSH 插件（可选适配层）
 
-`dsh-plugin/`（插件版本 `0.4.0`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加一个有真实后端的应用内反馈入口与本地数据面板；不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。`0.3.0` 在 0.2.8 可扩展注册式框架（esbuild 单文件产物）之上接入 P0 数据契约/漂移门禁/质量评测，并新增轻量卡片式数据面板。
+`dsh-plugin/`（插件版本 `0.3.1`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加一个有真实后端的应用内反馈入口与本地数据面板；不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。`0.3.0` 在 0.2.8 可扩展注册式框架（esbuild 单文件产物）之上接入 P0 数据契约/漂移门禁/质量评测，并新增轻量卡片式数据面板。
 
 - 插件包名 `dsh-scidata-plugin`，提供 `scidata_demo`、`scidata_run`、`scidata_validate`、`scidata_feedback` 四个工具，参数使用 DSH 的 `ParameterSchemaSpec`，输出为统一的严格 JSON 对象并渲染为文本块；插件配置经 Standard Schema `Config` 严格校验（顶层 `projectRoot`、`pythonPath`、`timeoutMs`、`maxOutputBytes` 与 `feedback` 嵌套对象，拒绝未知键），并带 `locale/en.json`、`locale/zh.json`、`icon.svg` 展示元数据。
-- **0.4.0 交互式只读数据面板与审计（当前版本，npm/社区发布延迟 1.5 天）**：
+- **0.3.1 交互式只读数据面板与审计（当前版本，npm/社区发布延迟 1.5 天）**：
   - 入口移到会话顶部标签栏附近（官方 `conversation.session.header.utilities` 扩展点，紧邻“会话面板”按钮、位于“对话/轨迹”tabs 上方；DSH 0.3.0-rc.4 的 tabs 行只接受视图 tab、不能直接注入工具按钮，且当前仅有“对话/轨迹”无“上下文”tab）；窗口支持拖动/停靠/8 向缩放/最大化还原/折叠/90%–120% 缩放/卡片筛选/tooltip/键盘与焦点恢复/移动端全屏/浅色主题，并新增 9 个真实产物 SHA-256 的只读审计卡；仍为只读复述层，不改数据、无黑盒/LLM 推断。
-  - 真实基准：9/9 插件 vs CLI 一致；插件热调用 740.79 ms vs CLI 739.92 ms（+0.87 ms），冷启动 1225.41 ms；0.3.0→0.4.0 import 41.38→42.04 ms、堆增量 2.989→2.984 MB、RSS 增量 7.111→7.205 MB；浏览器交互 0.3.0 modal 8.0 ms/335 节点 → 0.4.0 浮窗 23.2 ms/476 节点（顶部入口 20.3 ms，筛选 16.7 ms、拖动 13.8 ms、resize 6.1 ms），负向开销如实记录；TS 210/210、Python 87/87。
+  - 真实基准：9/9 插件 vs CLI 一致；插件热调用 740.79 ms vs CLI 739.92 ms（+0.87 ms），冷启动 1225.41 ms；0.3.0→0.3.1 import 41.38→42.04 ms、堆增量 2.989→2.984 MB、RSS 增量 7.111→7.205 MB；浏览器交互 0.3.0 modal 8.0 ms/335 节点 → 0.3.1 浮窗 23.2 ms/476 节点（顶部入口 20.3 ms，筛选 16.7 ms、拖动 13.8 ms、resize 6.1 ms），负向开销如实记录；TS 210/210、Python 87/87。
 - **0.3.0 P0 与数据面板（历史版本，2026-12-22）**：
   - `scidata_validate` 新增 `baselinePath`，把 `scidata profile` 生成的 `contract.yaml` 交给 Python 做 schema/分布漂移检查与质量门禁；越界、空白、缺失或目录路径在 spawn 前拒绝（`INVALID_BASELINE` / `PATH_OUTSIDE_ROOT` / `BASELINE_NOT_FOUND`），PLUGIN 只包装 CLI，不改 Python 核心（仍 `v1.0.3`，`v1.0.3` tag 未动）。
   - 真实质量评测（`bench/quality/results-0.3.0.json`，seed 20261222）：1200 行缺失场景注入 239 个缺失格，填充完整率 100.0%、填充 MAE 4.836 / RMSE 5.659；1200 行异常场景注入 60 个离群点，检测准确率 99.42%、F1 0.9381、精确率 1.0、召回率 88.33%、修复 MAE 25.58；1200 行 × 10 列漂移场景 5 列漂移，准确率/F1 100%、FPR 0%；整体准确率 85.85%，核心 vs CLI 5/5、插件 vs CLI 5/5 一致。
@@ -106,13 +106,13 @@ scidata quality-bench --rows 1200 --seed 20261222 --json
 - `v1.0.3` 没有 `run` 子命令：`scidata_run` 会先尝试 `run`，再回退到现有 `clean --config`；`validate` 在 CLI 不可用时只做显式标记的存在性检查，不等价于完整校验，内部 traceback 不会被误报为数据校验失败；`demo` 的 Python 包不可用时回退到 `src/run_batch.py --config`。参数覆盖用 `yaml` 解析并编辑临时派生配置（支持文档结束标记、其后注释与 flow 根映射），不改源配置。
 - 路径安全：`workdir` / `configPath` 经词法 + realpath 校验，必须位于 `projectRoot` 内；YAML 内容里引用的输入/输出路径仍由 Python 按其原有规则解析，插件不提供 Python 沙箱，详见 [dsh-plugin/README.md](dsh-plugin/README.md)。
 
-![0.4.0 交互式只读数据面板：可拖动/停靠窗口、清洗/质量/漂移/性能/只读审计卡（真实 DSH UAT 截图合成，白底）](dsh-plugin/assets/screenshot-9-dashboard.png)
+![0.3.1 交互式只读数据面板：可拖动/停靠窗口、清洗/质量/漂移/性能/只读审计卡（真实 DSH UAT 截图合成，白底）](dsh-plugin/assets/screenshot-9-dashboard.png)
 
-![0.4.0 会话顶部标签栏附近的数据面板入口与插件详情页开关旁反馈按钮](dsh-plugin/assets/screenshot-10-plugin-040.png)
+![0.3.1 会话顶部标签栏附近的数据面板入口与插件详情页开关旁反馈按钮](dsh-plugin/assets/screenshot-10-plugin-031.png)
 
-![0.4.0 交互状态：左侧停靠、最大化、筛选与 tooltip](dsh-plugin/assets/screenshot-11-dashboard-interactions.png)
+![0.3.1 交互状态：左侧停靠、最大化、筛选与 tooltip](dsh-plugin/assets/screenshot-11-dashboard-interactions.png)
 
-![0.4.0 移动端与浅色主题适配](dsh-plugin/assets/screenshot-12-dashboard-mobile-light.png)
+![0.3.1 移动端与浅色主题适配](dsh-plugin/assets/screenshot-12-dashboard-mobile-light.png)
 
 ```bash
 # 构建与测试（在 dsh-plugin 目录）
@@ -126,7 +126,7 @@ dsh plugin --profile <你的profile> add <dsh-plugin 的绝对或相对路径>
 dsh --profile <你的profile> --patch ./dsh-plugin/cordis.patch.yml
 ```
 
-DSH Desktop 可在 **Plugins → Add plugin** 选择本地的 `dsh-plugin` 目录安装启用，安装后在“插件”页点进 SciData Pipeline，页头的启用开关右边应看到“反馈意见 / Feedback”按钮与数据面板入口按钮。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验已包含客户端 `client.js`；`0.2.4`–`0.2.8` 已发布到 npm，`0.3.0` 与 `0.4.0` 按 1.5 天延迟约定尚未发布（最新 npm 以 `npm view dsh-scidata-plugin` 为准；构建由 `node scripts/build.mjs` 生成单文件 `lib/index.js`；评测数据与复现命令见 [dsh-plugin/BENCHMARKS.md](dsh-plugin/BENCHMARKS.md)），详见 `dsh-plugin/CHANGELOG.md`。
+DSH Desktop 可在 **Plugins → Add plugin** 选择本地的 `dsh-plugin` 目录安装启用，安装后在“插件”页点进 SciData Pipeline，页头的启用开关右边应看到“反馈意见 / Feedback”按钮与数据面板入口按钮。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验已包含客户端 `client.js`；`0.2.4`–`0.2.8` 已发布到 npm，`0.3.0` 与 `0.3.1` 按 1.5 天延迟约定尚未发布（最新 npm 以 `npm view dsh-scidata-plugin` 为准；构建由 `node scripts/build.mjs` 生成单文件 `lib/index.js`；评测数据与复现命令见 [dsh-plugin/BENCHMARKS.md](dsh-plugin/BENCHMARKS.md)），详见 `dsh-plugin/CHANGELOG.md`。
 
 ## 真实输出（本机 Windows 11 / Python 3.13 / pandas 2.3.3 实跑）
 

@@ -6,15 +6,15 @@
 //   bench/quality/contract-demo.yaml      profile(demo) contract
 //   bench/quality/validation-demo.json    validate --baseline result
 //   bench/quality/demo-run-manifest.json  manifest with deterministic fingerprint
-//   bench/results-0.4.0.json              plugin vs CLI benchmark
-//   bench/results-load-0.4.0.json         0.3.0 vs 0.4.0 load/memory comparison
-//   bench/package-stats-0.4.0.json        pnpm pack tarball stats (passed via --stats or default)
+//   bench/results-0.3.1.json              plugin vs CLI benchmark
+//   bench/results-load-0.3.1.json         0.3.0 vs 0.3.1 load/memory comparison
+//   bench/package-stats-0.3.1.json        pnpm pack tarball stats (passed via --stats or default)
 //   bench/package-stats-0.3.0.json        previous tarball stats (measured from 0.3.0 tarball)
-//   bench/interaction-0.4.0.json          0.3.0 vs 0.4.0 real browser interaction benchmark
-//   bench/audit-0.4.0.json                SHA-256 audit manifest (scripts/audit.mjs)
+//   bench/interaction-0.3.1.json          0.3.0 vs 0.3.1 real browser interaction benchmark
+//   bench/audit-0.3.1.json                SHA-256 audit manifest (scripts/audit.mjs)
 //
 // Usage:
-//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.4.0.json] [--check]
+//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.3.1.json] [--check]
 
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -28,7 +28,7 @@ const REPO_DIR = resolve(PLUGIN_DIR, '..')
 const args = process.argv.slice(2)
 const checkOnly = args.includes('--check')
 const statsIdx = args.indexOf('--stats')
-const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.4.0.json')
+const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.3.1.json')
 
 function readText(path) {
   return readFileSync(path, 'utf8')
@@ -54,10 +54,10 @@ const pkg = readJson(resolve(PLUGIN_DIR, 'package.json'))
 const quality = readJson(resolve(REPO_DIR, 'bench/quality/results-0.3.0.json'))
 const validation = readJson(resolve(REPO_DIR, 'bench/quality/validation-demo.json'))
 const manifest = readJson(resolve(REPO_DIR, 'bench/quality/demo-run-manifest.json'))
-const bench = readJson(resolve(PLUGIN_DIR, 'bench/results-0.4.0.json'))
-const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.4.0.json'))
-const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.4.0.json'))
-const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.4.0.json'))
+const bench = readJson(resolve(PLUGIN_DIR, 'bench/results-0.3.1.json'))
+const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.3.1.json'))
+const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.1.json'))
+const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.3.1.json'))
 const stats = readJson(statsPath)
 const prevStats = readJson(resolve(PLUGIN_DIR, 'bench/package-stats-0.3.0.json'))
 const contractSha = sha256File(resolve(REPO_DIR, 'bench/quality/contract-demo.yaml'))
@@ -327,7 +327,7 @@ const generated = {
     {
       label: '版本矩阵 · Versions',
       value: `Python 核心 ${coreVersion} · 插件 ${pkg.version}`,
-      hint: 'v1.0.3 tag 未改动；P0 CLI 向后兼容 · 0.4.0 只读交互面板',
+      hint: 'v1.0.3 tag 未改动；P0 CLI 向后兼容 · 0.3.1 只读交互面板',
     },
     {
       label: '采样环境 · Runtime',
@@ -349,7 +349,7 @@ const generated = {
       verified: file.verified !== false,
     })),
   },
-  provenance: '真实执行：bench/quality/results-0.3.0.json · bench/results-0.4.0.json · bench/results-load-0.4.0.json · bench/interaction-0.4.0.json · bench/audit-0.4.0.json',
+  provenance: '真实执行：bench/quality/results-0.3.0.json · bench/results-0.3.1.json · bench/results-load-0.3.1.json · bench/interaction-0.3.1.json · bench/audit-0.3.1.json',
 }
 
 const clientPath = resolve(PLUGIN_DIR, 'client.js')
@@ -375,7 +375,7 @@ if (checkOnly) {
   console.log(`synced dashboard data into client.js (${updated.length} chars)`)
 }
 writeFileSync(
-  resolve(PLUGIN_DIR, 'bench/dashboard-data-0.4.0.json'),
+  resolve(PLUGIN_DIR, 'bench/dashboard-data-0.3.1.json'),
   `${JSON.stringify(generated, null, 2)}\n`,
 )
-console.log(`wrote bench/dashboard-data-0.4.0.json (gates=${generated.gates.overall}, kpis=${generated.kpis.map(k => k.display).join(' / ')})`)
+console.log(`wrote bench/dashboard-data-0.3.1.json (gates=${generated.gates.overall}, kpis=${generated.kpis.map(k => k.display).join(' / ')})`)
