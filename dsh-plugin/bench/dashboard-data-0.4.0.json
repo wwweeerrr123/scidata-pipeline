@@ -1,0 +1,402 @@
+{
+  "pluginVersion": "0.4.0",
+  "pythonVersion": "1.0.3",
+  "generatedAt": "2026-12-23T03:14:30Z",
+  "gates": {
+    "schema": "OK",
+    "quality": "OK",
+    "drift": "OK",
+    "overall": "PASS"
+  },
+  "kpis": [
+    {
+      "key": "missing",
+      "label": "缺失修复准确率",
+      "sub": "Missing accuracy",
+      "value": 0.581301,
+      "display": "58.1%",
+      "hint": "1σ 容差 · MAE 4.84"
+    },
+    {
+      "key": "outlier",
+      "label": "异常检测 F1",
+      "sub": "Outlier F1",
+      "value": 0.938053,
+      "display": "0.938",
+      "hint": "P 1.000 · R 0.883"
+    },
+    {
+      "key": "drift",
+      "label": "漂移检测 F1",
+      "sub": "Drift F1",
+      "value": 1,
+      "display": "100%",
+      "hint": "5 / 10 列漂移 · FPR 0%"
+    },
+    {
+      "key": "consistency",
+      "label": "插件 / CLI 一致率",
+      "sub": "Consistency",
+      "value": 1,
+      "display": "5 / 5",
+      "hint": "核心 5/5 · 基准 9/9"
+    }
+  ],
+  "cleaning": {
+    "rowsIn": 1200,
+    "rowsOut": 1200,
+    "dropped": 0,
+    "filled": 246,
+    "clipped": 53,
+    "fillStrategy": "median",
+    "outlierMethod": "iqr",
+    "note": "缺失场景填充 246 · 异常场景截断 53（各 1200 行）",
+    "columns": [
+      {
+        "name": "value",
+        "missingBefore": 151,
+        "missingAfter": 0,
+        "clipped": 53,
+        "low": 73.2085,
+        "high": 127.6199
+      },
+      {
+        "name": "cost_ms",
+        "missingBefore": 95,
+        "missingAfter": 0,
+        "clipped": 0,
+        "low": null,
+        "high": null
+      }
+    ]
+  },
+  "quality": {
+    "overall": 0.858489,
+    "missing": {
+      "accuracy": 0.581301,
+      "mae": 4.83597,
+      "rmse": 5.658954,
+      "completeness": 1
+    },
+    "outlier": {
+      "accuracy": 0.994167,
+      "f1": 0.938053,
+      "precision": 1,
+      "recall": 0.883333,
+      "repairAccuracy": 0.683333,
+      "repairMae": 25.58065,
+      "repairRmse": 26.296162
+    },
+    "drift": {
+      "accuracy": 1,
+      "f1": 1,
+      "precision": 1,
+      "recall": 1,
+      "fpr": 0,
+      "meanPsiDrifted": 0.792604,
+      "meanPsiStable": 0
+    },
+    "rows": [
+      {
+        "id": "Q1",
+        "scenario": "缺失注入 · Missing",
+        "injected": "246 格 / 239 行",
+        "accuracy": 0.581301,
+        "f1": null,
+        "error": "MAE 4.84 · RMSE 5.66",
+        "consistency": "5 / 5"
+      },
+      {
+        "id": "Q2",
+        "scenario": "异常注入 · Outlier",
+        "injected": "60 点",
+        "accuracy": 0.994167,
+        "f1": 0.938053,
+        "error": "MAE 25.58 · RMSE 26.30",
+        "consistency": "5 / 5"
+      },
+      {
+        "id": "Q3",
+        "scenario": "分布漂移 · Drift",
+        "injected": "5 / 10 列",
+        "accuracy": 1,
+        "f1": 1,
+        "error": "FPR 0.0% · PSI 0.79",
+        "consistency": "5 / 5"
+      },
+      {
+        "id": "Q4",
+        "scenario": "Schema 门禁 · Gates",
+        "injected": "缺列 / 新列 / 规则",
+        "accuracy": 1,
+        "f1": null,
+        "error": "缺列拒绝 · 新列告警",
+        "consistency": "3 / 3"
+      }
+    ]
+  },
+  "drift": {
+    "columns": [
+      {
+        "name": "x0",
+        "type": "numeric",
+        "psi": 2.525995,
+        "ks": 0.613333,
+        "status": "fail",
+        "drifted": true,
+        "reasons": [
+          "PSI 2.5260 >= 0.25",
+          "KS 0.6133 >= 0.25",
+          "JS 0.3629 >= 0.15"
+        ]
+      },
+      {
+        "name": "x1",
+        "type": "numeric",
+        "psi": 0.406606,
+        "ks": 0.151667,
+        "status": "fail",
+        "drifted": true,
+        "reasons": [
+          "PSI 0.4066 >= 0.25"
+        ]
+      },
+      {
+        "name": "x2",
+        "type": "numeric",
+        "psi": 0.217461,
+        "ks": 0.201667,
+        "status": "warn",
+        "drifted": true,
+        "reasons": []
+      },
+      {
+        "name": "x3",
+        "type": "numeric",
+        "psi": 0.020355,
+        "ks": 0.048291,
+        "status": "fail",
+        "drifted": true,
+        "reasons": [
+          "缺失率上升 0.2200 >= 0.1"
+        ]
+      },
+      {
+        "name": "x4",
+        "type": "numeric",
+        "psi": 0,
+        "ks": 0.000833,
+        "status": "ok",
+        "drifted": false,
+        "reasons": []
+      },
+      {
+        "name": "x5",
+        "type": "numeric",
+        "psi": 0,
+        "ks": 0.000833,
+        "status": "ok",
+        "drifted": false,
+        "reasons": []
+      },
+      {
+        "name": "x6",
+        "type": "numeric",
+        "psi": 0,
+        "ks": 0.000833,
+        "status": "ok",
+        "drifted": false,
+        "reasons": []
+      },
+      {
+        "name": "x7",
+        "type": "numeric",
+        "psi": 0,
+        "ks": 0.000833,
+        "status": "ok",
+        "drifted": false,
+        "reasons": []
+      },
+      {
+        "name": "cat0",
+        "type": "categorical",
+        "psi": 5.372519,
+        "ks": 0,
+        "status": "fail",
+        "drifted": true,
+        "reasons": [
+          "PSI 5.3725 >= 0.25",
+          "JS 0.2379 >= 0.15",
+          "未见类别比例 0.4000 >= 0.2"
+        ]
+      },
+      {
+        "name": "cat1",
+        "type": "categorical",
+        "psi": 0,
+        "ks": 0,
+        "status": "ok",
+        "drifted": false,
+        "reasons": []
+      }
+    ],
+    "drifted": 5,
+    "checked": 10,
+    "schemaOk": true
+  },
+  "performance": {
+    "benchmarkConsistency": {
+      "matched": 9,
+      "total": 9
+    },
+    "qualityConsistency": {
+      "matched": 5,
+      "total": 5
+    },
+    "coreCli": {
+      "matched": 5,
+      "total": 5
+    },
+    "latency": {
+      "pluginWarmMean": 740.79,
+      "pluginColdMean": 1225.41,
+      "baselineMean": 739.92,
+      "overheadMs": 0.87,
+      "overheadPct": 0.12
+    },
+    "load": {
+      "importMs": 42.04,
+      "createMs": 3.21,
+      "heapImportMB": 2.846,
+      "rssImportMB": 6.871
+    },
+    "loadPrevious": {
+      "version": "0.3.0",
+      "importMs": 41.38,
+      "heapImportMB": 2.851,
+      "rssImportMB": 6.781
+    },
+    "size": {
+      "tarballBytes": 2063360,
+      "previousTarballBytes": 1403721,
+      "previousVersion": "0.3.0",
+      "libBytes": 92202,
+      "clientBytes": 160903,
+      "files": 24,
+      "dependencies": 1,
+      "screenshotsBytes": 2012160
+    },
+    "interaction": {
+      "environment": "Chrome headless CDP (1440x1080, detail inline open; header entry separately 20.3 ms)",
+      "runs": 5,
+      "before": {
+        "version": "0.3.0",
+        "openMs": 8,
+        "domNodes": 335
+      },
+      "after": {
+        "version": "0.4.0",
+        "openMs": 23.2,
+        "domNodes": 476,
+        "filterSwitchMs": 16.7,
+        "dragMoveMs": 13.8,
+        "resizeMoveMs": 6.1
+      }
+    }
+  },
+  "fingerprints": [
+    {
+      "label": "运行指纹 · Manifest",
+      "value": "sha256:90222b224999358fb11519553074eef57ce820dbdacc1d072955849415738496",
+      "hint": "inputs + config + cleaning + version + commit（manifest.py）"
+    },
+    {
+      "label": "契约摘要 · Contract",
+      "value": "sha256:c00a9bc19c86ca6e7f8d388039daf53d03abbdbf01c32264ab4e859526383d04",
+      "hint": "profile(demo) → contract-demo.yaml · 30 行 / 4 列"
+    },
+    {
+      "label": "版本矩阵 · Versions",
+      "value": "Python 核心 1.0.3 · 插件 0.4.0",
+      "hint": "v1.0.3 tag 未改动；P0 CLI 向后兼容 · 0.4.0 只读交互面板"
+    },
+    {
+      "label": "采样环境 · Runtime",
+      "value": "Python 3.12.14 · Node v22.23.2",
+      "hint": "pandas 2.3.3 · seed 20261222 · 7 runs"
+    }
+  ],
+  "audit": {
+    "checked": 9,
+    "total": 9,
+    "algorithm": "sha256",
+    "generatedAt": "2026-12-23T03:14:30.517Z",
+    "note": "哈希在本地由 scripts/audit.mjs 核对；同一输入 + 配置 + 版本可复现同一运行指纹。审计只读，不修改数据。",
+    "files": [
+      {
+        "path": "bench/quality/results-0.3.0.json",
+        "label": "质量评测原始结果（0.3.0 冻结）",
+        "sha256": "e7ecf97889374f06ed24f1b34f820a82c33db1103068124cfd09efe6d9aef9d4",
+        "bytes": 11212,
+        "verified": true
+      },
+      {
+        "path": "bench/quality/contract-demo.yaml",
+        "label": "Profile 契约 contract-demo.yaml",
+        "sha256": "c00a9bc19c86ca6e7f8d388039daf53d03abbdbf01c32264ab4e859526383d04",
+        "bytes": 4546,
+        "verified": true
+      },
+      {
+        "path": "bench/quality/validation-demo.json",
+        "label": "validate --baseline 校验输出",
+        "sha256": "a284d5e5e04225fd50ba9d021751487cb88016aee9f44684a4bc244b35fc1301",
+        "bytes": 2097,
+        "verified": true
+      },
+      {
+        "path": "bench/quality/demo-run-manifest.json",
+        "label": "运行 manifest（确定性指纹）",
+        "sha256": "1895b66ed028bebed97940ea90a97515718dfc1cfba326954b01a5b729db865a",
+        "bytes": 2620,
+        "verified": true
+      },
+      {
+        "path": "bench/results-0.4.0.json",
+        "label": "插件 vs CLI 基准 0.4.0",
+        "sha256": "26888d38836e8e2a0d2259dbb8f69e9fee91edca516db24d1fd99d7de2427f14",
+        "bytes": 9125,
+        "verified": true
+      },
+      {
+        "path": "bench/results-load-0.4.0.json",
+        "label": "加载 / 内存对比 0.4.0",
+        "sha256": "f02e4ee8cb502c559d51a4c0168b6560ba4f67cd3429b3cbf6b7b191650d0447",
+        "bytes": 1226,
+        "verified": true
+      },
+      {
+        "path": "bench/interaction-0.4.0.json",
+        "label": "交互对比 0.3.0 → 0.4.0",
+        "sha256": "a722a29f94a51fa21f53b2898f0da8cbc3a92f7ce73bf34596e8215513ebcdf2",
+        "bytes": 897,
+        "verified": true
+      },
+      {
+        "path": "src/version.ts",
+        "label": "插件版本声明",
+        "sha256": "e3948dfe6fa9689840bd0e80e6227fc6ff7af3a5b3387a227c6aac1194e3444e",
+        "bytes": 478,
+        "verified": true
+      },
+      {
+        "path": "package.json",
+        "label": "插件 manifest 0.4.0",
+        "sha256": "d45b750b70aec6a423b3084870d51f859f538b75e077c61caa1faa53a1916786",
+        "bytes": 3686,
+        "verified": true
+      }
+    ]
+  },
+  "provenance": "真实执行：bench/quality/results-0.3.0.json · bench/results-0.4.0.json · bench/results-load-0.4.0.json · bench/interaction-0.4.0.json · bench/audit-0.4.0.json"
+}
