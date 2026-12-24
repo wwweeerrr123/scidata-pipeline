@@ -1,0 +1,51 @@
+{
+  "schema": "scidata-audit-parity/v1",
+  "generatedAt": "2026-12-24T06:12:08.638Z",
+  "pythonVersion": "1.0.4",
+  "pluginVersion": "0.3.3",
+  "snapshotSchema": "scidata-audit/v1",
+  "readonly": true,
+  "equal": true,
+  "fields": [
+    "available",
+    "cleaning",
+    "columns",
+    "contract",
+    "drift",
+    "fingerprint",
+    "gates",
+    "generatedAt",
+    "git",
+    "input",
+    "readonly",
+    "rows",
+    "runtime",
+    "schema",
+    "summary",
+    "tool",
+    "version"
+  ],
+  "sample": {
+    "rows": 30,
+    "filled": 1,
+    "clipped": 1,
+    "missingRate": 0.033333,
+    "gates": {
+      "schema": "OK",
+      "quality": "OK",
+      "drift": "OK",
+      "overall": "PASS"
+    },
+    "fingerprint": "sha256:7b69cf341dcd919f67d946832a4693c22a3317abd3fd7a4031f2dc6e5e8e1d6c",
+    "contract": "sha256:3ccad74c02cd5a16fe5a445bbb41740029bb37388dc6ca58a8315cc9ecab3a94",
+    "groups": {
+      "idColumns": [
+        "sim_id",
+        "step"
+      ],
+      "unique": {
+        "unique_sim_id": 10
+      }
+    }
+  }
+}

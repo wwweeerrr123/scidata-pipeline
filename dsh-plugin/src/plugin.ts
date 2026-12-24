@@ -203,7 +203,19 @@ export type {
   FeedbackFeatureOptions,
   FeedbackToolOutput,
 } from './feedback/tools.ts'
-export { PLUGIN_NAME, PLUGIN_VERSION, REPOSITORY_OWNER, REPOSITORY_NAME, REPOSITORY_SLUG, REPOSITORY_URL } from './version.ts'
+export { PLUGIN_NAME, PLUGIN_VERSION, PYTHON_CORE_VERSION, REPOSITORY_OWNER, REPOSITORY_NAME, REPOSITORY_SLUG, REPOSITORY_URL } from './version.ts'
+export {
+  AUDIT_DIR_ENV,
+  AUDIT_FILES,
+  AUDIT_SCHEMA,
+  auditArtifactExists,
+  auditGates,
+  buildAuditFromArtifacts,
+  createAuditCommand,
+  formatAuditText,
+  loadAuditSnapshot,
+} from './scidata/audit.ts'
+export type { AuditArtifacts, AuditCommandOptions, AuditSnapshot, AuditSnapshotOptions } from './scidata/audit.ts'
 export { Registry } from './core/registry.ts'
 export type { Disposer } from './core/registry.ts'
 export { createPluginRuntime, defineConfigSection, defineFeature } from './core/feature.ts'

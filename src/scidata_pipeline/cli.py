@@ -12,19 +12,19 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from . import __version__
+from .audit import format_audit_text, load_audit_files
 from .config import load_config
 from .console import ensure_utf8_streams, safe_print
-from .drift import validate_baseline
 from .io import read_table
 from .manifest import runtime_info
 from .pipeline import run as run_pipeline
-from .profile import build_contract, dump_contract, load_contract, write_contract
+from .profile import build_contract, dump_contract, write_contract
 from .quality_bench import format_quality_report, run_quality_bench
 from .registry import all_fill_methods, loaded_plugins, outlier_methods
-from .schema import validate_quality, validate_schema
+from .validation import build_validation_report as _build_validation_report
 
 DEMO_CONFIG_TEMPLATE = """\
 # 由 `scidata demo` 自动生成，指向内置样例数据
@@ -128,99 +128,6 @@ def cmd_profile(args: argparse.Namespace) -> int:
     return 0
 
 
-def _build_validation_report(
-    cfg: object,
-    frame: object,
-    baseline_path: Optional[str],
-    thresholds: Optional[dict] = None,
-    strict_new_columns: bool = False,
-) -> dict:
-    assert hasattr(cfg, "schema") and hasattr(cfg, "value_columns") and hasattr(cfg, "quality")
-    config_obj: Any = cfg
-    df: Any = frame
-    schema_report = validate_schema(
-        df,
-        required_columns=config_obj.schema.get("required", []) or [],
-        numeric_columns=config_obj.schema.get("numeric", []) or config_obj.value_columns,
-    )
-    schema_errors = list(schema_report["errors"])
-    schema_warnings = list(schema_report["warnings"])
-    schema_ok = bool(schema_report["ok"])
-    drift_report = None
-    baseline_obj = None
-    if baseline_path:
-        baseline_obj = load_contract(baseline_path)
-        baseline_result = validate_baseline(
-            df,
-            baseline_obj,
-            thresholds=thresholds,
-            strict_new_columns=strict_new_columns,
-        )
-        for error in baseline_result["schema"]["errors"]:
-            if error not in schema_errors:
-                schema_errors.append(error)
-        for warning in baseline_result["schema"]["warnings"]:
-            if warning not in schema_warnings:
-                schema_warnings.append(warning)
-        schema_ok = schema_ok and bool(baseline_result["schema"]["ok"])
-        drift_report = baseline_result
-
-    quality_report: Optional[dict] = None
-    quality_ok = True
-    if config_obj.quality:
-        quality_report = validate_quality(df, config_obj.quality)
-        quality_ok = bool(quality_report["ok"])
-
-    drift_ok = True if drift_report is None else bool(drift_report["drift"]["ok"])
-    overall = schema_ok and quality_ok and drift_ok
-    combined_errors = list(schema_errors)
-    combined_warnings = list(schema_warnings)
-    if drift_report is not None:
-        for column, item in drift_report["drift"]["columns"].items():
-            if item.get("status") == "fail":
-                for reason in item.get("reasons", []):
-                    combined_errors.append(f"{column}: {reason}")
-            elif item.get("status") == "warn":
-                combined_warnings.append(
-                    f"{column}: PSI={item.get('psi', 0.0)} KS={item.get('ks', 0.0)} "
-                    f"JS={item.get('js', 0.0)}"
-                )
-    if quality_report is not None and not quality_report["ok"]:
-        combined_errors.extend(quality_report.get("failures", []))
-
-    report: Dict[str, Any] = {
-        "ok": overall,
-        "rows": int(schema_report["rows"]),
-        "columns": list(schema_report["columns"]),
-        "schema": {"ok": schema_ok, "errors": schema_errors, "warnings": schema_warnings},
-        "quality": (
-            {
-                "ok": bool(quality_report["ok"]),
-                "failures": list(quality_report.get("failures", [])),
-                "details": quality_report.get("details", {}),
-            }
-            if quality_report is not None
-            else None
-        ),
-        "drift": (
-            {
-                "ok": drift_report["drift"]["ok"],
-                "status": drift_report["drift"]["status"],
-                "columns": drift_report["drift"]["columns"],
-                "summary": drift_report["drift"]["summary"],
-                "baseline": str(baseline_path),
-                "thresholds": drift_report["thresholds"],
-            }
-            if drift_report is not None
-            else None
-        ),
-        "baseline": str(baseline_path) if baseline_path else None,
-        "errors": combined_errors,
-        "warnings": combined_warnings,
-    }
-    return report
-
-
 def cmd_validate(args: argparse.Namespace) -> int:
     cfg = load_config(args.config)
     input_path = cfg.resolve(cfg.input, cfg.source_path)
@@ -275,6 +182,32 @@ def cmd_validate(args: argparse.Namespace) -> int:
                     f"JS={item.get('js', 0.0)}"
                 )
     return 0 if report["ok"] else 1
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    if not any((args.summary, args.manifest, args.validation)):
+        safe_print("[error] audit 需要至少一个 --summary / --manifest / --validation 文件", file=sys.stderr)
+        return 2
+    audit = load_audit_files(
+        summary_path=args.summary,
+        manifest_path=args.manifest,
+        validation_path=args.validation,
+        contract_path=args.contract,
+    )
+    output_path = getattr(args, "output", None)
+    if output_path:
+        Path(output_path).expanduser().write_text(
+            json.dumps(audit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    if getattr(args, "json", False):
+        print(json.dumps(audit, ensure_ascii=False, indent=2))
+    else:
+        print(format_audit_text(audit))
+        if output_path:
+            print(f"[audit] 只读审计快照已写出: {Path(output_path).expanduser()}")
+    if not audit.get("available"):
+        return 1
+    return 1 if audit["gates"]["overall"] == "FAIL" else 0
 
 
 def cmd_quality_bench(args: argparse.Namespace) -> int:
@@ -425,6 +358,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_profile.add_argument("--config", required=True)
     p_profile.add_argument("--output", default=None, help="输出 contract.yaml 路径；省略时打印到 stdout")
     p_profile.set_defaults(func=cmd_profile)
+
+    p_audit = sub.add_parser("audit", help="只读审计：把 summary / manifest / validate 产物整理成快照")
+    p_audit.add_argument("--summary", default=None, help="summary.json 路径")
+    p_audit.add_argument("--manifest", default=None, help="manifest.json 路径")
+    p_audit.add_argument("--validation", default=None, help="validate --json 输出的 JSON 路径")
+    p_audit.add_argument("--contract", default=None, help="contract.yaml 路径（只计算 SHA-256）")
+    p_audit.add_argument("--output", default=None, help="把审计快照写成 JSON 文件")
+    p_audit.add_argument("--json", action="store_true")
+    p_audit.set_defaults(func=cmd_audit)
 
     p_quality = sub.add_parser(
         "quality-bench",

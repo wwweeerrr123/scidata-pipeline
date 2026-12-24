@@ -8,7 +8,7 @@
 
 | 字段 | 内容 |
 | --- | --- |
-| `tool` / `version` | `scidata-pipeline` / `1.0.3` |
+| `tool` / `version` | `scidata-pipeline` / `1.0.4` |
 | `generated_at` | UTC 时间戳（ISO 8601） |
 | `inputs` | 每个输入文件的名字、字节数、**SHA256** |
 | `config` | 本次生效的配置快照（含默认值） |
@@ -46,7 +46,7 @@ python -c "import json,hashlib;m=json.load(open('examples/summary.json',encoding
 
 建议在方法或补充材料里写清四件事：
 
-1. 工具版本与 commit：`scidata-pipeline 1.0.3`，commit 见 `manifest.git.commit`
+1. 工具版本与 commit：`scidata-pipeline 1.0.4`，commit 见 `manifest.git.commit`
 2. 清洗口径：`fill_strategy`、`outlier_method`（或 `outlier_chain`）、对应系数
 3. 输入数据指纹：`manifest.inputs.<file>.sha256`
 4. 环境：`manifest.runtime`

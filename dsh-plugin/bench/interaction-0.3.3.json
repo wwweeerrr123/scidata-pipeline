@@ -1,0 +1,1038 @@
+{
+  "schema": "scidata-interaction/v2",
+  "generatedAt": "2026-12-24T07:04:43.820Z",
+  "environment": {
+    "browser": "Chrome headless CDP (software raster, --disable-gpu) — DeepSeek Harness 0.3.0-rc.5 web profile",
+    "host": "DeepSeek Harness 0.3.0-rc.5",
+    "viewport": [
+      1440,
+      1080
+    ],
+    "os": "Windows",
+    "isolatedHome": "tmp/interact-home-033 (tarball install of dsh-scidata-plugin 0.3.3)"
+  },
+  "methodology": {
+    "standard": "Fresh page per run; click the plugin-detail inline button; two requestAnimationFrame turns; 11 runs, first run is cold navigation and included in the median (also reported as openWarmMs). Same entry point and script as the 0.3.0 / 0.3.2 baselines. Main-thread task/style/layout durations are read from CDP Performance.getMetrics around each run.",
+    "nativeTab": "Click the native conversation.view tab from the conversation view; two requestAnimationFrame turns; 7-run median. Host conversation-to-trajectory switching measured with the same script.",
+    "interactions": "Real DSH 0.3.0-rc.5 UAT in an isolated DSH_HOME with no model calls. Filter: 7 all<->benchmark cycles. Drag/resize: synthetic pointer events, 7 cycles, median; drag measures the steady-state move of the gesture (a warm-up move creates the layer first); resize grows by 40x30 and restores. `ms` is the double-rAF frame time (quantised to ~16.7 ms frames in headless software raster); `taskMs` is CDP TaskDuration for the move, excluding the pointerup commit.",
+    "rendering": "Headless Chrome without GPU: paint runs on the main thread, so absolute values are slower than a GPU desktop browser. Cross-version comparisons use the same host/script."
+  },
+  "before": {
+    "version": "0.3.0",
+    "openMs": 8.3,
+    "domNodes": 335,
+    "runs": 7,
+    "runsRaw": [
+      {
+        "ms": 36.1,
+        "nodes": 335
+      },
+      {
+        "ms": 8.9,
+        "nodes": 335
+      },
+      {
+        "ms": 8.3,
+        "nodes": 335
+      },
+      {
+        "ms": 7.7,
+        "nodes": 335
+      },
+      {
+        "ms": 7.8,
+        "nodes": 335
+      },
+      {
+        "ms": 8.5,
+        "nodes": 335
+      },
+      {
+        "ms": 7.6,
+        "nodes": 335
+      }
+    ]
+  },
+  "previous": {
+    "version": "0.3.2",
+    "openMs": 8.4,
+    "domNodes": 132,
+    "runs": 7,
+    "runsRaw": [
+      {
+        "ms": 33.1,
+        "nodes": 132
+      },
+      {
+        "ms": 7.5,
+        "nodes": 132
+      },
+      {
+        "ms": 13.5,
+        "nodes": 132
+      },
+      {
+        "ms": 8.6,
+        "nodes": 132
+      },
+      {
+        "ms": 7,
+        "nodes": 132
+      },
+      {
+        "ms": 8.4,
+        "nodes": 132
+      },
+      {
+        "ms": 6.8,
+        "nodes": 132
+      }
+    ],
+    "nativeTabOpenMs": 22.4,
+    "nativeTabRunsRaw": [
+      {
+        "ms": 26.5,
+        "nodes": 132,
+        "compactCards": 7,
+        "expandedCards": 0,
+        "closed": true
+      },
+      {
+        "ms": 33.2,
+        "nodes": 132,
+        "compactCards": 7,
+        "expandedCards": 0,
+        "closed": true
+      },
+      {
+        "ms": 22.4,
+        "nodes": 132,
+        "compactCards": 7,
+        "expandedCards": 0,
+        "closed": true
+      },
+      {
+        "ms": 20.5,
+        "nodes": 132,
+        "compactCards": 7,
+        "expandedCards": 0,
+        "closed": true
+      },
+      {
+        "ms": 33.1,
+        "nodes": 132,
+        "compactCards": 7,
+        "expandedCards": 0,
+        "closed": true
+      },
+      {
+        "ms": 20.9,
+        "nodes": 132,
+        "compactCards": 7,
+        "expandedCards": 0,
+        "closed": true
+      },
+      {
+        "ms": 18.3,
+        "nodes": 132,
+        "compactCards": 7,
+        "expandedCards": 0,
+        "closed": true
+      }
+    ],
+    "hostConversationToTrajectoryMs": 162.5,
+    "hostTabRunsRaw": [
+      {
+        "ms": 199.5
+      },
+      {
+        "ms": 177.3
+      },
+      {
+        "ms": 134
+      },
+      {
+        "ms": 137
+      },
+      {
+        "ms": 162.5
+      }
+    ],
+    "filterSwitchMs": 30.7,
+    "filterRunsRaw": [
+      {
+        "ms": 32.2,
+        "nodes": 103,
+        "cards": [
+          "quality",
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "true"
+      },
+      {
+        "ms": 30.7,
+        "nodes": 103,
+        "cards": [
+          "quality",
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "true"
+      },
+      {
+        "ms": 32.2,
+        "nodes": 103,
+        "cards": [
+          "quality",
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "true"
+      },
+      {
+        "ms": 29.4,
+        "nodes": 103,
+        "cards": [
+          "quality",
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "true"
+      },
+      {
+        "ms": 6.2,
+        "nodes": 103,
+        "cards": [
+          "quality",
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "true"
+      },
+      {
+        "ms": 13.2,
+        "nodes": 103,
+        "cards": [
+          "quality",
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "true"
+      },
+      {
+        "ms": 33.2,
+        "nodes": 103,
+        "cards": [
+          "quality",
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "true"
+      }
+    ],
+    "filterDomNodes": 103,
+    "dragMoveMs": 8.7,
+    "resizeMoveMs": 10.9,
+    "resizeRunsRaw": [
+      {
+        "ms": 16.8,
+        "dw": 40,
+        "dh": 30,
+        "rect": [
+          143,
+          141,
+          1080,
+          770
+        ]
+      },
+      {
+        "ms": 15.8,
+        "dw": 40,
+        "dh": 30,
+        "rect": [
+          143,
+          141,
+          1080,
+          770
+        ]
+      },
+      {
+        "ms": 7.9,
+        "dw": 40,
+        "dh": 30,
+        "rect": [
+          143,
+          141,
+          1080,
+          770
+        ]
+      },
+      {
+        "ms": 4.9,
+        "dw": 40,
+        "dh": 30,
+        "rect": [
+          143,
+          141,
+          1080,
+          770
+        ]
+      },
+      {
+        "ms": 16.9,
+        "dw": 40,
+        "dh": 30,
+        "rect": [
+          143,
+          141,
+          1080,
+          770
+        ]
+      },
+      {
+        "ms": 10.9,
+        "dw": 40,
+        "dh": 30,
+        "rect": [
+          143,
+          141,
+          1080,
+          770
+        ]
+      },
+      {
+        "ms": 5.7,
+        "dw": 40,
+        "dh": 30,
+        "rect": [
+          143,
+          141,
+          1080,
+          770
+        ]
+      }
+    ],
+    "progressiveDisclosure": {
+      "initialNodes": 132,
+      "expanded": {
+        "nodes": 490,
+        "expandedCards": 7,
+        "driftRows": 10,
+        "tableRows": 4,
+        "fingerprints": 4,
+        "auditRows": 9
+      },
+      "restoredNodes": 132
+    }
+  },
+  "after": {
+    "version": "0.3.3",
+    "openMs": 16.5,
+    "domNodes": 316,
+    "runs": 11,
+    "runsRaw": [
+      {
+        "ms": 62.6,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 16.8,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 15.8,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 10,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 15.7,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 16.5,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 17.4,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 16.8,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 10.7,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 17.9,
+        "nodes": 316,
+        "expandedCards": 4
+      },
+      {
+        "ms": 10.7,
+        "nodes": 316,
+        "expandedCards": 4
+      }
+    ],
+    "openWarmMs": 16.15,
+    "openTaskMs": 14.97,
+    "openRunsTask": [
+      {
+        "taskMs": 67.26,
+        "styleMs": 4.37,
+        "layoutMs": 50.59
+      },
+      {
+        "taskMs": 14.81,
+        "styleMs": 2.78,
+        "layoutMs": 1.83
+      },
+      {
+        "taskMs": 14.75,
+        "styleMs": 3.12,
+        "layoutMs": 2.05
+      },
+      {
+        "taskMs": 14.05,
+        "styleMs": 3.17,
+        "layoutMs": 1.65
+      },
+      {
+        "taskMs": 14.52,
+        "styleMs": 3.29,
+        "layoutMs": 1.98
+      },
+      {
+        "taskMs": 15.31,
+        "styleMs": 3.1,
+        "layoutMs": 2.05
+      },
+      {
+        "taskMs": 17.38,
+        "styleMs": 3.97,
+        "layoutMs": 2.36
+      },
+      {
+        "taskMs": 13.38,
+        "styleMs": 2.81,
+        "layoutMs": 1.64
+      },
+      {
+        "taskMs": 16.49,
+        "styleMs": 3.44,
+        "layoutMs": 1.83
+      },
+      {
+        "taskMs": 15.59,
+        "styleMs": 3.28,
+        "layoutMs": 1.79
+      },
+      {
+        "taskMs": 14.97,
+        "styleMs": 3.21,
+        "layoutMs": 2.05
+      }
+    ],
+    "nativeTabOpenMs": 22.5,
+    "nativeTabRunsRaw": [
+      {
+        "ms": 31.9,
+        "nodes": 316,
+        "expandedCards": 4,
+        "compactCards": 3,
+        "hasLaunchPage": false
+      },
+      {
+        "ms": 22.5,
+        "nodes": 316,
+        "expandedCards": 4,
+        "compactCards": 3,
+        "hasLaunchPage": false
+      },
+      {
+        "ms": 18.6,
+        "nodes": 316,
+        "expandedCards": 4,
+        "compactCards": 3,
+        "hasLaunchPage": false
+      },
+      {
+        "ms": 26.4,
+        "nodes": 316,
+        "expandedCards": 4,
+        "compactCards": 3,
+        "hasLaunchPage": false
+      },
+      {
+        "ms": 19.2,
+        "nodes": 316,
+        "expandedCards": 4,
+        "compactCards": 3,
+        "hasLaunchPage": false
+      },
+      {
+        "ms": 18.1,
+        "nodes": 316,
+        "expandedCards": 4,
+        "compactCards": 3,
+        "hasLaunchPage": false
+      },
+      {
+        "ms": 33.5,
+        "nodes": 316,
+        "expandedCards": 4,
+        "compactCards": 3,
+        "hasLaunchPage": false
+      }
+    ],
+    "hostConversationToTrajectoryMs": 131.4,
+    "hostTabRunsRaw": [
+      {
+        "ms": 193.4
+      },
+      {
+        "ms": 130.6
+      },
+      {
+        "ms": 129.9
+      },
+      {
+        "ms": 131.4
+      },
+      {
+        "ms": 135.6
+      }
+    ],
+    "filterSwitchMs": 31,
+    "filterRunsRaw": [
+      {
+        "ms": 31.7,
+        "nodes": 267,
+        "cards": [
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "false",
+        "benchExpanded": true
+      },
+      {
+        "ms": 18.1,
+        "nodes": 267,
+        "cards": [
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "false",
+        "benchExpanded": true
+      },
+      {
+        "ms": 32,
+        "nodes": 267,
+        "cards": [
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "false",
+        "benchExpanded": true
+      },
+      {
+        "ms": 18.3,
+        "nodes": 267,
+        "cards": [
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "false",
+        "benchExpanded": true
+      },
+      {
+        "ms": 31,
+        "nodes": 267,
+        "cards": [
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "false",
+        "benchExpanded": true
+      },
+      {
+        "ms": 18.4,
+        "nodes": 267,
+        "cards": [
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "false",
+        "benchExpanded": true
+      },
+      {
+        "ms": 32,
+        "nodes": 267,
+        "cards": [
+          "benchmark"
+        ],
+        "pressed": "true",
+        "kpiPressed": "false",
+        "benchExpanded": true
+      }
+    ],
+    "filterDomNodes": 267,
+    "dragMoveMs": 31.8,
+    "dragTaskMs": 9.46,
+    "dragRunsRaw": [
+      {
+        "ms": 30.4,
+        "taskMs": 11.87,
+        "raf1": 14.2,
+        "raf2": 16.2,
+        "dx": -46,
+        "dy": 28
+      },
+      {
+        "ms": 33.2,
+        "taskMs": 11.51,
+        "raf1": 16.2,
+        "raf2": 17,
+        "dx": -46,
+        "dy": 28
+      },
+      {
+        "ms": 32.9,
+        "taskMs": 11.9,
+        "raf1": 16.2,
+        "raf2": 16.7,
+        "dx": -46,
+        "dy": 28
+      },
+      {
+        "ms": 29.5,
+        "taskMs": 8.73,
+        "raf1": 13.7,
+        "raf2": 15.8,
+        "dx": -46,
+        "dy": 28
+      },
+      {
+        "ms": 31.8,
+        "taskMs": 9.19,
+        "raf1": 15.6,
+        "raf2": 16.2,
+        "dx": -46,
+        "dy": 28
+      },
+      {
+        "ms": 33.5,
+        "taskMs": 9.46,
+        "raf1": 18.4,
+        "raf2": 15.1,
+        "dx": -46,
+        "dy": 28
+      },
+      {
+        "ms": 31.5,
+        "taskMs": 9.36,
+        "raf1": 16,
+        "raf2": 15.5,
+        "dx": -46,
+        "dy": 28
+      }
+    ],
+    "resizeMoveMs": 32,
+    "resizeTaskMs": 5.33,
+    "resizeRunsRaw": [
+      {
+        "ms": 35.4,
+        "taskMs": 6.13,
+        "dw": 40,
+        "dh": 30
+      },
+      {
+        "ms": 21.8,
+        "taskMs": 5.33,
+        "dw": 40,
+        "dh": 30
+      },
+      {
+        "ms": 25.1,
+        "taskMs": 5.03,
+        "dw": 40,
+        "dh": 30
+      },
+      {
+        "ms": 32,
+        "taskMs": 4.99,
+        "dw": 40,
+        "dh": 30
+      },
+      {
+        "ms": 37.7,
+        "taskMs": 8.67,
+        "dw": 40,
+        "dh": 30
+      },
+      {
+        "ms": 25.3,
+        "taskMs": 5.25,
+        "dw": 40,
+        "dh": 30
+      },
+      {
+        "ms": 35.3,
+        "taskMs": 22.48,
+        "dw": 40,
+        "dh": 30
+      }
+    ],
+    "progressiveDisclosure": {
+      "initialNodes": 316,
+      "initialCards": [
+        "overview:expanded",
+        "columns:expanded",
+        "summary:expanded",
+        "fingerprint:expanded",
+        "benchmark:compact",
+        "perf:compact",
+        "audit:compact"
+      ],
+      "expanded": {
+        "nodes": 595,
+        "expandedCards": 7,
+        "driftRows": 14,
+        "perfRows": 3,
+        "auditRows": 11,
+        "benchNote": "⚗ | 离线合成基准 · 非实时：向 1200 行合成数据注入缺失 / 异常 / 漂移后离线评测算法恢复能力（缺失修复准确率、异常 F1、漂移 F1 等），不是当前运行数据的指标，也不代表面板会自动改数。"
+      },
+      "restoredNodes": 316
+    },
+    "live": {
+      "status": "live",
+      "text": "实时 · 已刷新 · 15:05:47",
+      "refreshMs": 61,
+      "refreshStatus": "live"
+    }
+  },
+  "deltas": {
+    "openMsVs030": 8.2,
+    "domNodesVs030": -19,
+    "domNodesReductionVs030Pct": 5.67,
+    "openMsVs031": -6.7,
+    "openMsReductionVs031Pct": 28.88,
+    "domNodesVs031": -160,
+    "domNodesReductionVs031Pct": 33.61,
+    "openMsVs032": 8.1,
+    "domNodesVs032": 184,
+    "filterMsVs032": 0.3,
+    "dragTaskMs": 9.46,
+    "resizeTaskMs": 5.33
+  },
+  "placement": {
+    "viewport": [
+      1418,
+      982
+    ],
+    "entryRect": {
+      "x": 414,
+      "y": 40,
+      "w": 72,
+      "h": 35,
+      "right": 486,
+      "bottom": 75,
+      "cy": 58
+    },
+    "entryText": "数据面板",
+    "entryRole": "tab",
+    "entrySelected": "false",
+    "chatRect": {
+      "x": 298,
+      "y": 40,
+      "w": 46,
+      "h": 35,
+      "right": 344,
+      "bottom": 75,
+      "cy": 58
+    },
+    "trajectoryRect": {
+      "x": 356,
+      "y": 40,
+      "w": 46,
+      "h": 35,
+      "right": 402,
+      "bottom": 75,
+      "cy": 58
+    },
+    "tabsRect": {
+      "x": 308,
+      "y": 50,
+      "w": 168,
+      "h": 25,
+      "right": 476,
+      "bottom": 75,
+      "cy": 63
+    },
+    "tabsText": "对话 / 轨迹 / 数据面板",
+    "sameParentTablist": true,
+    "sameRowAsChat": true,
+    "sameRowAsTrajectory": true,
+    "sameHeightAsChat": true,
+    "oldHeaderUtilityEntry": false,
+    "tabOrder": [
+      {
+        "text": "对话",
+        "selected": "true",
+        "rect": {
+          "x": 298,
+          "y": 40,
+          "w": 46,
+          "h": 35,
+          "right": 344,
+          "bottom": 75,
+          "cy": 58
+        }
+      },
+      {
+        "text": "轨迹",
+        "selected": "false",
+        "rect": {
+          "x": 356,
+          "y": 40,
+          "w": 46,
+          "h": 35,
+          "right": 402,
+          "bottom": 75,
+          "cy": 58
+        }
+      },
+      {
+        "text": "数据面板",
+        "selected": "false",
+        "rect": {
+          "x": 414,
+          "y": 40,
+          "w": 72,
+          "h": 35,
+          "right": 486,
+          "bottom": 75,
+          "cy": 58
+        }
+      }
+    ]
+  },
+  "fullUat": {
+    "error": null,
+    "events": [],
+    "firstPaint": {
+      "hasDialog": true,
+      "hasLaunchPage": false,
+      "hasReopen": false,
+      "expandedCards": 4,
+      "compactCards": 3,
+      "nodes": 316
+    },
+    "dashboard": {
+      "kpis": 5,
+      "cards": 7,
+      "rect": [
+        189,
+        113,
+        1040,
+        740
+      ],
+      "rings": 1,
+      "driftRows": 4
+    },
+    "live": {
+      "status": "live",
+      "reason": null,
+      "text": "实时 · 已刷新 · 15:05:47",
+      "refreshDisabled": false,
+      "livebar": "实时数据审计 · 只读复述 | 来源： | sample_raw.csv · median + iqr | 生成时间 2026-12-24T05:54:23Z | · 不自动改数"
+    },
+    "liveRefresh": {
+      "ms": 61,
+      "status": "live",
+      "text": "实时 · 已刷新 · 15:05:48"
+    },
+    "mobileHeader": {
+      "viewport": [
+        390,
+        844
+      ],
+      "entryRect": null,
+      "entryVisible": false,
+      "sameParentTablist": false,
+      "tabsRect": [
+        20,
+        50,
+        84,
+        25
+      ],
+      "docOverflowX": false
+    },
+    "mobileDashboard": {
+      "className": "dsh-sd-window mode-max",
+      "rect": [
+        0,
+        0,
+        390,
+        844
+      ],
+      "withinViewport": true,
+      "docOverflowX": false,
+      "cardCount": 7,
+      "expandedCards": 4,
+      "kpiCount": 5,
+      "resizeHandles": 0,
+      "dockControlsVisible": false,
+      "firstCardWidth": 372,
+      "bodyScrollable": true
+    },
+    "lightDashboard": {
+      "background": "rgb(255, 255, 255)",
+      "color": "rgb(15, 17, 21)",
+      "kpiBackground": "rgb(250, 250, 250)",
+      "kpiColor": "rgb(15, 17, 21)",
+      "cardBackground": "rgb(250, 250, 250)",
+      "rect": [
+        8,
+        143,
+        1040,
+        740
+      ],
+      "withinViewport": true,
+      "cards": 7
+    },
+    "dockHint": {
+      "visible": true,
+      "text": "松手停靠到左侧"
+    },
+    "docked": {
+      "className": "dsh-sd-window mode-left",
+      "rect": [
+        8,
+        8,
+        620,
+        966
+      ]
+    },
+    "bottomDock": {
+      "className": "dsh-sd-window mode-bottom",
+      "rect": [
+        8,
+        434,
+        1402,
+        540
+      ],
+      "pressed": "true"
+    },
+    "maximized": {
+      "ms": 26.1,
+      "className": "dsh-sd-window mode-max",
+      "rect": [
+        8,
+        8,
+        1402,
+        966
+      ],
+      "within": true
+    },
+    "collapse": {
+      "className": "dsh-sd-window mode-float is-collapsed",
+      "body": false,
+      "toolbar": false,
+      "expanded": true
+    },
+    "tooltip": {
+      "role": "tooltip",
+      "text": "离线基准 · 1 张卡片",
+      "rect": [
+        158,
+        189
+      ]
+    },
+    "zoomText": "110%",
+    "keyboard": {
+      "altMax": "dsh-sd-window mode-max",
+      "altRestore": "dsh-sd-window mode-float",
+      "altCollapsed": {
+        "className": "dsh-sd-window mode-float is-collapsed",
+        "body": false
+      },
+      "altExpanded": true
+    },
+    "escapeClosed": true,
+    "focusRestored": {
+      "tag": "BUTTON",
+      "cls": "an3WzG_tab an3WzG_tabActive",
+      "text": "数据面板",
+      "isReopen": false,
+      "isNativeTab": true
+    },
+    "afterClose": {
+      "text": "▦ 重新打开数据面板",
+      "title": "重新打开数据面板",
+      "rect": [
+        777,
+        472,
+        137,
+        32
+      ]
+    },
+    "reopened": true,
+    "reopenFirstPaint": {
+      "expandedCards": 4,
+      "compactCards": 3
+    },
+    "detail": {
+      "viewport": [
+        1418,
+        982
+      ],
+      "switchRect": [
+        1122,
+        91,
+        36,
+        20
+      ],
+      "feedbackRect": [
+        1174,
+        86,
+        155,
+        30
+      ],
+      "sameRow": true,
+      "feedbackGapToSwitch": 16,
+      "hitFeedback": true,
+      "oldDashboardToggle": false,
+      "feedbackExpanded": "false",
+      "section": {
+        "rect": [
+          369,
+          1471,
+          960,
+          165
+        ],
+        "text": "SCIDATA · LIVE AUDIT | SciData 数据面板 | 清洗统计 · 质量评测 · 漂移结果 · 性能与运行指纹 · plugin v0.3.3 · core v1.0.4 | 打开数据面板 | 保留行数 | 30 / 30 | 保留行数 100% | 缺失率 | 3.33% | 插补填充 1 | 异常截断 | 1 | IQR | 契约 / 漂移门禁 | PASS | 3 / 3 · Schema / Drift",
+        "miniCount": 4,
+        "openButton": "打开数据面板"
+      },
+      "showsPlugin033": true,
+      "showsCore104": true,
+      "stale040": false,
+      "dashboardEntryInDetail": false
+    }
+  }
+}

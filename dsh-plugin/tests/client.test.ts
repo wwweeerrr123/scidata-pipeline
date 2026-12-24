@@ -54,7 +54,7 @@ interface MountOptions {
 
 const UI_SCHEMA = 'scidata-feedback/v1'
 const DEFAULT_REPOSITORY = 'wwweeerrr123/scidata-pipeline'
-const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.3.2' }
+const DEFAULT_PLUGIN = { name: 'dsh-scidata-plugin', version: '0.3.3' }
 
 let loaded: LoadedModule
 let container: HTMLDivElement
@@ -279,7 +279,7 @@ describe('client.js feedback UI', () => {
   it('renders the entry only for its own bundle, row or item and stays silent elsewhere', async () => {
     const cases: Array<[Record<string, unknown> | undefined, boolean]> = [
       [undefined, true],
-      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.3.2' } }, true],
+      [{ kind: 'bundle', pkg: { name: 'dsh-scidata-plugin', version: '0.3.3' } }, true],
       [{ kind: 'bundle', pkg: { name: 'other-plugin', version: '1.0.0' } }, false],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'scidata', moduleName: 'dsh-scidata-plugin' } }, true],
       [{ kind: 'row', pkg: { name: 'some-monorepo' }, row: { rowId: 'mobile', moduleName: 'dsh-mobile-plugin' } }, false],
@@ -566,7 +566,7 @@ describe('client.js feedback UI', () => {
     expect(body).toContain('It would help to export a summary as CSV.')
     expect(body).toContain('**Feedback ID:** fb-github')
     expect(body).toContain('**Category:** idea')
-    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.3.2')
+    expect(body).toContain('**Submitted from:** DSH · dsh-scidata-plugin 0.3.3')
     expect(body).toContain('**Contact:** reviewer@example.test')
     expect(url.searchParams.get('labels')).toBe('feedback,dsh-plugin')
     expect(link.textContent).toBe(link.href)
@@ -834,41 +834,92 @@ describe('client.js data dashboard', () => {
     expect(container.querySelector('button.dsh-sd-toggle')).toBeNull()
   })
 
-  it('opens from the native tab row, keeps the initial DOM under budget, exposes every detail on demand, and restores focus', async () => {
+function liveAuditSnapshot(overrides: Record<string, unknown> = {}) {
+    const base = {
+      schema: 'scidata-audit/v1',
+      readonly: true,
+      available: true,
+      generatedAt: '2026-12-24T06:30:00Z',
+      tool: 'scidata-pipeline',
+      version: '1.0.4',
+      rows: 40,
+      checkedAt: '2026-12-24T06:30:05.000Z',
+      cleaning: {
+        rowsIn: 40, rowsOut: 40, rowsDropped: 0, missingCells: 2, missingRate: 0.05, retainedRatio: 1,
+        filled: 2, clipped: 1, fillStrategy: 'median', outlierMethod: 'iqr',
+        fill: { value: 2, cost_ms: 0 },
+        clip: { value: { clipped: 1, low: 10, high: 20, method: 'iqr' }, cost_ms: { clipped: 0, low: 1, high: 2, method: 'iqr' } },
+      },
+      columns: [
+        { name: 'value', type: 'numeric', count: 40, missingRatio: 0.05, psi: 0, ks: 0, js: 0, status: 'ok', reasons: [], filled: 2, clipped: 1 },
+        { name: 'cost_ms', type: 'numeric', count: 40, missingRatio: 0, psi: 0, ks: 0, js: 0, status: 'ok', reasons: [], filled: 0, clipped: 0 },
+      ],
+      gates: { schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' },
+      drift: { checked: 2, passed: 2, warned: 0, failed: 0, maxPsi: 0 },
+      fingerprint: 'sha256:feedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedface',
+      input: { name: 'live.csv', sha256: 'sha256:input', bytes: 512 },
+      contract: { sha256: 'sha256:contract' },
+      runtime: { python: '3.12.14', pandas: '2.3.3', platform: 'Windows' },
+      git: { commit: 'abc123', dirty: false },
+      summary: {
+        samples: 40, primaryMetric: 'value', mean: 12.5, std: 1.25,
+        metrics: { value: { count: 40, mean: 12.5, std: 1.25, min: 10, max: 20 }, cost_ms: { count: 40, mean: 5, std: 0.5, min: 4, max: 6 } },
+        groups: { idColumns: ['sim_id', 'step'], unique: { unique_sim_id: 8 } },
+        cost: { count: 40, mean: 5, p50: 5, max: 6, total: 200 },
+      },
+    }
+    return { ...base, ...overrides }
+  }
+
+  it('opens from the native tab row straight into the full live audit window, under the 0.3.0 DOM budget, and restores focus', async () => {
     const mounted = mountDock()
     await resetRoot()
     const entry = renderViewDashboard(mounted)
     const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
-    const reopen = find<HTMLButtonElement>('button.dsh-sd-view-reopen')
-    expect(reopen.getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelector('.dsh-sd-view-launch')).toBeNull()
+    expect(container.querySelector('button.dsh-sd-view-reopen')).toBeNull()
     expect(dialog.getAttribute('role')).toBe('dialog')
     expect(dialog.getAttribute('aria-modal')).toBe('false')
     expect(dialog.className).toContain('mode-float')
     expect(document.activeElement).toBe(dialog)
-    expect(find('#dsh-sd-title').textContent).toContain('数据质量与运行总览')
-    expect(dialog.querySelectorAll('.dsh-sd-kpi')).toHaveLength(4)
+    expect(find('#dsh-sd-title').textContent).toContain('实时数据审计总览')
+    expect(dialog.querySelectorAll('.dsh-sd-kpi')).toHaveLength(5)
     expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(7)
-    expect(dialog.querySelectorAll('.dsh-sd-card.is-compact')).toHaveLength(7)
-    expect(dialog.querySelectorAll('.dsh-sd-card.is-expanded')).toHaveLength(0)
+    expect(dialog.querySelectorAll('.dsh-sd-card.is-expanded')).toHaveLength(4)
+    expect(dialog.querySelectorAll('.dsh-sd-card.is-compact')).toHaveLength(3)
     expect(dialog.querySelectorAll('*').length + 1).toBeLessThan(335)
-    expect(dialog.querySelectorAll('.dsh-sd-filter')).toHaveLength(6)
-    expect(dialog.querySelector('[data-card="audit"]')).not.toBeNull()
-    expect(dialog.textContent).toContain('只读')
-    expect(dialog.textContent).toContain('58.1%')
+    expect(dialog.querySelector('.dsh-sd-livebar')).not.toBeNull()
+    const firstScreen = dialog.querySelector('.dsh-sd-content')!.textContent || ''
+    expect(firstScreen).toContain('只读')
+    expect(firstScreen).toContain('3.33%')
+    expect(firstScreen).toContain('保留')
+    expect(firstScreen).toContain('30 / 30')
+    expect(firstScreen).not.toContain('58.1%')
+    expect(dialog.querySelector('[data-card="overview"]')!.querySelector('.dsh-sd-timeline')).not.toBeNull()
+    expect(dialog.querySelector('[data-card="overview"]')!.querySelectorAll('.dsh-sd-stage')).toHaveLength(5)
+    expect(dialog.querySelector('[data-card="overview"]')!.querySelectorAll('.dsh-sd-segbar').length).toBeGreaterThanOrEqual(4)
+    expect(dialog.querySelector('[data-card="columns"]')!.querySelectorAll('.dsh-sd-driftrow')).toHaveLength(4)
+    expect(dialog.querySelector('[data-card="summary"]')!.textContent).toContain('unique_sim_id')
+    expect(dialog.querySelectorAll('.dsh-sd-fp')).toHaveLength(3)
+    expect(dialog.querySelector('[data-card="benchmark"]')!.textContent).toContain('synthetic/offline')
+    expect(dialog.querySelectorAll('.dsh-sd-filter')).toHaveLength(5)
     expect(dialog.querySelectorAll('.dsh-sd-resize')).toHaveLength(8)
-    for (const cardId of ['cleaning', 'quality', 'drift', 'perf', 'benchmark', 'fingerprint', 'audit']) {
+    for (const cardId of ['benchmark', 'perf', 'audit']) {
       click(find(`button[data-card-toggle="${cardId}"]`))
     }
     expect(dialog.querySelectorAll('.dsh-sd-card.is-expanded')).toHaveLength(7)
-    expect(dialog.querySelectorAll('.dsh-sd-fp').length).toBeGreaterThanOrEqual(3)
-    expect(dialog.querySelectorAll('.dsh-sd-drift-row').length).toBeGreaterThanOrEqual(6)
-    expect(dialog.querySelectorAll('.dsh-sd-table tbody tr').length).toBe(4)
-    expect(dialog.querySelectorAll('.dsh-sd-copy').length).toBeGreaterThanOrEqual(3)
-    expect(dialog.textContent).toContain('0.938')
-    expect(dialog.textContent).toContain('100%')
+    const benchmarkCard = dialog.querySelector('[data-card="benchmark"]')!
+    expect(benchmarkCard.textContent).toContain('58.1%')
+    expect(benchmarkCard.textContent).toContain('0.938')
+    expect(benchmarkCard.textContent).toContain('离线合成基准')
+    expect(benchmarkCard.querySelectorAll('.dsh-sd-table tbody tr')).toHaveLength(4)
+    expect(dialog.querySelectorAll('.dsh-sd-audit-row').length).toBeGreaterThanOrEqual(9)
+    expect(dialog.querySelectorAll('.dsh-sd-copy')).toHaveLength(3)
+    expect(dialog.querySelector('[data-card="audit"]')!.textContent).toContain('demo-audit.json')
     expect(dialog.textContent).toContain('results-0.3.0.json')
     click(find('button.dsh-sd-close'))
     expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
+    const reopen = find<HTMLButtonElement>('button.dsh-sd-reopen')
     expect(reopen.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(entry)
     click(reopen)
@@ -876,8 +927,9 @@ describe('client.js data dashboard', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
-    expect(document.activeElement).toBe(reopen)
-    click(reopen)
+    const reopenAgain = find<HTMLButtonElement>('button.dsh-sd-reopen')
+    expect(document.activeElement).toBe(reopenAgain)
+    click(reopenAgain)
     click(find('button.dsh-sd-close'))
     expect(mounted.locales.scidataFeedback.zh.dashboardEntry).toBe('数据面板')
     expect(mounted.locales.scidataFeedback.en.dashboardEntry).toBe('Dashboard')
@@ -903,7 +955,8 @@ describe('client.js data dashboard', () => {
     })
     const openButton = find<HTMLButtonElement>('button.dsh-sd-open')
     expect(container.querySelectorAll('.dsh-sd-mini')).toHaveLength(4)
-    expect(find('.dsh-sd-section').textContent).toContain('0.3.2')
+    expect(find('.dsh-sd-section').textContent).toContain('0.3.3')
+    expect(find('.dsh-sd-section').textContent).toContain('1.0.4')
     expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
     click(openButton)
     expect(find('section#dsh-scidata-dashboard-panel').className).toContain('mode-float')
@@ -918,13 +971,14 @@ describe('client.js data dashboard', () => {
     await resetRoot()
     renderViewDashboard(mounted)
     const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
-    const qualityFilter = find<HTMLButtonElement>('button.dsh-sd-filter[data-filter="quality"]')
-    expect(qualityFilter.getAttribute('aria-pressed')).toBe('false')
-    click(qualityFilter)
-    expect(qualityFilter.getAttribute('aria-pressed')).toBe('true')
-    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(2)
-    expect(dialog.querySelector('[data-card="quality"]')).not.toBeNull()
-    expect(dialog.querySelector('[data-card="benchmark"]')).not.toBeNull()
+    const auditFilter = find<HTMLButtonElement>('button.dsh-sd-filter[data-filter="audit"]')
+    expect(auditFilter.getAttribute('aria-pressed')).toBe('false')
+    click(auditFilter)
+    expect(auditFilter.getAttribute('aria-pressed')).toBe('true')
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(3)
+    expect(dialog.querySelector('[data-card="overview"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-card="columns"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-card="summary"]')).not.toBeNull()
     const kpiMissing = find<HTMLButtonElement>('.dsh-sd-kpi-missing')
     expect(kpiMissing.getAttribute('aria-pressed')).toBe('true')
     click(kpiMissing)
@@ -935,13 +989,21 @@ describe('client.js data dashboard', () => {
     React.act(() => {
       allFilter.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
     })
-    expect(document.activeElement).toBe(find('button.dsh-sd-filter[data-filter="cleaning"]'))
-    expect(find('button.dsh-sd-filter[data-filter="cleaning"]').getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(find('button.dsh-sd-filter[data-filter="audit"]'))
+    expect(find('button.dsh-sd-filter[data-filter="audit"]').getAttribute('aria-pressed')).toBe('true')
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(3)
+    click(find('button.dsh-sd-filter[data-filter="benchmark"]'))
     expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(1)
-    expect(dialog.querySelector('[data-card="cleaning"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-card="benchmark"]')!.className).toContain('is-expanded')
+    expect(dialog.querySelector('[data-card="overview"]')).toBeNull()
     click(find('button.dsh-sd-filter[data-filter="repro"]'))
     expect(dialog.querySelector('[data-card="fingerprint"]')).not.toBeNull()
     expect(dialog.querySelector('[data-card="audit"]')).not.toBeNull()
+    click(find('button.dsh-sd-filter[data-filter="perf"]'))
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(1)
+    expect(dialog.querySelector('[data-card="perf"]')!.className).toContain('is-expanded')
+    click(find('.dsh-sd-kpi-fingerprint'))
+    expect(find('button.dsh-sd-filter[data-filter="repro"]').getAttribute('aria-pressed')).toBe('true')
     click(find('button.dsh-sd-close'))
   })
 
@@ -1007,18 +1069,18 @@ describe('client.js data dashboard', () => {
     click(find('button.dsh-sd-zoom-value'))
     expect(find('button.dsh-sd-zoom-value').textContent).toBe('100%')
     expect((dialog.querySelector('.dsh-sd-content') as HTMLElement).style.zoom).toBe('1')
-    click(find('button.dsh-sd-filter[data-filter="drift"]'))
+    click(find('button.dsh-sd-filter[data-filter="audit"]'))
     click(find('button[aria-label="放大面板内容"]'))
     click(find('button.dsh-sd-close'))
     const saved = JSON.parse(window.localStorage.getItem('dsh.scidata.dashboard.v1') || '{}')
-    expect(saved.filter).toBe('drift')
+    expect(saved.filter).toBe('audit')
     expect(saved.zoom).toBe(1.1)
     await resetRoot()
     renderViewDashboard(mounted)
     dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
     expect(find('button.dsh-sd-zoom-value').textContent).toBe('110%')
-    expect(find('button.dsh-sd-filter[data-filter="drift"]').getAttribute('aria-pressed')).toBe('true')
-    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(1)
+    expect(find('button.dsh-sd-filter[data-filter="audit"]').getAttribute('aria-pressed')).toBe('true')
+    expect(dialog.querySelectorAll('.dsh-sd-card')).toHaveLength(3)
     click(find('button.dsh-sd-close'))
   })
 
@@ -1030,8 +1092,10 @@ describe('client.js data dashboard', () => {
     renderViewDashboard(mounted)
     const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
     click(find('button.dsh-sd-filter[data-filter="repro"]'))
-    click(find('button[data-card-toggle="fingerprint"]'))
-    click(find('button[data-card-toggle="audit"]'))
+    const auditToggle = find<HTMLButtonElement>('button[data-card-toggle="audit"]')
+    expect(auditToggle.getAttribute('aria-expanded')).toBe('false')
+    click(auditToggle)
+    expect(find('button[data-card-toggle="audit"]').getAttribute('aria-expanded')).toBe('true')
     const copyButton = find<HTMLButtonElement>('button.dsh-sd-copy')
     React.act(() => {
       copyButton.dispatchEvent(new MouseEvent('pointerover', { bubbles: true, clientX: 100, clientY: 100 }))
@@ -1102,14 +1166,121 @@ describe('client.js data dashboard', () => {
     }
   })
 
-  it('embeds synced benchmark data and styles the dashboard exclusively with host theme tokens', () => {
+  it('paints the embedded live snapshot without any session, keeps refresh disabled and opens no command', async () => {
+    const execute = vi.fn()
+    const mounted = mountDock(execute)
+    await resetRoot()
+    renderViewDashboard(mounted)
+    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 320)) })
+    const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+    const pill = dialog.querySelector('.dsh-sd-live-pill')!
+    expect(pill.getAttribute('data-live-status')).toBe('snapshot')
+    expect(pill.textContent).toContain('快照')
+    expect(dialog.querySelector('.dsh-sd-kpi-rows .dsh-sd-kpi-value')!.textContent).toBe('30 / 30')
+    expect((find('button[data-refresh="live"]') as HTMLButtonElement).disabled).toBe(true)
+    expect(execute).not.toHaveBeenCalled()
+    click(find('button.dsh-sd-close'))
+  })
+
+  it('registers conversation.view with a session-scoped inject and refreshes the live audit via the read-only command', async () => {
+    const snapshot = liveAuditSnapshot()
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: JSON.stringify(snapshot) } } })
+    const mounted = mountDock(execute)
+    const view = mounted.registrations.get('conversation.view')!
+    expect(view.meta.inject.length).toBe(1)
+    const injected = (view.meta.inject as unknown as (sessionId?: string) => { sessionId: string; loadLiveAudit: (sessionId: string) => Promise<unknown> })('session-42')
+    expect(injected.sessionId).toBe('session-42')
+    expect(typeof injected.loadLiveAudit).toBe('function')
+    await resetRoot()
+    React.act(() => {
+      root.render(React.createElement(view.component, { t: mounted.t, ...injected }))
+    })
+    const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+    expect(dialog.querySelector('.dsh-sd-kpi-rows .dsh-sd-kpi-value')!.textContent).toBe('30 / 30')
+    expect((find('button[data-refresh="live"]') as HTMLButtonElement).disabled).toBe(false)
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 320))
+    })
+    expect(execute).toHaveBeenCalledWith('session-42', '/scidata-audit snapshot', [])
+    const pill = dialog.querySelector('.dsh-sd-live-pill')!
+    expect(pill.getAttribute('data-live-status')).toBe('live')
+    expect(pill.className).toContain('is-live')
+    expect(pill.textContent).toContain('实时')
+    expect(dialog.querySelector('.dsh-sd-kpi-rows .dsh-sd-kpi-value')!.textContent).toBe('40 / 40')
+    expect(dialog.querySelector('.dsh-sd-kpi-missing .dsh-sd-kpi-value')!.textContent).toBe('5.00%')
+    expect(dialog.querySelector('.dsh-sd-kpi-fingerprint .dsh-sd-kpi-value')!.textContent).toBe('feedface')
+    expect(dialog.querySelector('[data-card="summary"]')!.textContent).toContain('unique_sim_id ×8')
+    const callsAfterMerge = execute.mock.calls.length
+    // throttled: a second focus within the 2500 ms window does not re-query
+    await React.act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await new Promise((resolve) => setTimeout(resolve, 320))
+    })
+    expect(execute).toHaveBeenCalledTimes(callsAfterMerge)
+    // force refresh button bypasses the throttle
+    await React.act(async () => {
+      find<HTMLButtonElement>('button[data-refresh="live"]').click()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(execute).toHaveBeenCalledTimes(callsAfterMerge + 1)
+    // hidden document: scheduled refresh is skipped
+    const visibility = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState')
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    try {
+      await React.act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await new Promise((resolve) => setTimeout(resolve, 320))
+      })
+      expect(execute).toHaveBeenCalledTimes(callsAfterMerge + 1)
+    } finally {
+      if (visibility) Object.defineProperty(document, 'visibilityState', visibility)
+      else Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    }
+    // collapsed window pauses the listener too
+    await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 2600)) })
+    click(find('button.dsh-sd-winbtn[aria-label="折叠"]'))
+    const callsBeforeCollapsed = execute.mock.calls.length
+    await React.act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      await new Promise((resolve) => setTimeout(resolve, 320))
+    })
+    expect(execute).toHaveBeenCalledTimes(callsBeforeCollapsed)
+    click(find('button.dsh-sd-winbtn[aria-label="展开"]'))
+    click(find('button.dsh-sd-close'))
+  }, 15000)
+
+  it('keeps the embedded snapshot and reports refresh errors when the live audit command fails', async () => {
+    const execute = vi.fn().mockRejectedValue(new Error('offline'))
+    const mounted = mountDock(execute)
+    const view = mounted.registrations.get('conversation.view')!
+    const injected = (view.meta.inject as unknown as (sessionId?: string) => { sessionId: string; loadLiveAudit: (sessionId: string) => Promise<unknown> })('session-7')
+    await resetRoot()
+    React.act(() => {
+      root.render(React.createElement(view.component, { t: mounted.t, ...injected }))
+    })
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 320))
+    })
+    const dialog = find<HTMLElement>('section#dsh-scidata-dashboard-panel')
+    expect(execute).toHaveBeenCalledWith('session-7', '/scidata-audit snapshot', [])
+    const pill = dialog.querySelector('.dsh-sd-live-pill')!
+    expect(pill.getAttribute('data-live-status')).toBe('snapshot')
+    expect(pill.textContent).toContain('刷新不可用')
+    expect(dialog.querySelector('.dsh-sd-kpi-rows .dsh-sd-kpi-value')!.textContent).toBe('30 / 30')
+    expect(dialog.querySelector('.dsh-sd-kpi-missing .dsh-sd-kpi-value')!.textContent).toBe('3.33%')
+    click(find('button.dsh-sd-close'))
+  }, 15000)
+
+  it('embeds synced live audit and benchmark data and styles the dashboard exclusively with host theme tokens', () => {
     const source = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
     expect(source).toContain('BEGIN GENERATED DASHBOARD DATA')
-    expect(source).toContain('bench/results-0.3.2.json')
+    expect(source).toContain('bench/results-0.3.3.json')
     expect(source).toContain('bench/quality/results-0.3.0.json')
+    expect(source).toContain('bench/quality/demo-audit.json')
     expect(source).toContain('--dsw-alias-state-success-primary')
     expect(source).toContain('@media (max-width: 720px)')
     expect(source).toContain('@media (pointer: coarse)')
+    expect(source).toContain('@container')
     expect(source).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(source).not.toMatch(/\brgba?\s*\(/)
     expect(source).not.toMatch(/\bhsla?\s*\(/)

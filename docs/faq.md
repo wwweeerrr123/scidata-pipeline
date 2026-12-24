@@ -41,7 +41,7 @@ v1.0 起不会不一样了：分块走两遍扫描，第一遍算全局填充值
 
 ## 会不会发到 PyPI？ {: #pypi-status }
 
-截至 v1.0.3 没有发。打包元数据与 `python -m build` 已验证（wheel 里 `py.typed`、示例数据、
+截至 v1.0.4 没有发。打包元数据与 `python -m build` 已验证（wheel 里 `py.typed`、示例数据、
 `constants.py` 都在），发布属于需要账号权限的外部动作，由维护者决定。
 
 ## 能引用吗？ {: #citation }

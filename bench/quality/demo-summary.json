@@ -1,0 +1,178 @@
+{
+  "cleaning": {
+    "clip": {
+      "cost_ms": {
+        "bounds_scope": "column",
+        "clipped": 0,
+        "high": 134.875,
+        "low": 107.875,
+        "method": "iqr",
+        "methods": [
+          "iqr"
+        ]
+      },
+      "value": {
+        "bounds_scope": "column",
+        "clipped": 1,
+        "high": 104.475,
+        "low": 96.875,
+        "method": "iqr",
+        "methods": [
+          "iqr"
+        ]
+      }
+    },
+    "fill_strategy": "median",
+    "fill_value": 0.0,
+    "filled": {
+      "cost_ms": 0,
+      "value": 1
+    },
+    "iqr_k": 1.5,
+    "mad_k": 3.0,
+    "outlier_chain": [],
+    "outlier_method": "iqr",
+    "percentile": [
+      1.0,
+      99.0
+    ],
+    "rows_dropped": 0,
+    "rows_in": 30,
+    "rows_out": 30,
+    "zscore_k": 3.0
+  },
+  "cost_ms": {
+    "count": 30,
+    "max": 131.0,
+    "mean": 121.3667,
+    "p50": 121.0,
+    "total": 3641.0
+  },
+  "groups": {
+    "id_columns": [
+      "sim_id",
+      "step"
+    ],
+    "unique_sim_id": 10
+  },
+  "manifest": {
+    "cleaning": {
+      "clip": {
+        "cost_ms": {
+          "bounds_scope": "column",
+          "clipped": 0,
+          "high": 134.875,
+          "low": 107.875,
+          "method": "iqr",
+          "methods": [
+            "iqr"
+          ]
+        },
+        "value": {
+          "bounds_scope": "column",
+          "clipped": 1,
+          "high": 104.475,
+          "low": 96.875,
+          "method": "iqr",
+          "methods": [
+            "iqr"
+          ]
+        }
+      },
+      "fill_strategy": "median",
+      "fill_value": 0.0,
+      "filled": {
+        "cost_ms": 0,
+        "value": 1
+      },
+      "iqr_k": 1.5,
+      "mad_k": 3.0,
+      "outlier_chain": [],
+      "outlier_method": "iqr",
+      "percentile": [
+        1.0,
+        99.0
+      ],
+      "rows_dropped": 0,
+      "rows_in": 30,
+      "rows_out": 30,
+      "zscore_k": 3.0
+    },
+    "config": {
+      "cost_column": "cost_ms",
+      "fill_strategy": "median",
+      "id_columns": [
+        "sim_id",
+        "step"
+      ],
+      "input": "C:/Users/admin/Desktop/Deepseek_2/scidata-pipeline/examples/sample_raw.csv",
+      "iqr_k": 1.5,
+      "outlier_method": "iqr",
+      "output_cleaned": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-bfp9fy5r/cleaned.csv",
+      "output_manifest": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-bfp9fy5r/manifest.json",
+      "output_summary": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-bfp9fy5r/summary.json",
+      "value_columns": [
+        "value",
+        "cost_ms"
+      ]
+    },
+    "config_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-bfp9fy5r\\demo.yaml",
+    "extra": {
+      "chunksize": null,
+      "outputs": {
+        "cleaned": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-bfp9fy5r\\cleaned.csv",
+        "html": null,
+        "report": null,
+        "summary": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-bfp9fy5r\\summary.json"
+      }
+    },
+    "fingerprint": "sha256:7b69cf341dcd919f67d946832a4693c22a3317abd3fd7a4031f2dc6e5e8e1d6c",
+    "generated_at": "2026-12-24T05:54:23Z",
+    "git": {
+      "commit": "fc2be357a499f4dc3417cbf13374dc4be2413f88",
+      "dirty": true
+    },
+    "inputs": [
+      {
+        "bytes": 491,
+        "name": "sample_raw.csv",
+        "path": "C:\\Users\\admin\\Desktop\\Deepseek_2\\scidata-pipeline\\examples\\sample_raw.csv",
+        "sha256": "b1e33c350cdb8f0ab4c2ff2189782773e2b395b30e6166a6db4692a7f57dfa9d"
+      }
+    ],
+    "runtime": {
+      "executable": "D:\\FeverApps\\DeepSeek\\resources\\runtime\\primary-runtime\\dependencies\\python\\python.exe",
+      "implementation": "CPython",
+      "pandas": "2.3.3",
+      "platform": "Windows-11-10.0.26200-SP0",
+      "python": "3.12.14"
+    },
+    "tool": "scidata-pipeline",
+    "version": "1.0.4"
+  },
+  "mean": 100.6625,
+  "metrics": {
+    "cost_ms": {
+      "count": 30,
+      "max": 131.0,
+      "mean": 121.3667,
+      "min": 113.0,
+      "std": 4.5447
+    },
+    "value": {
+      "count": 30,
+      "max": 104.475,
+      "mean": 100.6625,
+      "min": 97.6,
+      "std": 1.5768
+    }
+  },
+  "primary_metric": "value",
+  "samples": 30,
+  "source": "sample_raw.csv",
+  "std": 1.5768,
+  "value_columns": [
+    "value",
+    "cost_ms"
+  ]
+}
