@@ -51,28 +51,28 @@
     "input": "C:/Users/admin/Desktop/Deepseek_2/scidata-pipeline/examples/sample_raw.csv",
     "iqr_k": 1.5,
     "outlier_method": "iqr",
-    "output_cleaned": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-97l_dwck/cleaned.csv",
-    "output_manifest": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-97l_dwck/manifest.json",
-    "output_summary": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-97l_dwck/summary.json",
+    "output_cleaned": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-bfp9fy5r/cleaned.csv",
+    "output_manifest": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-bfp9fy5r/manifest.json",
+    "output_summary": "C:/Users/admin/AppData/Local/Temp/scidata-demo-run-bfp9fy5r/summary.json",
     "value_columns": [
       "value",
       "cost_ms"
     ]
   },
-  "config_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-97l_dwck\\demo.yaml",
+  "config_path": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-bfp9fy5r\\demo.yaml",
   "extra": {
     "chunksize": null,
     "outputs": {
-      "cleaned": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-97l_dwck\\cleaned.csv",
+      "cleaned": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-bfp9fy5r\\cleaned.csv",
       "html": null,
       "report": null,
-      "summary": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-97l_dwck\\summary.json"
+      "summary": "C:\\Users\\admin\\AppData\\Local\\Temp\\scidata-demo-run-bfp9fy5r\\summary.json"
     }
   },
-  "fingerprint": "sha256:90222b224999358fb11519553074eef57ce820dbdacc1d072955849415738496",
-  "generated_at": "2026-12-22T14:02:07Z",
+  "fingerprint": "sha256:7b69cf341dcd919f67d946832a4693c22a3317abd3fd7a4031f2dc6e5e8e1d6c",
+  "generated_at": "2026-12-24T05:54:23Z",
   "git": {
-    "commit": "8b968f8bc7b88a7899e50bfcc6562b2c7d24c5da",
+    "commit": "fc2be357a499f4dc3417cbf13374dc4be2413f88",
     "dirty": true
   },
   "inputs": [
@@ -91,5 +91,5 @@
     "python": "3.12.14"
   },
   "tool": "scidata-pipeline",
-  "version": "1.0.3"
+  "version": "1.0.4"
 }

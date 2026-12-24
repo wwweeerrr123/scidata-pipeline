@@ -11,7 +11,7 @@
 [![Docs](https://img.shields.io/badge/docs-mkdocs--material-4B8BBE)](https://wwweeerrr123.github.io/scidata-pipeline/)
 [![Coverage](https://img.shields.io/badge/coverage-91%25-brightgreen)](docs/reproducibility.md)
 
-> 覆盖率 91% 是本机 `coverage report` 实测值（`pytest` / `unittest` 共 87 个用例），CI 每轮跑同一条命令；下方徽章全部指向真实的 workflow 与 release，没有任何编造数字。
+> 覆盖率 91% 是 1.0.3 轮本机 `coverage report` 实测值（当时 87 个用例）；1.0.4 新增 `audit.py` / `validation.py` 与 9 个用例后本机缺少 `coverage` 模块，未重测覆盖率，因此不更新该数字；1.0.4 用例总数为 96。CI 每轮跑同一条命令；下方徽章全部指向真实的 workflow 与 release，没有任何编造数字。
 
 | 5 秒版 | 说明 |
 | --- | --- |
@@ -88,13 +88,17 @@ scidata quality-bench --rows 1200 --seed 20261222 --json
 
 ## DSH 插件（可选适配层）
 
-`dsh-plugin/`（插件版本 `0.3.2`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，`v1.0.3` 的 Python 核心行为、CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加真实反馈入口与只读数据面板；不是把清洗逻辑重写成 TypeScript，也不修改 Python 核心清洗代码。`0.3.2` 保留 P0 数据契约/漂移门禁/质量评测，把面板修正为 `对话 / 轨迹` 同一行的原生 `conversation.view` 标签，并恢复轻量首屏。
+`dsh-plugin/`（插件版本 `0.3.3`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，仓库 `v1.0.4` 的 Python 核心默认清洗行为、旧 CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加真实反馈入口与只读数据面板；不是把清洗逻辑重写成 TypeScript。`0.3.3` 重做了实时数据面板的外观与信息架构，并配合 Python 核心 `1.0.4` 的只读审计输出 `scidata-audit/v1`。
 
 - 插件包名 `dsh-scidata-plugin`，提供 `scidata_demo`、`scidata_run`、`scidata_validate`、`scidata_feedback` 四个工具，参数使用 DSH 的 `ParameterSchemaSpec`，输出为统一的严格 JSON 对象并渲染为文本块；插件配置经 Standard Schema `Config` 严格校验（顶层 `projectRoot`、`pythonPath`、`timeoutMs`、`maxOutputBytes` 与 `feedback` 嵌套对象，拒绝未知键），并带 `locale/en.json`、`locale/zh.json`、`icon.svg` 展示元数据。
-- **0.3.2 原生标签与轻量交互面板（当前版本，npm/社区发布延迟两天）**：
-  - `conversation.view` 注册 `scidata-dashboard`，真实 DSH 0.3.0-rc.4 tablist 为 `对话 / 轨迹 / 数据面板`，三者同一父节点、`y=40`、`height=35`、中心 `y=58`；旧 header utility 入口已删除。拖动/左右/底部停靠/8 向 resize/最大化还原/折叠/90%–120% 缩放/筛选/tooltip/键盘焦点恢复/移动端/浅色主题全部保留，仍是只读复述层，无黑盒/LLM 推断或默认自动改数。
-  - 首屏 4 KPI + 7 张摘要卡，仅 **132 DOM 节点**；详情按需展开，七卡全展开为 490 节点，收起恢复 132。同机同脚本 7 次中位：0.3.0 **8.3 ms / 335 节点**，0.3.2 **8.4 ms / 132 节点**；上一版 **23.2 ms / 476 节点** 的回退已消除，节点较 0.3.0 少 **60.6%**。
-  - 真实基准：插件 vs Python CLI **9/9 一致**，热调用 **858.43 ms vs 865.01 ms**、冷启动 **1337.45 ms**；冻结 0.3.1→0.3.2 import **44.08→43.49 ms**，核心 `lib/index.js` 仍 **92,202 B**。质量基准保持整体准确率 **85.85%**、异常 F1 **0.938**、漂移 F1 **1.0**，核心/CLI 和插件/CLI 均 **5/5**；tarball **2,063,064 B → 约 1.84 MB（约 −10.7%）**，运行时依赖仍只有 `yaml@2.9.1`。
+- **0.3.3 实时只读数据面板外观重做（当前版本，npm/社区发布延迟两天）**：
+  - **入口仍是原生标签行**：沿用 `conversation.view` 注册 `scidata-dashboard`，真实 DSH 0.3.0-rc.5 tablist 为 `对话 / 轨迹 / 数据面板`，三者同一父节点、`y=40`、`height=35`、中心 `y=58`；旧 header utility 入口不存在。
+  - **点开即完整界面**：移除“摘要 → 再点打开完整面板”引导页，首屏直接呈现 5 个紧凑 KPI、环形图 + 图例、5 段清洗时间轴、4 条列画像分段条、列统计与分组、运行指纹与只读声明；深色主题为默认观感并兼容浅色，圆角卡片、高密度网格、可折叠与筛选列表、状态色、细腻悬停/过渡动画；拖动、左/右/底部停靠、8 向 resize、最大化/还原、折叠、90%–120% 缩放、tooltip、键盘/焦点恢复、390×844 移动端全部保留。
+  - **指标语义诚实**：首屏只展示当前数据的只读审计指标（保留 30/30、真实缺失率 3.33% = 1/30、填充 1、截断 1、门禁 OK/OK/OK → PASS、运行指纹 `sha256:7b69cf34…`）；清洗恢复准确率 58.1%、异常 F1 0.938、漂移 F1 1.0 放进独立可折叠的**离线合成基准评测 / Benchmark（synthetic / offline）**卡并带免责声明，不再出现在首屏实时 KPI 中。
+  - **性能与 DOM（Chrome/CDP 11 轮中位）**：首屏打开 **16.5 ms / 316 节点**；相对 0.3.0（8.3 ms / 335 节点）节点 **−5.67%**，相对 0.3.1（23.2 ms / 476 节点）耗时 **−28.88%**、节点 **−33.61%**；相对 0.3.2 的 132 节点摘要首屏，完整界面首屏必然更重（+184 节点 / +8.1 ms），这是“点开即完整”的真实代价，已如实记录在 `bench/interaction-0.3.3.json`。七卡全展开 595 节点、收起恢复 316；面板不可见或折叠时暂停监听，刷新节流防抖（实测刷新 61 ms 回到 `live`）。
+  - **真实基准**：插件 vs Python CLI **9/9 一致**，热调用 **630.75 ms vs 618.21 ms**（+2.03%）、冷启动 **993.88 ms**；加载/内存对照冻结的 0.3.2 包：import **57.29 → 55.43 ms**，堆增量 **2.844 → 2.888 MB**，RSS 增量 **5.586 → 5.664 MB**（小幅波动如实记录）；TS 与 Python 只读审计输出 **17 字段完全一致**。质量基准沿用未改清洗语义的冻结结果：整体准确率 **85.85%**、异常 F1 **0.938**、漂移 F1 **1.0**，核心/CLI 和插件/CLI 均 **5/5**；tarball **1,841,818 → 2,005,140 B**（24 文件，依赖仍只有 `yaml@2.9.1`）。
+- **0.3.2 原生标签与轻量渐进披露（历史版本）**：
+  - `conversation.view` 注册 `scidata-dashboard`，真实 DSH 0.3.0-rc.4 tablist 为 `对话 / 轨迹 / 数据面板`，三者同一父节点、`y=40`、`height=35`、中心 `y=58`；旧 header utility 入口已删除。首屏 4 KPI + 7 张摘要卡、仅 **132 DOM 节点**，详情按需展开至 490 节点；0.3.0 **8.3 ms / 335 节点** vs 0.3.2 **8.4 ms / 132 节点**，0.3.1 的 **23.2 ms / 476 节点** 回退已消除。真实基准：插件 vs Python CLI 9/9 一致，热调用 858.43 ms vs 865.01 ms、冷启动 1337.45 ms；tarball 2,063,064 B → 1,841,818 B。
 - **0.3.1 版本回正（历史）**：PR #50 的交互面板曾误标为 `0.4.0`，未发布 npm、未创建对应 tag；已通过普通提交 `c94dcaa` 统一回正为 `0.3.1`，不改写历史。该版 header utility 入口及 **23.2 ms / 476 节点** 的负向数据保留作对照。
 - **0.3.0 P0 与数据面板（历史版本，2026-12-22）**：
   - `scidata_validate` 新增 `baselinePath`，把 `scidata profile` 生成的 `contract.yaml` 交给 Python 做 schema/分布漂移检查与质量门禁；越界、空白、缺失或目录路径在 spawn 前拒绝（`INVALID_BASELINE` / `PATH_OUTSIDE_ROOT` / `BASELINE_NOT_FOUND`），PLUGIN 只包装 CLI，不改 Python 核心（仍 `v1.0.3`，`v1.0.3` tag 未动）。
@@ -108,13 +112,13 @@ scidata quality-bench --rows 1200 --seed 20261222 --json
 - `v1.0.3` 没有 `run` 子命令：`scidata_run` 会先尝试 `run`，再回退到现有 `clean --config`；`validate` 在 CLI 不可用时只做显式标记的存在性检查，不等价于完整校验，内部 traceback 不会被误报为数据校验失败；`demo` 的 Python 包不可用时回退到 `src/run_batch.py --config`。参数覆盖用 `yaml` 解析并编辑临时派生配置（支持文档结束标记、其后注释与 flow 根映射），不改源配置。
 - 路径安全：`workdir` / `configPath` 经词法 + realpath 校验，必须位于 `projectRoot` 内；YAML 内容里引用的输入/输出路径仍由 Python 按其原有规则解析，插件不提供 Python 沙箱，详见 [dsh-plugin/README.md](dsh-plugin/README.md)。
 
-![0.3.2 原生数据面板：132 节点概览与质量详情，真实 DSH UAT](dsh-plugin/assets/screenshot-9-dashboard.png)
+![0.3.3 实时数据面板首屏：完整只读审计界面与离线合成基准独立卡，真实 DSH UAT](dsh-plugin/assets/screenshot-9-dashboard.png)
 
-![0.3.2 数据面板与对话/轨迹同一原生标签行，反馈入口紧邻开关](dsh-plugin/assets/screenshot-10-plugin-032.png)
+![0.3.3 插件详情：数据面板与对话/轨迹同一原生标签行，plugin v0.3.3 / core v1.0.4](dsh-plugin/assets/screenshot-10-plugin-033.png)
 
-![0.3.2 左侧停靠、最大化、质量筛选与 tooltip](dsh-plugin/assets/screenshot-11-dashboard-interactions.png)
+![0.3.3 停靠提示、左侧停靠、最大化、底部停靠、tooltip 与折叠](dsh-plugin/assets/screenshot-11-dashboard-interactions.png)
 
-![0.3.2 390×844 移动端与浅色主题](dsh-plugin/assets/screenshot-12-dashboard-mobile-light.png)
+![0.3.3 390×844 移动端三态与浅色主题](dsh-plugin/assets/screenshot-12-dashboard-mobile-light.png)
 
 ```bash
 # 构建与测试（在 dsh-plugin 目录）
@@ -128,7 +132,7 @@ dsh plugin --profile <你的profile> add <dsh-plugin 的绝对或相对路径>
 dsh --profile <你的profile> --patch ./dsh-plugin/cordis.patch.yml
 ```
 
-DSH Desktop 可在 **Plugins → Add plugin** 安装启用。插件详情页的启用开关右边保留“反馈意见 / Feedback”；“数据面板”位于会话的 `对话 / 轨迹` 同一原生标签行，不再放在标题工具区。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验包含客户端 `client.js`；npm 最新已发布仍为 `0.2.8`，`0.3.0`–`0.3.2` 均未发布。本轮 `0.3.2` 的 npm、awesome-dsh-plugin#25119 与社区索引按两天延迟约定不更新，仅准备 tarball 和交接（最新 registry 以 `npm view dsh-scidata-plugin` 为准；评测与复现命令见 [dsh-plugin/BENCHMARKS.md](dsh-plugin/BENCHMARKS.md)）。
+DSH Desktop 可在 **Plugins → Add plugin** 安装启用。插件详情页的启用开关右边保留“反馈意见 / Feedback”；“数据面板”位于会话的 `对话 / 轨迹` 同一原生标签行，不再放在标题工具区。插件目录结构、反馈渠道配置、工具参数示例、错误码、打包/发布步骤、验证记录与安全边界见 [dsh-plugin/README.md](dsh-plugin/README.md)；插件版本与变更见 [dsh-plugin/CHANGELOG.md](dsh-plugin/CHANGELOG.md)。`pnpm pack` 与解包 smoke 校验包含客户端 `client.js`；`0.3.0`、`0.3.1`、`0.3.2` 已按排期发布，本轮 `0.3.3` 的 npm 与 awesome-dsh-plugin#25119 按两天延迟约定不发布、不更新，仅准备 tarball 和交接（最新 registry 与评测复现命令见 [dsh-plugin/BENCHMARKS.md](dsh-plugin/BENCHMARKS.md)，实际 latest 以 `npm view dsh-scidata-plugin` 为准）。
 
 ## 真实输出（本机 Windows 11 / Python 3.13 / pandas 2.3.3 实跑）
 
@@ -170,7 +174,7 @@ DSH Desktop 可在 **Plugins → Add plugin** 安装启用。插件详情页的�
   },
   "manifest": {
     "tool": "scidata-pipeline",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "inputs": [{"name": "sample_raw.csv", "sha256": "612be6eb14afecf2b7d3986c69c883ad249899cb6fd7d7cdbdde71397b914948"}],
     "git": {"commit": "<运行时的 commit>"},
     "runtime": {"python": "3.13.16", "pandas": "2.3.3", "platform": "Windows-11-10.0.26200-SP0"}
@@ -226,6 +230,9 @@ pip install -e ".[dev]"
 | `scidata clean --config x.yaml` | 只做清洗，写 cleaned 表 |
 | `scidata summarize --config x.yaml` | 只做指标汇总 |
 | `scidata validate --config x.yaml` | 跑 schema 与质量规则，不写产物（适合当 CI 门禁） |
+| `scidata profile --input x.csv --output contract.yaml` | 生成数据契约（schema / 分位数 / 分布门禁阈值） |
+| `scidata quality-bench --rows 1200 --seed 20261222` | 离线合成质量基准评测（注入缺失 / 异常 / 漂移） |
+| `scidata audit --summary out/summary.json --manifest out/manifest.json` | 1.0.4 新增：汇总只读审计文档 `scidata-audit/v1`（支持 `--validation` / `--contract` / `--json` / `--output`） |
 | `scidata report --config x.yaml` | 生成 Markdown / HTML 报告 |
 | `scidata benchmark --rows N --chunksize M` | 合成数据跑单遍 vs 分块，输出真实耗时 |
 | `scidata version` | 版本、环境、可用策略列表 |
@@ -256,7 +263,7 @@ pip install -e ".[dev]"
 ### 测试与质量门禁
 
 ```bash
-python -m unittest discover -s tests -v   # 74 个用例
+python -m unittest discover -s tests -v   # 96 个用例
 ruff check .                              # 0 issue
 mypy src                                  # 18 个文件 0 error
 python -m coverage run --source=src/scidata_pipeline -m unittest discover -s tests
@@ -277,7 +284,7 @@ Dependabot、pre-commit 与"装完 wheel 再跑 console script"的 smoke。
   title        = {SciData-Pipeline: A Lightweight Data Cleaning and Batch
                   Metrics Pipeline for Simulation/Experiment Logs},
   year         = {2026},
-  version      = {1.0.3},
+  version      = {1.0.4},
   license      = {MIT},
   url          = {https://github.com/wwweeerrr123/scidata-pipeline}
 }
@@ -414,7 +421,7 @@ wheel-install smoke test of the console script.
   title   = {SciData-Pipeline: A Lightweight Data Cleaning and Batch Metrics Pipeline
              for Simulation/Experiment Logs},
   year    = {2026},
-  version = {1.0.3},
+  version = {1.0.4},
   license = {MIT},
   url     = {https://github.com/wwweeerrr123/scidata-pipeline}
 }

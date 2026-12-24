@@ -1,0 +1,162 @@
+{
+  "schema": "scidata-audit/v1",
+  "readonly": true,
+  "available": true,
+  "generatedAt": "2026-12-24T05:54:23Z",
+  "tool": "scidata-pipeline",
+  "version": "1.0.4",
+  "rows": 30,
+  "cleaning": {
+    "rowsIn": 30,
+    "rowsOut": 30,
+    "rowsDropped": 0,
+    "missingCells": 1,
+    "missingRate": 0.033333,
+    "retainedRatio": 1.0,
+    "filled": 1,
+    "clipped": 1,
+    "fillStrategy": "median",
+    "outlierMethod": "iqr",
+    "fill": {
+      "cost_ms": 0,
+      "value": 1
+    },
+    "clip": {
+      "cost_ms": {
+        "clipped": 0,
+        "low": 107.875,
+        "high": 134.875,
+        "method": "iqr"
+      },
+      "value": {
+        "clipped": 1,
+        "low": 96.875,
+        "high": 104.475,
+        "method": "iqr"
+      }
+    }
+  },
+  "columns": [
+    {
+      "name": "cost_ms",
+      "type": "numeric",
+      "count": 30,
+      "missingRatio": 0.0,
+      "psi": 0.0,
+      "ks": 0.0,
+      "js": 0.0,
+      "status": "ok",
+      "reasons": [],
+      "filled": 0,
+      "clipped": 0
+    },
+    {
+      "name": "sim_id",
+      "type": "categorical",
+      "count": 30,
+      "missingRatio": 0.0,
+      "psi": 0.0,
+      "ks": null,
+      "js": 0.0,
+      "status": "ok",
+      "reasons": [],
+      "filled": 0,
+      "clipped": 0
+    },
+    {
+      "name": "step",
+      "type": "numeric",
+      "count": 30,
+      "missingRatio": 0.0,
+      "psi": 0.0,
+      "ks": 0.0,
+      "js": 0.0,
+      "status": "ok",
+      "reasons": [],
+      "filled": 0,
+      "clipped": 0
+    },
+    {
+      "name": "value",
+      "type": "numeric",
+      "count": 29,
+      "missingRatio": 0.033333,
+      "psi": 0.0,
+      "ks": 0.0,
+      "js": 0.0,
+      "status": "ok",
+      "reasons": [],
+      "filled": 1,
+      "clipped": 1
+    }
+  ],
+  "gates": {
+    "schema": "OK",
+    "quality": "OK",
+    "drift": "OK",
+    "overall": "PASS"
+  },
+  "drift": {
+    "checked": 4,
+    "passed": 4,
+    "warned": 0,
+    "failed": 0,
+    "maxPsi": 0.0
+  },
+  "fingerprint": "sha256:7b69cf341dcd919f67d946832a4693c22a3317abd3fd7a4031f2dc6e5e8e1d6c",
+  "input": {
+    "name": "sample_raw.csv",
+    "sha256": "b1e33c350cdb8f0ab4c2ff2189782773e2b395b30e6166a6db4692a7f57dfa9d",
+    "bytes": 491
+  },
+  "contract": {
+    "sha256": "sha256:a893e59c54a789a0402af7f3b01fbd1cfe4ff560606165d9b4df2662693b6406"
+  },
+  "runtime": {
+    "python": "3.12.14",
+    "pandas": "2.3.3",
+    "platform": "Windows-11-10.0.26200-SP0"
+  },
+  "git": {
+    "commit": "fc2be357a499f4dc3417cbf13374dc4be2413f88",
+    "dirty": true
+  },
+  "summary": {
+    "samples": 30,
+    "primaryMetric": "value",
+    "mean": 100.6625,
+    "std": 1.5768,
+    "metrics": {
+      "cost_ms": {
+        "count": 30,
+        "mean": 121.3667,
+        "std": 4.5447,
+        "min": 113.0,
+        "max": 131.0
+      },
+      "value": {
+        "count": 30,
+        "mean": 100.6625,
+        "std": 1.5768,
+        "min": 97.6,
+        "max": 104.475
+      }
+    },
+    "groups": {
+      "idColumns": [
+        "sim_id",
+        "step"
+      ],
+      "unique": {
+        "unique_sim_id": 10
+      }
+    },
+    "cost": {
+      "count": 30,
+      "mean": 121.3667,
+      "p50": 121.0,
+      "max": 131.0,
+      "total": 3641.0
+    }
+  }
+}

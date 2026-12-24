@@ -1,20 +1,21 @@
 #!/usr/bin/env node
-// Sync the generated DASHBOARD_DATA block in client.js from real benchmark artifacts.
+// Sync the generated DASHBOARD_DATA block in client.js from real artifacts.
 //
 // Inputs (all checked into the repo / produced by local real runs):
-//   bench/quality/results-0.3.0.json      P0 quality injection benchmark
+//   bench/quality/demo-audit.json         read-only live audit snapshot (scidata_pipeline audit)
+//   bench/quality/results-0.3.0.json      P0 offline synthetic quality benchmark (injected errors)
 //   bench/quality/contract-demo.yaml      profile(demo) contract
 //   bench/quality/validation-demo.json    validate --baseline result
 //   bench/quality/demo-run-manifest.json  manifest with deterministic fingerprint
-//   bench/results-0.3.2.json              plugin vs CLI benchmark
-//   bench/results-load-0.3.2.json         0.3.0 vs 0.3.2 load/memory comparison
-//   bench/package-stats-0.3.2.json        pnpm pack tarball stats (passed via --stats or default)
-//   bench/package-stats-0.3.0.json        previous tarball stats (measured from 0.3.0 tarball)
-//   bench/interaction-0.3.2.json          0.3.0 vs 0.3.2 real browser interaction benchmark
-//   bench/audit-0.3.2.json                SHA-256 audit manifest (scripts/audit.mjs)
+//   bench/results-0.3.3.json              plugin vs CLI benchmark
+//   bench/results-load-0.3.3.json         0.3.2 vs 0.3.3 load/memory comparison
+//   bench/package-stats-0.3.3.json        pnpm pack tarball stats (passed via --stats or default)
+//   bench/package-stats-0.3.2.json        previous tarball stats (measured from 0.3.2 tarball)
+//   bench/interaction-0.3.3.json          0.3.0 vs 0.3.3 real browser interaction benchmark
+//   bench/audit-0.3.3.json                SHA-256 audit manifest (scripts/audit.mjs)
 //
 // Usage:
-//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.3.2.json] [--check]
+//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.3.3.json] [--check]
 
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -24,11 +25,12 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const PLUGIN_DIR = resolve(SCRIPT_DIR, '..')
 const REPO_DIR = resolve(PLUGIN_DIR, '..')
+const PLUGIN_VERSION_FILE = '0.3.3'
 
 const args = process.argv.slice(2)
 const checkOnly = args.includes('--check')
 const statsIdx = args.indexOf('--stats')
-const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.3.2.json')
+const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.3.3.json')
 
 function readText(path) {
   return readFileSync(path, 'utf8')
@@ -51,16 +53,33 @@ function mean(values) {
 }
 
 const pkg = readJson(resolve(PLUGIN_DIR, 'package.json'))
+if (pkg.version !== PLUGIN_VERSION_FILE) {
+  throw new Error(`sync-dashboard.mjs targets ${PLUGIN_VERSION_FILE} but package.json is ${pkg.version}`)
+}
 const quality = readJson(resolve(REPO_DIR, 'bench/quality/results-0.3.0.json'))
 const validation = readJson(resolve(REPO_DIR, 'bench/quality/validation-demo.json'))
 const manifest = readJson(resolve(REPO_DIR, 'bench/quality/demo-run-manifest.json'))
-const bench = readJson(resolve(PLUGIN_DIR, 'bench/results-0.3.2.json'))
-const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.3.2.json'))
-const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.2.json'))
-const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.3.2.json'))
+const demoAudit = readJson(resolve(REPO_DIR, 'bench/quality/demo-audit.json'))
+const bench = readJson(resolve(PLUGIN_DIR, 'bench/results-0.3.3.json'))
+const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.3.3.json'))
+const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.3.json'))
+const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.3.3.json'))
 const stats = readJson(statsPath)
-const prevStats = readJson(resolve(PLUGIN_DIR, 'bench/package-stats-0.3.1.json'))
+const prevStats = readJson(resolve(PLUGIN_DIR, 'bench/package-stats-0.3.2.json'))
 const contractSha = sha256File(resolve(REPO_DIR, 'bench/quality/contract-demo.yaml'))
+const sampleSha = sha256File(resolve(REPO_DIR, 'examples/sample_raw.csv'))
+
+// The live section is a verbatim read-only snapshot produced by the Python core
+// (`python -m scidata_pipeline audit ...`). Refuse to embed a stale or writable one.
+if (demoAudit.schema !== 'scidata-audit/v1' || demoAudit.readonly !== true || demoAudit.available !== true) {
+  throw new Error('bench/quality/demo-audit.json is not a valid read-only scidata-audit/v1 snapshot; regenerate it with `python -m scidata_pipeline audit`')
+}
+if (demoAudit.contract?.sha256 !== `sha256:${contractSha}`) {
+  throw new Error('bench/quality/demo-audit.json contract digest is stale; regenerate it with `python -m scidata_pipeline audit`')
+}
+if (demoAudit.input?.sha256 !== sampleSha) {
+  throw new Error('bench/quality/demo-audit.json input digest does not match examples/sample_raw.csv; regenerate it')
+}
 
 const s = quality.summary || {}
 const missing = quality.scenarios?.missing || {}
@@ -108,155 +127,140 @@ const overheadPct = baselineWarm > 0 ? (overheadMs / baselineWarm) * 100 : 0
 const loadPrev = load.a || {}
 const loadCur = load.b || {}
 
-const timestamps = [quality.meta?.generated_at, bench.meta?.generatedAt, load.generatedAt, interaction.generatedAt].map((value) => Date.parse(value || ''))
+const timestamps = [quality.meta?.generated_at, bench.meta?.generatedAt, load.generatedAt, interaction.generatedAt, demoAudit.generatedAt].map((value) => Date.parse(value || ''))
   .filter(Number.isFinite)
 const generatedAt = new Date(timestamps.length ? Math.max(...timestamps) : 0).toISOString().replace(/\.\d{3}Z$/, 'Z')
-const coreVersion = manifest.version || '1.0.3'
-const pythonVersion = quality.meta?.runtime?.python || manifest.runtime?.python || 'unknown'
-const nodeVersion = load.node || 'unknown'
+const coreVersion = manifest.version || '1.0.4'
+const pythonVersion = manifest.runtime?.python || quality.meta?.runtime?.python || 'unknown'
+
+const live = {
+  ...demoAudit,
+  sourceNote: 'scidata_pipeline audit → bench/quality/demo-audit.json（只读快照，构建期嵌入；运行时可由 /scidata-audit 刷新）',
+}
 
 const generated = {
   pluginVersion: pkg.version,
   pythonVersion: coreVersion,
   generatedAt,
-  gates: {
-    schema: schemaGatePass ? 'OK' : 'FAIL',
-    quality: qualityGateOk ? 'OK' : 'FAIL',
-    drift: driftGateOk ? 'OK' : 'FAIL',
-    overall: overallPass ? 'PASS' : 'FAIL',
-  },
-  kpis: [
-    {
-      key: 'missing',
-      label: '缺失修复准确率',
-      sub: 'Missing accuracy',
-      value: round(s.missing_accuracy || 0, 6),
-      display: `${((s.missing_accuracy || 0) * 100).toFixed(1)}%`,
-      hint: `1σ 容差 · MAE ${Number(s.imputation_mae || 0).toFixed(2)}`,
-    },
-    {
-      key: 'outlier',
-      label: '异常检测 F1',
-      sub: 'Outlier F1',
-      value: round(s.outlier_f1 || 0, 6),
-      display: Number(s.outlier_f1 || 0).toFixed(3),
-      hint: `P ${Number(s.outlier_precision || 0).toFixed(3)} · R ${Number(s.outlier_recall || 0).toFixed(3)}`,
-    },
-    {
-      key: 'drift',
-      label: '漂移检测 F1',
-      sub: 'Drift F1',
-      value: round(s.drift_f1 || 0, 6),
-      display: `${((s.drift_f1 || 0) * 100).toFixed(0)}%`,
-      hint: `${driftedCount} / ${driftColumns.length} 列漂移 · FPR ${((s.drift_false_positive_rate || 0) * 100).toFixed(0)}%`,
-    },
-    {
-      key: 'consistency',
-      label: '插件 / CLI 一致率',
-      sub: 'Consistency',
-      value: pluginConsistency.total ? pluginConsistency.matched / pluginConsistency.total : 0,
-      display: `${pluginConsistency.matched ?? '—'} / ${pluginConsistency.total ?? '—'}`,
-      hint: `核心 ${coreConsistency.matched ?? '—'}/${coreConsistency.total ?? '—'} · 基准 ${bench.accuracy?.matched ?? '—'}/${bench.accuracy?.samples ?? '—'}`,
-    },
-  ],
-  cleaning: {
-    rowsIn: Number(missing.cleaning?.rows_in ?? quality.meta?.rows ?? 0),
-    rowsOut: Number(missing.cleaning?.rows_out ?? quality.meta?.rows ?? 0),
-    dropped: Number(missing.cleaning?.rows_dropped ?? 0),
-    filled,
-    clipped,
-    fillStrategy: missing.cleaning?.fill_strategy || 'median',
-    outlierMethod: clipReport.method || outlier.cleaning?.outlier_method || 'iqr',
-    note: `缺失场景填充 ${filled} · 异常场景截断 ${clipped}（各 ${quality.meta?.rows ?? 0} 行）`,
-    columns: [
+  mode: 'read-only',
+  live,
+  benchmark: {
+    kind: 'synthetic-offline',
+    overall: round(s.overall_accuracy || 0, 6),
+    title: '离线合成基准评测 · Benchmark（注入错误 · synthetic/offline）',
+    disclaimer: '注入错误 · synthetic/offline · 离线合成基准，不代表实时数据被自动修改',
+    kpis: [
       {
-        name: 'value',
-        missingBefore: Number(fillReport.value || 0),
-        missingAfter: 0,
-        clipped: Number(clipReport.clipped || 0),
-        low: clipReport.low ?? null,
-        high: clipReport.high ?? null,
+        key: 'missing',
+        label: '缺失修复准确率',
+        sub: 'Missing accuracy',
+        value: round(s.missing_accuracy || 0, 6),
+        display: `${((s.missing_accuracy || 0) * 100).toFixed(1)}%`,
+        hint: `1σ 容差 · MAE ${Number(s.imputation_mae || 0).toFixed(2)}`,
       },
       {
-        name: 'cost_ms',
-        missingBefore: Number(fillReport.cost_ms || 0),
-        missingAfter: 0,
-        clipped: 0,
-        low: null,
-        high: null,
+        key: 'outlier',
+        label: '异常检测 F1',
+        sub: 'Outlier F1',
+        value: round(s.outlier_f1 || 0, 6),
+        display: Number(s.outlier_f1 || 0).toFixed(3),
+        hint: `P ${Number(s.outlier_precision || 0).toFixed(3)} · R ${Number(s.outlier_recall || 0).toFixed(3)}`,
+      },
+      {
+        key: 'drift',
+        label: '漂移检测 F1',
+        sub: 'Drift F1',
+        value: round(s.drift_f1 || 0, 6),
+        display: `${((s.drift_f1 || 0) * 100).toFixed(0)}%`,
+        hint: `${driftedCount} / ${driftColumns.length} 列漂移 · FPR ${((s.drift_false_positive_rate || 0) * 100).toFixed(0)}%`,
+      },
+      {
+        key: 'consistency',
+        label: '插件 / CLI 一致率',
+        sub: 'Consistency',
+        value: pluginConsistency.total ? pluginConsistency.matched / pluginConsistency.total : 0,
+        display: `${pluginConsistency.matched ?? '—'} / ${pluginConsistency.total ?? '—'}`,
+        hint: `核心 ${coreConsistency.matched ?? '—'}/${coreConsistency.total ?? '—'} · 基准 ${bench.accuracy?.matched ?? '—'}/${bench.accuracy?.samples ?? '—'}`,
       },
     ],
-  },
-  quality: {
-    overall: round(s.overall_accuracy || 0, 6),
-    missing: {
-      accuracy: round(missingMetric.accuracy || 0, 6),
-      mae: round(missingMetric.imputation_mae || 0, 6),
-      rmse: round(missingMetric.imputation_rmse || 0, 6),
-      completeness: round(missingMetric.completeness || 0, 6),
-    },
-    outlier: {
-      accuracy: round(outlierMetric.accuracy || 0, 6),
-      f1: round(outlierMetric.detection_f1 || 0, 6),
-      precision: round(outlierMetric.detection_precision || 0, 6),
-      recall: round(outlierMetric.detection_recall || 0, 6),
-      repairAccuracy: round(outlierMetric.repair_accuracy || 0, 6),
-      repairMae: round(outlierMetric.repair_mae || 0, 6),
-      repairRmse: round(outlierMetric.repair_rmse || 0, 6),
+    quality: {
+      overall: round(s.overall_accuracy || 0, 6),
+      missing: {
+        accuracy: round(missingMetric.accuracy || 0, 6),
+        mae: round(missingMetric.imputation_mae || 0, 6),
+        rmse: round(missingMetric.imputation_rmse || 0, 6),
+        completeness: round(missingMetric.completeness || 0, 6),
+        injectedCells: filled,
+        injectedRows: missing.injected_missing ?? null,
+        rows: Number(missing.cleaning?.rows_in ?? quality.meta?.rows ?? 0),
+      },
+      outlier: {
+        accuracy: round(outlierMetric.accuracy || 0, 6),
+        f1: round(outlierMetric.detection_f1 || 0, 6),
+        precision: round(outlierMetric.detection_precision || 0, 6),
+        recall: round(outlierMetric.detection_recall || 0, 6),
+        repairAccuracy: round(outlierMetric.repair_accuracy || 0, 6),
+        repairMae: round(outlierMetric.repair_mae || 0, 6),
+        repairRmse: round(outlierMetric.repair_rmse || 0, 6),
+        injectedOutliers: outlier.injected_outliers ?? null,
+        clipped: Number(clipReport.clipped || 0),
+      },
+      drift: {
+        accuracy: round(driftMetric.accuracy || 0, 6),
+        f1: round(driftMetric.f1 || 0, 6),
+        precision: round(driftMetric.precision || 0, 6),
+        recall: round(driftMetric.recall || 0, 6),
+        fpr: round(driftMetric.false_positive_rate || 0, 6),
+        meanPsiDrifted: round(driftMetric.mean_psi_drifted || 0, 6),
+        meanPsiStable: round(driftMetric.mean_psi_stable || 0, 6),
+        drifted: driftedCount,
+        checked: driftColumns.length,
+      },
+      rows: [
+        {
+          id: 'Q1',
+          scenario: '缺失注入 · Missing',
+          injected: `${filled} 格 / ${missing.injected_missing ?? '—'} 行`,
+          accuracy: round(s.missing_accuracy || 0, 6),
+          f1: null,
+          error: `MAE ${Number(s.imputation_mae || 0).toFixed(2)} · RMSE ${Number(s.imputation_rmse || 0).toFixed(2)}`,
+          consistency: `${pluginConsistency.matched ?? '—'} / ${pluginConsistency.total ?? '—'}`,
+        },
+        {
+          id: 'Q2',
+          scenario: '异常注入 · Outlier',
+          injected: `${outlier.injected_outliers ?? '—'} 点`,
+          accuracy: round(s.outlier_accuracy || 0, 6),
+          f1: round(s.outlier_f1 || 0, 6),
+          error: `MAE ${Number(s.repair_mae || 0).toFixed(2)} · RMSE ${Number(s.repair_rmse || 0).toFixed(2)}`,
+          consistency: `${pluginConsistency.matched ?? '—'} / ${pluginConsistency.total ?? '—'}`,
+        },
+        {
+          id: 'Q3',
+          scenario: '分布漂移 · Drift',
+          injected: `${driftedCount} / ${driftColumns.length} 列`,
+          accuracy: round(s.drift_accuracy || 0, 6),
+          f1: round(s.drift_f1 || 0, 6),
+          error: `FPR ${((s.drift_false_positive_rate || 0) * 100).toFixed(1)}% · PSI ${Number(s.drift_mean_psi_drifted ?? driftMetric.mean_psi_drifted ?? 0).toFixed(2)}`,
+          consistency: `${pluginConsistency.matched ?? '—'} / ${pluginConsistency.total ?? '—'}`,
+        },
+        {
+          id: 'Q4',
+          scenario: 'Schema 门禁 · Gates',
+          injected: '缺列 / 新列 / 规则',
+          accuracy: schemaGatePass ? 1 : 0,
+          f1: null,
+          error: schemaGatePass ? '缺列拒绝 · 新列告警' : '门禁未通过',
+          consistency: `${[schema.missing_required_fails, schema.new_column_warned, schema.extra_new_column_ok].filter(Boolean).length} / 3`,
+        },
+      ],
     },
     drift: {
-      accuracy: round(driftMetric.accuracy || 0, 6),
-      f1: round(driftMetric.f1 || 0, 6),
-      precision: round(driftMetric.precision || 0, 6),
-      recall: round(driftMetric.recall || 0, 6),
-      fpr: round(driftMetric.false_positive_rate || 0, 6),
-      meanPsiDrifted: round(driftMetric.mean_psi_drifted || 0, 6),
-      meanPsiStable: round(driftMetric.mean_psi_stable || 0, 6),
+      columns: driftColumns,
+      drifted: driftedCount,
+      checked: driftColumns.length,
+      schemaOk: schemaGatePass,
     },
-    rows: [
-      {
-        id: 'Q1',
-        scenario: '缺失注入 · Missing',
-        injected: `${filled} 格 / ${missing.injected_missing ?? '—'} 行`,
-        accuracy: round(s.missing_accuracy || 0, 6),
-        f1: null,
-        error: `MAE ${Number(s.imputation_mae || 0).toFixed(2)} · RMSE ${Number(s.imputation_rmse || 0).toFixed(2)}`,
-        consistency: `${pluginConsistency.matched ?? '—'} / ${pluginConsistency.total ?? '—'}`,
-      },
-      {
-        id: 'Q2',
-        scenario: '异常注入 · Outlier',
-        injected: `${outlier.injected_outliers ?? '—'} 点`,
-        accuracy: round(s.outlier_accuracy || 0, 6),
-        f1: round(s.outlier_f1 || 0, 6),
-        error: `MAE ${Number(s.repair_mae || 0).toFixed(2)} · RMSE ${Number(s.repair_rmse || 0).toFixed(2)}`,
-        consistency: `${pluginConsistency.matched ?? '—'} / ${pluginConsistency.total ?? '—'}`,
-      },
-      {
-        id: 'Q3',
-        scenario: '分布漂移 · Drift',
-        injected: `${driftedCount} / ${driftColumns.length} 列`,
-        accuracy: round(s.drift_accuracy || 0, 6),
-        f1: round(s.drift_f1 || 0, 6),
-        error: `FPR ${((s.drift_false_positive_rate || 0) * 100).toFixed(1)}% · PSI ${Number(s.drift_mean_psi_drifted ?? driftMetric.mean_psi_drifted ?? 0).toFixed(2)}`,
-        consistency: `${pluginConsistency.matched ?? '—'} / ${pluginConsistency.total ?? '—'}`,
-      },
-      {
-        id: 'Q4',
-        scenario: 'Schema 门禁 · Gates',
-        injected: '缺列 / 新列 / 规则',
-        accuracy: schemaGatePass ? 1 : 0,
-        f1: null,
-        error: schemaGatePass ? '缺列拒绝 · 新列告警' : '门禁未通过',
-        consistency: `${[schema.missing_required_fails, schema.new_column_warned, schema.extra_new_column_ok].filter(Boolean).length} / 3`,
-      },
-    ],
-  },
-  drift: {
-    columns: driftColumns,
-    drifted: driftedCount,
-    checked: driftColumns.length,
-    schemaOk: schemaGatePass,
   },
   performance: {
     benchmarkConsistency: { matched: bench.accuracy?.matched ?? 0, total: bench.accuracy?.samples ?? 0 },
@@ -276,7 +280,7 @@ const generated = {
       rssImportMB: round((loadCur.rssDeltaImportMedian || 0) / 1048576, 3),
     },
     loadPrevious: {
-      version: loadPrev.version || '0.3.0',
+      version: loadPrev.version || '0.3.2',
       importMs: round(loadPrev.importMsMedian || 0, 2),
       heapImportMB: round((loadPrev.heapDeltaImportMedian || 0) / 1048576, 3),
       rssImportMB: round((loadPrev.rssDeltaImportMedian || 0) / 1048576, 3),
@@ -286,7 +290,7 @@ const generated = {
       // client does not oscillate by a few gzip bytes; the dashboard formats it as MB.
       tarballBytes: Math.round(Number(stats.tarball_bytes || 0) / 1024) * 1024,
       previousTarballBytes: Number(prevStats.tarball_bytes || 0),
-      previousVersion: '0.3.1',
+      previousVersion: '0.3.2',
       libBytes: Number(stats.lib_bytes || 0),
       clientBytes: Number(stats.client_bytes || 0),
       files: Number(stats.files || 0),
@@ -299,7 +303,7 @@ const generated = {
       environment: interaction.environment?.browser || 'Chrome headless CDP',
       runs: interaction.runs || 5,
       before: {
-        version: interaction.before?.version || '0.3.0',
+        version: interaction.before?.version || '0.3.2',
         openMs: round(interaction.before?.openMs || 0, 2),
         domNodes: Number(interaction.before?.domNodes || 0),
       },
@@ -313,28 +317,6 @@ const generated = {
       },
     },
   },
-  fingerprints: [
-    {
-      label: '运行指纹 · Manifest',
-      value: manifest.fingerprint || 'sha256:missing',
-      hint: 'inputs + config + cleaning + version + commit（manifest.py）',
-    },
-    {
-      label: '契约摘要 · Contract',
-      value: `sha256:${contractSha}`,
-      hint: `profile(demo) → contract-demo.yaml · ${validation.rows ?? '—'} 行 / ${Object.keys(validation.drift?.columns || {}).length} 列`,
-    },
-    {
-      label: '版本矩阵 · Versions',
-      value: `Python 核心 ${coreVersion} · 插件 ${pkg.version}`,
-      hint: 'v1.0.3 tag 未改动；P0 CLI 向后兼容 · 0.3.2 只读交互面板',
-    },
-    {
-      label: '采样环境 · Runtime',
-      value: `Python ${pythonVersion} · Node ${nodeVersion}`,
-      hint: `${quality.meta?.runtime?.pandas ? `pandas ${quality.meta.runtime.pandas}` : 'pandas'} · seed ${quality.meta?.seed ?? '—'} · ${load.runs ?? '—'} runs`,
-    },
-  ],
   audit: {
     checked: Number(audit.checked ?? (audit.files || []).length),
     total: Number(audit.total ?? (audit.files || []).length),
@@ -349,7 +331,7 @@ const generated = {
       verified: file.verified !== false,
     })),
   },
-  provenance: '真实执行：bench/quality/results-0.3.0.json · bench/results-0.3.2.json · bench/results-load-0.3.2.json · bench/interaction-0.3.2.json · bench/audit-0.3.2.json',
+  provenance: '真实执行：bench/quality/demo-audit.json（scidata_pipeline audit）· bench/quality/results-0.3.0.json · bench/results-0.3.3.json · bench/results-load-0.3.3.json · bench/interaction-0.3.3.json · bench/audit-0.3.3.json',
 }
 
 const clientPath = resolve(PLUGIN_DIR, 'client.js')
@@ -359,7 +341,7 @@ const end = '// END GENERATED DASHBOARD DATA'
 const startIdx = source.indexOf(begin)
 const endIdx = source.indexOf(end)
 if (startIdx < 0 || endIdx < 0 || endIdx <= startIdx) throw new Error('generated dashboard markers not found in client.js')
-const block = `${begin}\n    // Regenerated by scripts/sync-dashboard.mjs from real benchmark artifacts.\n    const DASHBOARD_DATA = ${JSON.stringify(generated, null, 2).replace(/\n/g, '\n    ')};\n    ${end}`
+const block = `${begin}\n    // Regenerated by scripts/sync-dashboard.mjs from real artifacts (read-only live audit + offline benchmark).\n    const DASHBOARD_DATA = ${JSON.stringify(generated, null, 2).replace(/\n/g, '\n    ')};\n    ${end}`
 const updated = source.slice(0, startIdx) + block + source.slice(endIdx + end.length)
 if (/#[0-9a-fA-F]{3,8}\b/.test(JSON.stringify(generated))) {
   throw new Error('generated dashboard data contains a literal hex color-like token')
@@ -374,14 +356,14 @@ if (checkOnly) {
   writeFileSync(clientPath, updated)
   console.log(`synced dashboard data into client.js (${updated.length} chars)`)
 }
-const dashboardPath = resolve(PLUGIN_DIR, 'bench/dashboard-data-0.3.2.json')
+const dashboardPath = resolve(PLUGIN_DIR, 'bench/dashboard-data-0.3.3.json')
 const dashboardJson = `${JSON.stringify(generated, null, 2)}\n`
 if (checkOnly) {
   if (readText(dashboardPath) !== dashboardJson) {
-    console.error('bench/dashboard-data-0.3.2.json is out of date; run node scripts/sync-dashboard.mjs')
+    console.error('bench/dashboard-data-0.3.3.json is out of date; run node scripts/sync-dashboard.mjs')
     process.exit(1)
   }
 } else {
   writeFileSync(dashboardPath, dashboardJson)
-  console.log(`wrote bench/dashboard-data-0.3.2.json (gates=${generated.gates.overall}, kpis=${generated.kpis.map(k => k.display).join(' / ')})`)
+  console.log(`wrote bench/dashboard-data-0.3.3.json (live gates=${generated.live.gates.overall} rows=${generated.live.rows} filled=${generated.live.cleaning.filled} clipped=${generated.live.cleaning.clipped} benchmark overall=${generated.benchmark.overall})`)
 }

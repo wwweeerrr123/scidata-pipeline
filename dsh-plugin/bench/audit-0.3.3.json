@@ -1,0 +1,89 @@
+{
+  "schema": "scidata-audit/v1",
+  "pluginVersion": "0.3.3",
+  "algorithm": "sha256",
+  "generatedAt": "2026-12-24T07:20:04.180Z",
+  "checked": 11,
+  "total": 11,
+  "ok": true,
+  "note": "哈希在本地由 scripts/audit.mjs 核对；同一输入 + 配置 + 版本可复现同一运行指纹。审计只读，不修改数据。",
+  "files": [
+    {
+      "path": "bench/quality/demo-audit.json",
+      "label": "只读实时审计快照 demo-audit.json（scidata_pipeline audit）",
+      "sha256": "7d54e9db82a89285cfbddce75e203e5edd3ae2469c3cad006e542b66bc25bcdc",
+      "bytes": 3181,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/demo-summary.json",
+      "label": "demo 运行 summary 产物 1.0.4",
+      "sha256": "35d5f3076b3b8e95813e4890b25b2ee0ed349ae60bffe0b466b2bd1d79ef7994",
+      "bytes": 4261,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/results-0.3.0.json",
+      "label": "离线合成质量基准原始结果（0.3.0 冻结）",
+      "sha256": "e7ecf97889374f06ed24f1b34f820a82c33db1103068124cfd09efe6d9aef9d4",
+      "bytes": 11212,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/contract-demo.yaml",
+      "label": "Profile 契约 contract-demo.yaml",
+      "sha256": "a893e59c54a789a0402af7f3b01fbd1cfe4ff560606165d9b4df2662693b6406",
+      "bytes": 4546,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/validation-demo.json",
+      "label": "validate --baseline 校验输出",
+      "sha256": "a284d5e5e04225fd50ba9d021751487cb88016aee9f44684a4bc244b35fc1301",
+      "bytes": 2097,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/demo-run-manifest.json",
+      "label": "运行 manifest（确定性指纹）",
+      "sha256": "495d0c920702e7399607ae10d96f6f163238a3c8574dcbb33c9286f9cb4ffd7b",
+      "bytes": 2620,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/results-0.3.3.json",
+      "label": "插件 vs CLI 基准 0.3.3",
+      "sha256": "c2d7d11669e2076bbdd897c298d1e9a48db186805584a348ab739b3a66953780",
+      "bytes": 9114,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/results-load-0.3.3.json",
+      "label": "加载 / 内存对比 0.3.3",
+      "sha256": "2aa1c9ff19fde6adf23a7e989ced607ce8141b774938a5661b0341abe3eddafb",
+      "bytes": 1728,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/interaction-0.3.3.json",
+      "label": "交互对比 0.3.0 → 0.3.3",
+      "sha256": "80073e8b880f9d03510364d473f83168d1a142b894c61b8b9736fc9166c00cf2",
+      "bytes": 21180,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/src/version.ts",
+      "label": "插件版本声明",
+      "sha256": "f4b1a6a11384a7fe91bc2f39d9041631d6357545d581e393853622f140b3fd71",
+      "bytes": 598,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/package.json",
+      "label": "插件 manifest 0.3.3",
+      "sha256": "02b20f75bae6ce09f06663d8122bd17a2a697f2a7e3fbcae93ff3f28272b0dd8",
+      "bytes": 3657,
+      "verified": true
+    }
+  ]
+}

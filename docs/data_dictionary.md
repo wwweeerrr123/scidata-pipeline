@@ -49,7 +49,7 @@
 
 | 字段 | 含义 | 示例 |
 | --- | --- | --- |
-| `tool` / `version` | 工具名与版本 | `scidata-pipeline` / `1.0.3` |
+| `tool` / `version` | 工具名与版本 | `scidata-pipeline` / `1.0.4` |
 | `generated_at` | UTC 时间戳 | `2026-12-18T07:21:33Z` |
 | `inputs` | 输入文件名 → `{path, bytes, sha256}` | 30 行示例的 sha256 以 `b1e33c35…` 开头 |
 | `config` | 本次生效配置快照（含默认值补全） | 含 `fill_strategy`、`outlier_method`、`chunksize` 等 |

@@ -66,6 +66,15 @@ scidata quality-bench --rows 1200 --seed 20261222 [--json] [--skip-plugin] [--pl
 
 0.3.0 新增：固定 seed 合成缺失、异常、漂移场景并真实执行清洗与基线门禁，输出缺失/异常/漂移准确率、F1、修复误差、列级漂移指标与核心/CLI/插件一致性。默认 1200 行/场景，真实评测结果与口径见仓库 `bench/quality/`。
 
+## `audit`（1.0.4 新增）
+
+```bash
+scidata audit --summary out/summary.json --manifest out/manifest.json \
+              [--validation out/validation.json] [--contract contract.yaml] [--json] [--output audit.json]
+```
+
+把已有的清洗汇总、运行 manifest、契约与 `validate --baseline` 报告汇总成一份**只读**审计文档（`schema: "scidata-audit/v1"`、`readonly: true`）：`rows`、`cleaning`（真实缺失率 / 填充数 / 截断数 / 保留行数）、`columns`、`gates`（schema / quality / drift → `OK` / `FAIL` / `SKIP`）、`drift`、`fingerprint`、`input`、`contract`、`runtime`、`git` 与分组 `summary.groups`。
+`--summary` / `--manifest` / `--validation` / `--contract` 至少传一个，否则退出码 2；`--json` 打印 JSON，`--output <path>` 同时写入文件。**只读已有产物，不修改任何数据文件。**
 ## `report`
 
 ```bash

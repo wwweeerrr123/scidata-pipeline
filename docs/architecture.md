@@ -44,6 +44,8 @@ flowchart TD
 | `manifest.py` | 输入 SHA256、配置快照、git commit/dirty、运行环境、UTC 时间 | 标准库 |
 | `report.py` | Markdown / HTML 渲染（HTML 做转义） | 标准库 |
 | `pipeline.py` | 编排单遍与分块两条执行路径 | 上面全部 |
+| `validation.py` | `build_validation_report`：校验报告构建（1.0.4 从 cli 拆出，`cli._build_validation_report` 保留别名） | pandas |
+| `audit.py` | 只读审计 `scidata-audit/v1`：`build_audit` / `load_audit_files` / `format_audit_text` / `audit_gates` | 标准库 |
 | `cli.py` | 子命令与退出码 | argparse |
 | `compat.py` | 旧 API 的兼容实现（`main`、`parse_args`、`resolve_path`） | 上面全部 |
 | `src/clean.py` 等 | re-export 薄壳，保证 v0.1–v0.3 的调用方式继续可用 | 包 |

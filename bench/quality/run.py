@@ -73,6 +73,12 @@ def _generate_demo_artifacts(out_dir: Path) -> None:
             json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
+        # v1.0.4: the read-only audit snapshot (scidata audit) also reads the
+        # real run summary; keep it next to the manifest from the same run.
+        (out_dir / "demo-summary.json").write_text(
+            json.dumps(result["summary"], ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 

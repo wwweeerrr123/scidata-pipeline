@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.3（`dsh-scidata-plugin`，配合 Python 核心 1.0.4）
+
+- **实时数据面板外观与体验重做**：点开原生 `数据面板` 标签后第一眼就是完整只读审计界面（不再停留在“打开完整面板”引导页）。采用 DSH context 面板风格并升级：高密度多卡片网格、深色主题（兼容浅色）、圆角卡片、紧凑 KPI、环形图 + 图例、分段进度条 / 时间轴、分组统计、可折叠与筛选列表、状态色高亮、细腻悬停/过渡动画；全部颜色来自 DSH 主题 token，支持 `prefers-reduced-motion`。
+- **指标语义严格区分**：首屏实时总览只呈现当前数据的只读审计指标（真实缺失率 3.33% = 1/30、填充 1、异常截断 1、保留行数 30/30、契约/质量/漂移门禁 OK/OK/OK → PASS、运行指纹 `sha256:7b69cf34…`）。清洗恢复准确率（58.1%）、异常 F1（0.938）、漂移 F1（1.0）移入独立的可折叠 **离线合成基准评测 / Benchmark（synthetic / offline）** 卡片，并带“离线 · synthetic / offline”徽标与免责声明，避免被误读为实时自动改数。
+- **插件侧架构**：客户端拆为事件/状态适配层（实时审计快照摄入、不可见或折叠时暂停的按需监听、节流防抖刷新）、渲染层（由纯 view-model 辅助函数生成 KPI / 环形图 / 时间轴 / 分段条 / 列表卡片）与缓存及生命周期层（per-mount controller、快照缓存、卸载/关闭时释放 observer 与 listener）。新增 `src/scidata/audit.ts` 在 TypeScript 侧镜像 `scidata-audit/v1`，用于校验与一致性测试。
+- **Python 核心 1.0.4**：新增 `scidata_pipeline.audit` 模块（`AUDIT_SCHEMA = "scidata-audit/v1"`、`build_audit` / `load_audit_files` / `format_audit_text` / `audit_gates`、分组 `summary.groups`），`build_validation_report` 拆到 `scidata_pipeline.validation`（保留 `cli._build_validation_report` 别名），新增 `scidata audit` 子命令（`--summary` / `--manifest` / `--validation` / `--contract` / `--json` / `--output`）。默认清洗语义、旧 CLI 入口与 demo 输出（填充缺失 1 个，截断异常 1 个，样本数 30）不变。
+- **真实性能与对比**：Chrome/CDP 实测数据在 `dsh-plugin/bench/interaction-0.3.3.json` 与 `dsh-plugin/BENCHMARKS.md`；负向或无收益方案（transform 拖拽）在探针测量后已回退，不包装成提升。
+- **验证**：TS 222/222、Python 96/96、`pnpm run audit`（11 个文件）与 `sync-dashboard --check` 通过；插件 vs Python CLI 9/9 一致；TS 与 Python 的只读审计输出 17 个字段完全一致；隔离 `DSH_HOME` 全新安装 0.3.3 tarball 的真实 Web UAT（深/浅色、桌面/移动端、拖动/停靠/最大化/折叠/筛选/tooltip/键盘）通过。
+- **打包与发布状态**：`dsh-plugin/dist/dsh-scidata-plugin-0.3.3.tgz` 24 个文件、约 2.01 MB（精确字节与最终 SHA-256 见 `dsh-plugin/bench/package-stats-0.3.3.json` 与发布交接）；npm 与 awesome-dsh-plugin 按两天延迟约定本轮不发布，只准备 GitHub 合并与交接。详细条目见 [`dsh-plugin/CHANGELOG.md`](dsh-plugin/CHANGELOG.md)。
+
+### DSH Plugin 0.3.2 / 0.3.1 / 0.3.0（历史条目索引）
+
+- `0.3.2`（2026-12-23）：`数据面板` 改为 DSH 官方 `conversation.view` 注册的原生标签，真实位于 `对话 / 轨迹` 同一 tablist 与同一水平行；首屏 132 DOM 节点、按需展开详情，消除 0.3.1 的 23.2 ms / 476 节点回退。
+- `0.3.1`（2026-12-23，版本号已回正）：交互式只读数据面板与 9 文件 SHA-256 审计；曾误标为 `0.4.0`（未发布 npm、无对应 tag），通过普通提交统一回正为 `0.3.1`，不改写历史。
+- `0.3.0`（2026-12-22）：`profile` 数据契约、`validate --baseline` 漂移门禁、`quality-bench` 质量评测与轻量数据面板。
+- 以上版本的完整说明见 [`dsh-plugin/CHANGELOG.md`](dsh-plugin/CHANGELOG.md)；根 CHANGELOG 此前未逐版补录，此处补齐索引。
+
 ### DSH Plugin 0.2.7（`dsh-scidata-plugin`，不改变 Python 核心版本与行为）
 
 - **“反馈意见”默认提交渠道改为 GitHub**：`DEFAULT_FEEDBACK_CHANNEL` 由 `local` 改为 `github`。点击“提交并跳转 GitHub”后，Host 侧 `FeedbackService` 生成包含反馈类型、标题、详情与插件版本（`0.2.7`）的预填 GitHub Issue 链接（无需 token、不发网络请求），客户端在新标签页真实打开 `github.com`；未登录时 GitHub 会先引导登录再回到预填页面，用户在 GitHub 页面点 “Submit new issue” 完成提交。弹窗被拦截时回执中保留醒目的“在 GitHub 打开 Issue”按钮与可点击链接，不伪造提交成功
@@ -43,6 +60,22 @@
 - `scidata_run` 使用 `yaml@2.9.1` 解析并编辑派生配置（支持 flow 根映射、`...` 后注释/空行，以及按 PyYAML 语义接受的重复键；覆盖前先删除所有同名键确保覆盖值最后生效；非法 YAML/非 mapping 提前报 `INVALID_CONFIG`）；`outlierMethod` 覆盖会清除 `outlier_chain` 确保生效；有界输出按 UTF-8 码点边界截断，不再产生 U+FFFD
 - 新增 `locale/en.json`、`locale/zh.json`、`icon.svg`、`CHANGELOG.md`、`tsconfig.test.json`，完善 `exports`/`files`/`publishConfig`/`sideEffects`/`peerDependenciesMeta`，类型检查覆盖源码与测试
 - TS 测试扩充到 68 个用例；README 同步配置、错误码、安全边界、打包发布与验证记录
+
+## [1.0.4] - 2026-12-24
+
+只读审计与模块边界的架构版本。**默认清洗语义零改动**：`summary.json` / `manifest.json` / `cleaned.csv` 口径与 1.0.3 一致（只有 `manifest.version` 从 `1.0.3` 变为 `1.0.4`），`python src/run_batch.py --config configs/demo.yaml` 输出仍为“填充缺失 1 个，截断异常 1 个 / 样本数 30”。依赖仍仅 `pandas` / `numpy` / `PyYAML`。
+
+### Added
+
+- `scidata_pipeline.audit` 模块：`AUDIT_SCHEMA = "scidata-audit/v1"`、`build_audit`、`load_audit_files`、`format_audit_text`、`audit_gates`。把清洗汇总、运行 manifest、契约与 `validate --baseline` 报告汇总为一份**只读**审计文档（`readonly: true`），字段包含 `rows`、`cleaning`、`columns`、`gates`、`drift`、`fingerprint`、`input`、`contract`、`runtime`、`git` 与按列分组的 `summary.groups`（标识列 / 唯一值）。
+- 新 CLI 子命令 `scidata audit`（别名 `audit`）：`--summary` / `--manifest` / `--validation` / `--contract` 至少传一个，支持 `--json` 与 `--output <path>`；同时提供 `python -m scidata_pipeline audit`。审计只读取已有产物，不写回、不改数据。
+- `scidata_pipeline.validation.build_validation_report`：把原先在 `cli.py` 内部的校验报告构建逻辑拆为独立模块，`cli._build_validation_report` 保留为兼容别名。
+- `bench/quality/` 新增可复现的审计样例：`demo-audit.json`、`demo-summary.json`、`validation-demo.json`、`demo-run-manifest.json`、`contract-demo.yaml`，以及 `tests/test_audit.py`。
+
+### Changed
+
+- 版本号 `1.0.3` → `1.0.4`（`__init__.__version__`、`pyproject.toml`、`CITATION.cff`、文档与测试断言）；旧 tag `v1.0.0`–`v1.0.3` 与旧入口不变。
+- 测试从 87 例增加到 **96 例**（新增 `tests/test_audit.py` 9 例，覆盖审计 schema、门禁聚合、分组、文本输出、CLI 入口与只读约束）。
 
 ## [1.0.3] - 2026-12-19
 

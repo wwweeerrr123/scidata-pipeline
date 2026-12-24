@@ -36,6 +36,8 @@ print(result["paths"])                   # 本次写了哪些文件
 | `build_audit_manifest` / `manifest_fingerprint` | `manifest` | 生成含 SHA256 / git / 环境与确定性指纹的 manifest |
 | `render_markdown` / `render_html` | `report` | 报告渲染 |
 | `register_fill` / `register_outlier` / `load_plugins` | `registry` | 插件机制 |
+| `build_audit` / `load_audit_files` / `format_audit_text` / `audit_gates` | `audit` | 1.0.4：只读审计文档 `scidata-audit/v1` 的构建、读取、文本格式化与门禁聚合 |
+| `build_validation_report` | `validation` | 1.0.4：校验报告构建（`cli._build_validation_report` 为兼容别名） |
 | `main(argv)` | `cli` | CLI 入口，返回退出码（测试里直接调它） |
 
 ## 自定义策略
