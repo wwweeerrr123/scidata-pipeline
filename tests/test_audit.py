@@ -11,6 +11,8 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+import pandas as pd
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
@@ -18,9 +20,8 @@ if str(SRC_DIR) not in sys.path:
 
 from scidata_pipeline import __version__, build_audit, cli, load_audit_files  # noqa: E402
 from scidata_pipeline.audit import AUDIT_SCHEMA, audit_gates, format_audit_text  # noqa: E402
-from scidata_pipeline.profile import build_contract, write_contract  # noqa: E402
 from scidata_pipeline.drift import validate_baseline  # noqa: E402
-import pandas as pd  # noqa: E402
+from scidata_pipeline.profile import build_contract, write_contract  # noqa: E402
 
 
 def real_summary():

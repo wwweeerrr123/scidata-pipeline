@@ -196,7 +196,8 @@ def build_audit(
         "schema": AUDIT_SCHEMA,
         "readonly": True,
         "available": bool(summary_obj or manifest_obj or validation_obj),
-        "generatedAt": manifest_obj.get("generated_at") or validation_obj and validation_obj.get("generated_at"),
+        "generatedAt": manifest_obj.get("generated_at")
+        or (validation_obj.get("generated_at") if validation_obj else None),
         "tool": manifest_obj.get("tool") or "scidata-pipeline",
         "version": manifest_obj.get("version") or __version__,
         "rows": samples,
