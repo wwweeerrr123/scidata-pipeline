@@ -1,6 +1,6 @@
 /** Plugin identity shared by runtime metadata, feedback records, and help text. */
 export const PLUGIN_NAME = 'dsh-scidata-plugin'
-export const PLUGIN_VERSION = '0.3.3'
+export const PLUGIN_VERSION = '0.3.4'
 
 /** Python core the plugin wraps (read-only audit snapshot schema side). */
 export const PYTHON_CORE_VERSION = '1.0.4'

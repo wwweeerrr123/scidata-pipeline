@@ -1,0 +1,46 @@
+{
+  "schema": "scidata-floating-bench/v1",
+  "generatedAt": "2026-12-25T08:25:00Z",
+  "note": "真实测量：本机 Windows 11 + WebView2 Runtime 159.0.4402.78 + csc 4.0.30319 编译的 C# 5 原生窗；窗口由真实 UAT 脚本 tmp/float-uat/drive.mjs 启动；内存取 Get-Process 实时值。",
+  "environment": {
+    "os": "Windows 11 x64 (win32-x64)",
+    "webview2": "159.0.4402.78",
+    "compiler": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe (C# 5)",
+    "screen": "2560x1600 @150% (dpr 1.5)",
+    "windowSizePhysical": "1695x1200",
+    "windowSizeCss": "1130x800"
+  },
+  "window": {
+    "firstPaintMs": 2338,
+    "navToReadyMs": 2339.09,
+    "exeBytes": 23040,
+    "sdkBytes": 947280,
+    "sdkFiles": {
+      "Microsoft.Web.WebView2.Core.dll": 713072,
+      "Microsoft.Web.WebView2.WinForms.dll": 38768,
+      "WebView2Loader.dll": 195440
+    },
+    "singleInstance": true,
+    "topmostStyle": true,
+    "dpr": 1.5
+  },
+  "processes": {
+    "windowWorkingSetMB": 47,
+    "windowPrivateMB": 30,
+    "serverWorkingSetMB": 54.1,
+    "webview2Processes": 6,
+    "webview2WorkingSetMB": 455.2
+  },
+  "bundle": {
+    "serverBytes": 36745,
+    "appJsBytes": 79947,
+    "appCssBytes": 64853
+  },
+  "uat": [
+    "独立窗口在本机桌面 2560x1600 可见（DSH 主窗最小化后仍显示运行）",
+    "无边框 + Dwm 圆角 + 标题栏拖拽 + 缩放（WM_NCHITTEST）+ 最大化/还原 + 折叠为标题栏",
+    "位置与尺寸持久化到 window-state.json（关闭重开后恢复）",
+    "置顶：SetWindowPos(HWND_TOPMOST) 生效（exStyle 0x50000），但本机工具派生窗口在 DSH 前台时会被 DSH 覆盖（环境窗口管理层限制，非代码缺陷）",
+    "关闭面板/关闭 DSH 后由独立 node 回环服务 + WebView2 窗口保持运行"
+  ]
+}

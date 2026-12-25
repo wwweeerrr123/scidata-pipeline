@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SciData Pipeline 数据清洗与反馈",
-    "description": "让 DSH 直接跑 SciData-Pipeline：读取仿真/实验日志 CSV，按显式配置填充缺失值、截断离群值并写出 cleaned.csv 与 summary.json，支持 profile 自动生成 contract.yaml、validate --baseline 的 schema/质量/分布漂移门禁与 quality-bench 真实评测。0.3.2 将“数据面板”通过官方 conversation.view 注册为与“对话/轨迹”（以及宿主提供的“上下文”等视图）同级的原生标签，点击打开可拖动、左右/底部停靠、8 向调整大小、最大化/还原、折叠、90%–120% 缩放、卡片筛选、tooltip、键盘与焦点恢复、移动端全屏及浅色主题的只读浮窗。首屏采用摘要卡与按需展开详情，保留清洗、质量、漂移、性能、运行指纹和 SHA-256 审计数据，同时降低打开耗时与 DOM 节点数。继续提供 scidata_demo、scidata_run、scidata_validate、scidata_feedback 四个工具；反馈按钮仍紧邻插件启用开关，默认生成 GitHub 预填 Issue，无 token 也可提交。Python 核心保持 v1.0.3；插件只读复述、审计、验证和可视化，不使用黑盒/LLM 推断或默认自动改数。需要 Python 3.9–3.13 与 pandas / numpy / PyYAML。"
+    "description": "让 DSH 直接跑 SciData-Pipeline：读取仿真/实验日志 CSV，按显式配置填充缺失值、截断离群值并写出 cleaned.csv 与 summary.json，支持 profile 自动生成 contract.yaml、validate --baseline 的 schema/质量/分布漂移门禁与 quality-bench 真实评测。0.3.4 将数据面板升级为系统级独立悬浮窗：detached 回环服务 + 原生无边框 WebView2 窗，可整屏任意拖动、缩放、停靠、置顶、最大化/还原、折叠、最小化并记忆位置，关闭面板或最小化 DSH 主窗后仍显示运行；外观对标 dsh-context，12 卡高密度网格、6 个只读实时审计 KPI、环形图/树状图/圆圈图/双折线与堆叠条、逐项详情浏览器 58 项（悬停预览、点击固定、筛选/排序/搜索/键盘），深色与浅色主题；离线合成基准评测独立折叠并标注口径。仍提供 scidata_demo、scidata_run、scidata_validate、scidata_feedback 四个工具，反馈按钮紧邻插件开关；Python 核心 v1.0.4，插件只读复述、审计、验证和可视化，不使用黑盒/LLM 推断或默认自动改数。需要 Python 3.9–3.13 与 pandas / numpy / PyYAML。"
   }
 }

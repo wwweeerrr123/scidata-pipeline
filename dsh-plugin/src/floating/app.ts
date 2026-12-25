@@ -1,0 +1,2353 @@
+/**
+ * System-level floating SciData data panel — vanilla TS/DOM app (no framework).
+ *
+ * Renders the read-only audit snapshot served by the detached loopback server
+ * (`floating-server.ts`) inside the native WebView2 window host
+ * (`floating/window/SciDataFloatingWindow.cs`), or in any browser for preview.
+ *
+ * Information architecture (aligned with dsh-context's density, extended):
+ *   - custom title bar (drag, pin, dock, theme, collapse, minimise, maximise)
+ *   - compact KPI strip: real-time read-only audit metrics only
+ *   - card grid: retention ring + legend, per-column profile bars, quality
+ *     gates + drift, pipeline stage bar, split bars, performance/package,
+ *     provenance/audit files, and a clearly separated collapsed
+ *     "离线合成基准评测 · synthetic/offline" card
+ *   - item-by-item inspector: hover preview, click to pin, type filter, sort,
+ *     search, keyboard navigation, live linkage with KPI/column rows
+ * Refresh is event-driven (SSE) + manual; it pauses when hidden or collapsed
+ * and is throttled/debounced. Nothing here ever mutates data.
+ */
+import {
+  FLOATING_SCHEMA,
+  isValidFloatingSnapshot,
+  type FloatingSnapshot,
+  type JsonRecord,
+} from './types.ts'
+
+type AnyRec = Record<string, any>
+
+export type ItemType = 'clean' | 'gate' | 'column' | 'drift' | 'perf' | 'fingerprint' | 'audit' | 'bench'
+export type ItemStatus = 'ok' | 'warn' | 'fail' | 'info'
+
+export interface BrowserItem {
+  readonly id: string
+  readonly type: ItemType
+  readonly title: string
+  readonly subtitle: string
+  readonly value: string
+  readonly status: ItemStatus
+  readonly detail: ReadonlyArray<readonly [string, string]>
+  readonly raw: unknown
+}
+
+export interface FloatingUiState {
+  snapshot: FloatingSnapshot | null
+  theme: 'dark' | 'light'
+  filter: ItemType | 'all'
+  query: string
+  sort: 'type' | 'name' | 'status'
+  pinnedId: string | null
+  hoverId: string | null
+  activeIndex: number
+  benchOpen: boolean
+  sse: 'connecting' | 'live' | 'offline' | 'paused'
+  refreshing: boolean
+  native: boolean
+  collapsed: boolean
+  topmost: boolean
+  maximized: boolean
+  dockOpen: boolean
+  inspectorOpen: boolean
+  flash: string | null
+  flashUntil: number
+}
+
+export const ITEM_TYPES: readonly ItemType[] = ['clean', 'gate', 'column', 'drift', 'perf', 'fingerprint', 'audit', 'bench']
+export const TYPE_LABEL: Record<ItemType | 'all', { zh: string; en: string }> = {
+  all: { zh: '全部', en: 'All' },
+  clean: { zh: '清洗', en: 'Cleaning' },
+  gate: { zh: '门禁', en: 'Gates' },
+  column: { zh: '列画像', en: 'Columns' },
+  drift: { zh: '漂移', en: 'Drift' },
+  perf: { zh: '性能', en: 'Perf' },
+  fingerprint: { zh: '指纹', en: 'Fingerprint' },
+  audit: { zh: '审计文件', en: 'Audit files' },
+  bench: { zh: '离线基准', en: 'Offline bench' },
+}
+const TYPE_ORDER: Record<ItemType, number> = { clean: 0, gate: 1, column: 2, drift: 3, perf: 4, fingerprint: 5, audit: 6, bench: 7 }
+const STATUS_ORDER: Record<ItemStatus, number> = { fail: 0, warn: 1, info: 2, ok: 3 }
+const PREFS_KEY = 'scidata.floating.ui.v1'
+
+// ---------------------------------------------------------------------------
+// pure helpers
+// ---------------------------------------------------------------------------
+
+export function esc(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function isRec(value: unknown): value is AnyRec {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function rec(value: unknown): AnyRec {
+  return isRec(value) ? value : {}
+}
+
+function arr<T = AnyRec>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : []
+}
+
+export function num(value: unknown, fallback = 0): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(n) ? n : fallback
+}
+
+export function fmtInt(value: unknown): string {
+  return Math.round(num(value)).toLocaleString('en-US')
+}
+
+export function fmtPct(ratio: unknown, digits = 1): string {
+  return `${(num(ratio) * 100).toFixed(digits)}%`
+}
+
+export function fmtMs(value: unknown, digits = 1): string {
+  const n = num(value)
+  return `${n.toFixed(digits)} ms`
+}
+
+export function fmtBytes(value: unknown): string {
+  const n = num(value)
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${Math.round(n)} B`
+}
+
+export function fmtMb(value: unknown, digits = 2): string {
+  return `${num(value).toFixed(digits)} MB`
+}
+
+export function shortHash(value: unknown, head = 12): string {
+  const text = String(value ?? '')
+  const raw = text.replace(/^sha256:/, '')
+  if (raw.length <= head) return raw
+  return `${raw.slice(0, head)}…`
+}
+
+export function clockTime(iso: unknown): string {
+  if (typeof iso !== 'string' || iso === '') return '—'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso.slice(11, 19) || '—'
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+export function parseSnapshot(raw: unknown): FloatingSnapshot | null {
+  if (!isRec(raw)) return null
+  const candidate = raw as FloatingSnapshot
+  if (!isRec(candidate.live) || !isRec(candidate.floating)) return null
+  if (candidate.floating.schema !== FLOATING_SCHEMA) return null
+  return candidate
+}
+
+/** Compact KPI definitions shown first — real-time read-only audit metrics only. */
+export interface KpiDef {
+  readonly id: string
+  readonly label: string
+  readonly sub: string
+  readonly value: string
+  readonly unit: string
+  readonly foot: string
+  readonly bar: number
+  readonly tone: ItemStatus
+  readonly hue: 'emerald' | 'blue' | 'amber' | 'violet' | 'cyan' | 'pink'
+}
+
+export function liveKpis(snapshot: FloatingSnapshot): KpiDef[] {
+  const live = rec(snapshot.live)
+  const cleaning = rec(live.cleaning)
+  const gates = rec(live.gates)
+  const drift = rec(live.drift)
+  const rowsOut = num(cleaning.rowsOut)
+  const rowsIn = num(cleaning.rowsIn)
+  const missingCells = num(cleaning.missingCells)
+  const filled = num(cleaning.filled)
+  const clipped = num(cleaning.clipped)
+  const retained = num(cleaning.retainedRatio, rowsIn > 0 ? rowsOut / rowsIn : 0)
+  const gateTotal = 3
+  const gatePass = ['schema', 'quality', 'drift'].filter((key) => String(gates[key] ?? '').toUpperCase() === 'OK').length
+  const driftChecked = num(drift.checked)
+  const driftPassed = num(drift.passed)
+  const maxPsi = num(drift.maxPsi)
+  return [
+    {
+      id: 'clean:rows',
+      label: '保留行数',
+      sub: 'Rows retained',
+      value: fmtInt(rowsOut),
+      unit: `/ ${fmtInt(rowsIn)}`,
+      foot: `丢弃 ${fmtInt(cleaning.rowsDropped)} · 保留率 ${fmtPct(retained)}`,
+      bar: Math.max(0, Math.min(1, retained)),
+      tone: retained >= 0.99 ? 'ok' : 'warn',
+      hue: 'emerald',
+    },
+    {
+      id: 'clean:fill',
+      label: '真实缺失 · 填充',
+      sub: 'Missing filled',
+      value: fmtInt(filled),
+      unit: '格',
+      foot: `缺失 ${fmtInt(missingCells)} 格 · 缺失率 ${fmtPct(cleaning.missingRate, 2)}`,
+      bar: missingCells > 0 ? Math.max(0.04, Math.min(1, filled / missingCells)) : 0,
+      tone: filled === missingCells ? 'ok' : 'warn',
+      hue: 'blue',
+    },
+    {
+      id: 'clean:clip',
+      label: '异常截断',
+      sub: 'Outliers clipped',
+      value: fmtInt(clipped),
+      unit: '处',
+      foot: `方法 ${String(cleaning.outlierMethod ?? '—').toUpperCase()} · 填充 ${String(cleaning.fillStrategy ?? '—')}`,
+      bar: clipped > 0 ? Math.min(1, clipped / Math.max(1, rowsOut)) * 4 : 0,
+      tone: 'info',
+      hue: 'amber',
+    },
+    {
+      id: 'gate:overall',
+      label: '质量门禁',
+      sub: 'Quality gates',
+      value: String(gates.overall ?? '—'),
+      unit: `${gatePass}/${gateTotal}`,
+      foot: `Schema ${gates.schema ?? '—'} · 质量 ${gates.quality ?? '—'} · 漂移 ${gates.drift ?? '—'}`,
+      bar: gatePass / gateTotal,
+      tone: String(gates.overall ?? '').toUpperCase() === 'PASS' ? 'ok' : 'fail',
+      hue: 'violet',
+    },
+    {
+      id: 'drift:summary',
+      label: '漂移校验',
+      sub: 'Drift checks',
+      value: `${fmtInt(driftPassed)}/${fmtInt(driftChecked)}`,
+      unit: '列',
+      foot: `告警 ${fmtInt(drift.warned)} · 失败 ${fmtInt(drift.failed)} · max PSI ${maxPsi.toFixed(3)}`,
+      bar: driftChecked > 0 ? driftPassed / driftChecked : 0,
+      tone: num(drift.failed) > 0 ? 'fail' : num(drift.warned) > 0 ? 'warn' : 'ok',
+      hue: 'cyan',
+    },
+    {
+      id: 'fingerprint:run',
+      label: '运行指纹',
+      sub: 'Run fingerprint',
+      value: shortHash(live.fingerprint, 10),
+      unit: '',
+      foot: `SHA-256 · ${live.version ? `核心 ${live.version}` : 'scidata-audit/v1'}`,
+      bar: 1,
+      tone: 'info',
+      hue: 'pink',
+    },
+  ]
+}
+
+function gateStatus(value: unknown): ItemStatus {
+  const upper = String(value ?? '').toUpperCase()
+  if (upper === 'OK' || upper === 'PASS') return 'ok'
+  if (upper === 'WARN' || upper === 'WARNING') return 'warn'
+  if (upper === 'FAIL' || upper === 'ERROR') return 'fail'
+  return 'info'
+}
+
+/** Flatten every real metric/artifact into a filterable, inspectable item. */
+export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
+  const items: BrowserItem[] = []
+  const live = rec(snapshot.live)
+  const cleaning = rec(live.cleaning)
+  const gates = rec(live.gates)
+  const drift = rec(live.drift)
+  const summary = rec(live.summary)
+  const metrics = rec(summary.metrics)
+  const input = rec(live.input)
+  const contract = rec(live.contract)
+  const runtime = rec(live.runtime)
+  const git = rec(live.git)
+  const benchmark = rec(snapshot.benchmark)
+  const performance = rec(snapshot.performance)
+  const audit = rec(snapshot.audit)
+
+  const push = (item: BrowserItem): void => { items.push(item) }
+
+  // --- cleaning (real-time audit) ---
+  push({
+    id: 'clean:rows', type: 'clean', title: '行保留 / 丢弃', subtitle: 'Row retention',
+    value: `${fmtInt(cleaning.rowsOut)} / ${fmtInt(cleaning.rowsIn)}`,
+    status: num(cleaning.rowsDropped) === 0 ? 'ok' : 'warn',
+    detail: [
+      ['输入行 rowsIn', fmtInt(cleaning.rowsIn)],
+      ['输出行 rowsOut', fmtInt(cleaning.rowsOut)],
+      ['丢弃行 rowsDropped', fmtInt(cleaning.rowsDropped)],
+      ['保留率 retainedRatio', fmtPct(cleaning.retainedRatio)],
+      ['口径', '只读清洗审计（显式配置驱动 Python 核心）'],
+    ],
+    raw: { rowsIn: cleaning.rowsIn, rowsOut: cleaning.rowsOut, rowsDropped: cleaning.rowsDropped, retainedRatio: cleaning.retainedRatio },
+  })
+  push({
+    id: 'clean:fill', type: 'clean', title: '真实缺失 · 填充', subtitle: 'Missing cells filled (median)',
+    value: `${fmtInt(cleaning.filled)} 格`,
+    status: num(cleaning.filled) === num(cleaning.missingCells) ? 'ok' : 'warn',
+    detail: [
+      ['缺失格 missingCells', fmtInt(cleaning.missingCells)],
+      ['缺失率 missingRate', fmtPct(cleaning.missingRate, 3)],
+      ['填充数 filled', fmtInt(cleaning.filled)],
+      ['填充策略 fillStrategy', String(cleaning.fillStrategy ?? '—')],
+      ['说明', '真实运行数据的缺失修复结果，不是合成基准准确率'],
+    ],
+    raw: { missingCells: cleaning.missingCells, missingRate: cleaning.missingRate, filled: cleaning.filled, fillStrategy: cleaning.fillStrategy, fill: cleaning.fill },
+  })
+  push({
+    id: 'clean:clip', type: 'clean', title: '异常截断', subtitle: 'Outliers clipped (IQR)',
+    value: `${fmtInt(cleaning.clipped)} 处`,
+    status: 'info',
+    detail: [
+      ['截断数 clipped', fmtInt(cleaning.clipped)],
+      ['检测方法 outlierMethod', String(cleaning.outlierMethod ?? '—')],
+      ['说明', '只读审计：记录清洗阶段被截断/保留的异常点，不自动改数'],
+    ],
+    raw: { clipped: cleaning.clipped, outlierMethod: cleaning.outlierMethod, clip: cleaning.clip },
+  })
+  for (const [metricName, metric] of Object.entries(metrics)) {
+    const m = rec(metric)
+    push({
+      id: `clean:metric:${metricName}`, type: 'clean', title: `指标分布 · ${metricName}`, subtitle: 'Post-cleaning summary',
+      value: `x̄ ${num(m.mean).toFixed(3)} ± ${num(m.std).toFixed(3)}`,
+      status: 'info',
+      detail: [
+        ['count', fmtInt(m.count)],
+        ['mean', num(m.mean).toFixed(4)],
+        ['std', num(m.std).toFixed(4)],
+        ['min / max', `${num(m.min).toFixed(3)} / ${num(m.max).toFixed(3)}`],
+        ['来源', 'scidata-audit/v1 · summary.metrics'],
+      ],
+      raw: m,
+    })
+  }
+
+  // --- gates ---
+  for (const key of ['schema', 'quality', 'drift', 'overall'] as const) {
+    const label = key === 'overall' ? '总判定 overall' : `${key} 门禁`
+    push({
+      id: `gate:${key}`, type: 'gate', title: label, subtitle: 'Quality gate',
+      value: String(gates[key] ?? '—'),
+      status: gateStatus(gates[key]),
+      detail: [
+        ['门禁', key],
+        ['结果', String(gates[key] ?? '—')],
+        ['口径', '只读校验；门禁不通过不会自动修改数据'],
+      ],
+      raw: { [key]: gates[key], gates },
+    })
+  }
+
+  // --- columns (live profile) ---
+  const liveColumns = arr<AnyRec>(live.columns)
+  for (const column of liveColumns) {
+    const name = String(column.name ?? '—')
+    const status = gateStatus(column.status)
+    push({
+      id: `column:${name}`, type: 'column', title: `列 · ${name}`, subtitle: `${String(column.type ?? '—')} · ${fmtInt(column.count)} 行`,
+      value: `缺失 ${fmtPct(column.missingRatio, 2)} · PSI ${num(column.psi).toFixed(3)}`,
+      status,
+      detail: [
+        ['name', name],
+        ['type', String(column.type ?? '—')],
+        ['count', fmtInt(column.count)],
+        ['missingRatio', fmtPct(column.missingRatio, 3)],
+        ['filled / clipped', `${fmtInt(column.filled)} / ${fmtInt(column.clipped)}`],
+        ['psi / ks / js', `${num(column.psi).toFixed(4)} / ${num(column.ks).toFixed(4)} / ${num(column.js).toFixed(4)}`],
+        ['status', String(column.status ?? '—')],
+        ['reasons', arr(column.reasons).join(' · ') || '—'],
+      ],
+      raw: column,
+    })
+  }
+
+  // --- drift (real-time) ---
+  push({
+    id: 'drift:summary', type: 'drift', title: '实时漂移校验', subtitle: 'Live drift check (contract baseline)',
+    value: `${fmtInt(drift.passed)}/${fmtInt(drift.checked)} 列通过`,
+    status: num(drift.failed) > 0 ? 'fail' : num(drift.warned) > 0 ? 'warn' : 'ok',
+    detail: [
+      ['checked', fmtInt(drift.checked)],
+      ['passed / warned / failed', `${fmtInt(drift.passed)} / ${fmtInt(drift.warned)} / ${fmtInt(drift.failed)}`],
+      ['maxPsi', num(drift.maxPsi).toFixed(4)],
+      ['口径', '实时数据相对 contract 的漂移检查（PSI/KS/JS），非合成基准'],
+    ],
+    raw: drift,
+  })
+
+  // --- performance / package / consistency (real benchmarks on this build) ---
+  const benchConsistency = rec(performance.benchmarkConsistency)
+  const qualityConsistency = rec(performance.qualityConsistency)
+  const coreCli = rec(performance.coreCli)
+  const latency = rec(performance.latency)
+  const load = rec(performance.load)
+  const size = rec(performance.size)
+  const interaction = rec(performance.interaction)
+  const after = rec(interaction.after)
+  const floating = rec(performance.floating)
+  push({
+    id: 'perf:consistency', type: 'perf', title: '插件 / CLI 一致性', subtitle: 'Plugin vs CLI parity',
+    value: `${fmtInt(qualityConsistency.matched)}/${fmtInt(qualityConsistency.total)} · ${fmtInt(benchConsistency.matched)}/${fmtInt(benchConsistency.total)}`,
+    status: num(qualityConsistency.matched) === num(qualityConsistency.total) ? 'ok' : 'warn',
+    detail: [
+      ['质量门禁一致', `${fmtInt(qualityConsistency.matched)}/${fmtInt(qualityConsistency.total)}`],
+      ['合成基准一致', `${fmtInt(benchConsistency.matched)}/${fmtInt(benchConsistency.total)}`],
+      ['核心 CLI 一致', `${fmtInt(coreCli.matched)}/${fmtInt(coreCli.total)}`],
+    ],
+    raw: { benchmarkConsistency: performance.benchmarkConsistency, qualityConsistency: performance.qualityConsistency, coreCli: performance.coreCli },
+  })
+  push({
+    id: 'perf:latency', type: 'perf', title: '调用延迟 · 插件 vs CLI', subtitle: 'Plugin warm latency overhead',
+    value: fmtMs(latency.pluginWarmMean),
+    status: num(latency.overheadMs) <= 40 ? 'ok' : 'warn',
+    detail: [
+      ['插件热调用均值', fmtMs(latency.pluginWarmMean)],
+      ['插件冷调用均值', fmtMs(latency.pluginColdMean)],
+      ['CLI 基线均值', fmtMs(latency.baselineMean)],
+      ['开销', `${num(latency.overheadMs).toFixed(2)} ms · ${num(latency.overheadPct).toFixed(2)}%`],
+    ],
+    raw: latency,
+  })
+  push({
+    id: 'perf:load', type: 'perf', title: '插件加载开销', subtitle: 'Import / create / heap',
+    value: fmtMs(load.importMs, 2),
+    status: 'info',
+    detail: [
+      ['import', fmtMs(load.importMs, 2)],
+      ['create', fmtMs(load.createMs, 2)],
+      ['堆增 heapImportMB', fmtMb(load.heapImportMB, 3)],
+      ['RSS rssImportMB', fmtMb(load.rssImportMB, 3)],
+    ],
+    raw: { load, loadPrevious: performance.loadPrevious },
+  })
+  push({
+    id: 'perf:size', type: 'perf', title: '包体 · Tarball', subtitle: `npm pack · ${fmtInt(size.files)} files`,
+    value: fmtBytes(size.tarballBytes),
+    status: 'info',
+    detail: [
+      ['tarballBytes', `${fmtInt(size.tarballBytes)} B`],
+      ['上一版本', `${fmtBytes(size.previousTarballBytes)} (${String(size.previousVersion ?? '—')})`],
+      ['lib / client', `${fmtBytes(size.libBytes)} / ${fmtBytes(size.clientBytes)}`],
+      ['依赖数', fmtInt(size.dependencies)],
+    ],
+    raw: size,
+  })
+  push({
+    id: 'perf:interaction', type: 'perf', title: '面板交互基准', subtitle: String(interaction.environment ?? 'Chrome headless CDP'),
+    value: `${fmtMs(after.openMs)} · ${fmtInt(after.domNodes)} DOM`,
+    status: 'info',
+    detail: [
+      ['当前版本', String(after.version ?? '—')],
+      ['打开耗时 openMs', fmtMs(after.openMs)],
+      ['DOM 节点 domNodes', fmtInt(after.domNodes)],
+      ['筛选 / 拖动 / 缩放', `${fmtMs(after.filterSwitchMs)} · ${fmtMs(after.dragMoveMs)} · ${fmtMs(after.resizeMoveMs)}`],
+      ['基线', `v${String(rec(interaction.before).version ?? '—')} ${fmtMs(rec(interaction.before).openMs)} / ${fmtInt(rec(interaction.before).domNodes)} DOM`],
+    ],
+    raw: interaction,
+  })
+  if (Object.keys(floating).length > 0) {
+    const timing = rec(floating.timings)
+    push({
+      id: 'perf:floating', type: 'perf', title: '系统浮窗基准', subtitle: 'Native window host (this release)',
+      value: `${fmtMs(timing.firstPaintMs ?? floating.firstPaintMs)} 首屏`,
+      status: 'info',
+      detail: [
+        ['exe 体积', fmtBytes(floating.exeBytes ?? rec(floating.size).exeBytes)],
+        ['服务驻留内存', fmtMb(floating.serverRssMB ?? rec(floating.memory).serverRssMB)],
+        ['窗口进程内存', fmtMb(floating.windowRssMB ?? rec(floating.memory).windowRssMB)],
+        ['首屏', fmtMs(timing.firstPaintMs ?? floating.firstPaintMs)],
+        ['启动耗时', fmtMs(timing.serverStartMs ?? rec(floating.timings).serverStartMs)],
+      ],
+      raw: floating,
+    })
+  }
+
+  // --- fingerprint & provenance ---
+  push({
+    id: 'fingerprint:run', type: 'fingerprint', title: '运行指纹', subtitle: 'Run fingerprint (SHA-256)',
+    value: shortHash(live.fingerprint, 16),
+    status: 'info',
+    detail: [
+      ['fingerprint', String(live.fingerprint ?? '—')],
+      ['输入文件', `${String(input.name ?? '—')} · ${fmtInt(input.bytes)} B`],
+      ['输入 SHA-256', String(input.sha256 ?? '—')],
+      ['contract SHA-256', String(contract.sha256 ?? '—')],
+      ['git commit', `${String(git.commit ?? '—').slice(0, 12)}${git.dirty ? ' (dirty)' : ''}`],
+      ['runtime', `Python ${String(runtime.python ?? '—')} · pandas ${String(runtime.pandas ?? '—')} · ${String(runtime.platform ?? '—')}`],
+      ['generatedAt', String(live.generatedAt ?? '—')],
+    ],
+    raw: { fingerprint: live.fingerprint, input: live.input, contract: live.contract, runtime: live.runtime, git: live.git, generatedAt: live.generatedAt },
+  })
+
+  // --- audit manifest files ---
+  for (const file of arr<AnyRec>(audit.files)) {
+    const path = String(file.path ?? '—')
+    push({
+      id: `audit:${path}`, type: 'audit', title: String(file.label ?? path), subtitle: path,
+      value: shortHash(file.sha256, 12),
+      status: file.verified === false ? 'fail' : 'ok',
+      detail: [
+        ['path', path],
+        ['label', String(file.label ?? '—')],
+        ['sha256', String(file.sha256 ?? '—')],
+        ['bytes', `${fmtInt(file.bytes)} B`],
+        ['verified', file.verified === false ? 'false' : 'true'],
+        ['algorithm', String(audit.algorithm ?? 'sha256')],
+      ],
+      raw: file,
+    })
+  }
+  push({
+    id: 'audit:summary', type: 'audit', title: '审计清单完整性', subtitle: 'Audit manifest',
+    value: `${fmtInt(audit.checked)}/${fmtInt(audit.total)} verified`,
+    status: num(audit.checked) === num(audit.total) ? 'ok' : 'fail',
+    detail: [
+      ['checked / total', `${fmtInt(audit.checked)} / ${fmtInt(audit.total)}`],
+      ['algorithm', String(audit.algorithm ?? 'sha256')],
+      ['generatedAt', String(audit.generatedAt ?? '—')],
+      ['note', String(audit.note ?? '—')],
+      ['provenance', String(snapshot.provenance ?? '—')],
+    ],
+    raw: audit,
+  })
+
+  // --- offline synthetic benchmark (clearly separated) ---
+  push({
+    id: 'bench:overall', type: 'bench', title: '离线合成基准 · 综合分', subtitle: 'synthetic / offline · 注入错误',
+    value: num(benchmark.overall).toFixed(3),
+    status: 'info',
+    detail: [
+      ['kind', String(benchmark.kind ?? 'synthetic-offline')],
+      ['overall', num(benchmark.overall).toFixed(4)],
+      ['口径', '离线合成基准（向真实数据注入已知错误后评测），不是实时数据审计指标'],
+      ['说明', '实时首屏 KPI 不包含本区域任何准确率/F1'],
+    ],
+    raw: { kind: benchmark.kind, overall: benchmark.overall, kpis: benchmark.kpis },
+  })
+  for (const kpi of arr<AnyRec>(benchmark.kpis)) {
+    push({
+      id: `bench:${String(kpi.key ?? 'kpi')}`, type: 'bench', title: `基准 · ${String(kpi.label ?? kpi.key ?? '—')}`, subtitle: `${String(kpi.sub ?? '')} · synthetic/offline`,
+      value: String(kpi.display ?? num(kpi.value).toFixed(3)),
+      status: 'info',
+      detail: [
+        ['key', String(kpi.key ?? '—')],
+        ['label', String(kpi.label ?? '—')],
+        ['value', num(kpi.value).toFixed(4)],
+        ['hint', String(kpi.hint ?? '—')],
+        ['口径', '离线合成基准 · synthetic/offline · 注入错误'],
+      ],
+      raw: kpi,
+    })
+  }
+  for (const row of arr<AnyRec>(rec(benchmark.quality).rows)) {
+    push({
+      id: `bench:row:${String(row.id ?? '')}`, type: 'bench', title: `基准场景 ${String(row.id ?? '')} · ${String(row.scenario ?? '')}`, subtitle: 'synthetic / offline',
+      value: `acc ${fmtPct(row.accuracy, 1)}${row.f1 === null || row.f1 === undefined ? '' : ` · F1 ${num(row.f1).toFixed(3)}`}`,
+      status: 'info',
+      detail: [
+        ['scenario', String(row.scenario ?? '—')],
+        ['injected', String(row.injected ?? '—')],
+        ['accuracy', fmtPct(row.accuracy, 2)],
+        ['f1', row.f1 === null || row.f1 === undefined ? '—' : num(row.f1).toFixed(4)],
+        ['error', String(row.error ?? '—')],
+        ['consistency', String(row.consistency ?? '—')],
+        ['口径', '离线合成基准 · synthetic/offline'],
+      ],
+      raw: row,
+    })
+  }
+  for (const column of arr<AnyRec>(rec(benchmark.drift).columns)) {
+    const name = String(column.name ?? '—')
+    push({
+      id: `bench:drift:${name}`, type: 'bench', title: `基准漂移列 · ${name}`, subtitle: 'synthetic / offline · injected drift',
+      value: `PSI ${num(column.psi).toFixed(3)} · ${String(column.status ?? '—')}`,
+      status: column.drifted === true ? (String(column.status) === 'fail' ? 'fail' : 'warn') : 'ok',
+      detail: [
+        ['name', name],
+        ['type', String(column.type ?? '—')],
+        ['psi / ks / js', `${num(column.psi).toFixed(4)} / ${num(column.ks).toFixed(4)} / ${num(column.js).toFixed(4)}`],
+        ['drifted', String(column.drifted ?? false)],
+        ['status', String(column.status ?? '—')],
+        ['reasons', arr(column.reasons).join(' · ') || '—'],
+        ['口径', '离线合成基准 · synthetic/offline'],
+      ],
+      raw: column,
+    })
+  }
+
+  // --- chart-backed items (real read-only data only) ---
+  const comp = cellComposition(snapshot)
+  if (comp) {
+    push({
+      id: 'cells:composition', type: 'clean', title: '单元格构成 · 扇形图', subtitle: 'Rows × columns cell audit',
+      value: `${fmtInt(comp.total)} 格`,
+      status: 'ok',
+      detail: [
+        ['rows × columns', `${fmtInt(comp.rows)} × ${fmtInt(comp.columns)} = ${fmtInt(comp.total)} 格`],
+        ['正常值', `${fmtInt(comp.clean)} 格 · ${fmtPct(comp.clean / comp.total, 1)}`],
+        ['缺失 → 填充', `${fmtInt(comp.filled)} 格 · 填充策略 ${String(cleaning.fillStrategy ?? '—')}`],
+        ['异常 → 截断', `${fmtInt(comp.clipped)} 格 · 方法 ${String(cleaning.outlierMethod ?? '—').toUpperCase()}`],
+        ['丢弃行', fmtInt(comp.droppedRows)],
+        ['口径', '只读审计 · 不自动修改数据'],
+      ],
+      raw: { total: comp.total, clean: comp.clean, filled: comp.filled, clipped: comp.clipped, droppedRows: comp.droppedRows },
+    })
+  }
+  const series = sampleSeries(snapshot)
+  if (series) {
+    const valueIdx = series.columns.indexOf('value')
+    const costIdx = series.columns.indexOf('cost_ms')
+    const rawValues = series.rows.map((row) => row[valueIdx])
+    const costs = series.rows.map((row) => row[costIdx]).filter((v): v is number => typeof v === 'number')
+    const validValues = rawValues.filter((v): v is number => typeof v === 'number' && v < 1000)
+    const missingRow = series.missingIndex >= 0 ? series.rows[series.missingIndex] : null
+    const outlierRow = series.outlierIndex >= 0 ? series.rows[series.outlierIndex] : null
+    const inputSha = String(rec(live.input).sha256 ?? '')
+    const hashNote = inputSha === series.sha256 ? `${shortHash(series.sha256, 16)} · 与实时审计输入一致` : `${shortHash(series.sha256, 16)} · 构建期样本`
+    const clipValue = rec(rec(cleaning.clip).value)
+    push({
+      id: 'series:value', type: 'clean', title: '样本序列 · value 折线', subtitle: 'Original sample rows · value（只读输入）',
+      value: `${validValues.length} 有效 / ${fmtInt(series.rows.length)} 行`,
+      status: series.missingIndex >= 0 || series.outlierIndex >= 0 ? 'warn' : 'ok',
+      detail: [
+        ['source', `${series.source} · ${fmtInt(series.rows.length)} 行`],
+        ['有效值 / 缺失（原始）', `${validValues.length} / ${series.rows.length - validValues.length}`],
+        ['缺失行', missingRow ? `#${series.missingIndex + 1} ${String(missingRow[0] ?? '')}·step ${String(missingRow[1] ?? '')}（原始值为空 → 审计以 ${String(cleaning.fillStrategy ?? '—')} 填充）` : '—'],
+        ['异常行（原始值）', outlierRow ? `#${series.outlierIndex + 1} ${String(outlierRow[0] ?? '')}·step ${String(outlierRow[1] ?? '')} = ${String(outlierRow[valueIdx])}` : '—'],
+        ['截断区间（实时审计）', `${String(clipValue.low ?? '—')} … ${String(clipValue.high ?? '—')}`],
+        ['输入 SHA-256', hashNote],
+        ['口径', '只读输入样本 · 前端不改数'],
+      ],
+      raw: { source: series.source, sha256: series.sha256, missingIndex: series.missingIndex, outlierIndex: series.outlierIndex, clip: clipValue },
+    })
+    push({
+      id: 'series:cost', type: 'clean', title: '样本序列 · cost_ms 折线', subtitle: 'Original sample rows · cost_ms（只读输入）',
+      value: `${costs.length} 有效 / ${fmtInt(series.rows.length)} 行`,
+      status: 'ok',
+      detail: [
+        ['source', `${series.source} · ${fmtInt(series.rows.length)} 行`],
+        ['range', costs.length > 0 ? `${Math.min(...costs)} … ${Math.max(...costs)}` : '—'],
+        ['mean', costs.length > 0 ? (costs.reduce((s, v) => s + v, 0) / costs.length).toFixed(3) : '—'],
+        ['输入 SHA-256', hashNote],
+        ['口径', '只读输入样本 · 前端不改数'],
+      ],
+      raw: { source: series.source, sha256: series.sha256, count: costs.length },
+    })
+  }
+  const cmp = compareRows(snapshot)
+  if (cmp.length > 0) {
+    push({
+      id: 'compare:versions', type: 'perf', title: '对比 · 基线与版本', subtitle: 'Real benchmarks · Δ% comparison',
+      value: `${cmp.length} 组对比`,
+      status: 'info',
+      detail: cmp.map((row): [string, string] => [row.label, `${row.beforeText} (${row.beforeLabel}) → ${row.afterText} (${row.afterLabel}) · ${row.deltaText}${row.good ? ' · 改善' : ' · 回退/开销'}`]),
+      raw: cmp.map((row) => ({ key: row.key, before: row.before, after: row.after, deltaPct: Number(row.deltaPct.toFixed(2)) })),
+    })
+  }
+  return items
+}
+
+export function filterItems(items: readonly BrowserItem[], filter: ItemType | 'all', query: string, sort: 'type' | 'name' | 'status'): BrowserItem[] {
+  const q = query.trim().toLowerCase()
+  const filtered = items.filter((item) => {
+    if (filter !== 'all' && item.type !== filter) return false
+    if (q === '') return true
+    const haystack = `${item.title} ${item.subtitle} ${item.value} ${item.id} ${TYPE_LABEL[item.type].zh} ${TYPE_LABEL[item.type].en}`.toLowerCase()
+    return haystack.includes(q)
+  })
+  const sorted = [...filtered]
+  sorted.sort((a, b) => {
+    if (sort === 'name') return a.title.localeCompare(b.title, 'zh-Hans-CN')
+    if (sort === 'status') return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.title.localeCompare(b.title, 'zh-Hans-CN')
+    return TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || a.title.localeCompare(b.title, 'zh-Hans-CN')
+  })
+  return sorted
+}
+
+const RING_GRADIENTS: Record<ItemStatus | 'bench', [string, string]> = {
+  ok: ['#34d399', '#22d3ee'],
+  warn: ['#fbbf24', '#fb7185'],
+  fail: ['#fb7185', '#fb923c'],
+  info: ['#60a5fa', '#a78bfa'],
+  bench: ['#a78bfa', '#f472b6'],
+}
+
+export function ringSvg(ratio: number, size = 64, stroke = 7, tone: ItemStatus | 'bench' = 'ok'): string {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0))
+  const r = (size - stroke) / 2
+  const c = 2 * Math.PI * r
+  const dash = clamped * c
+  const half = size / 2
+  const [from, to] = RING_GRADIENTS[tone] ?? RING_GRADIENTS.ok
+  const gradientId = `sd-rg-${tone}`
+  return `<svg class="ring ring-${tone}" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" aria-hidden="true">`
+    + `<defs><linearGradient id="${gradientId}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs>`
+    + `<circle class="ring-track" cx="${half}" cy="${half}" r="${r}" fill="none" stroke-width="${stroke}"/>`
+    + `<circle class="ring-val" cx="${half}" cy="${half}" r="${r}" fill="none" stroke="url(#${gradientId})" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${dash.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 ${half} ${half})"/>`
+    + `<text class="ring-text" x="${half}" y="${half + 4}" text-anchor="middle">${Math.round(clamped * 100)}%</text>`
+    + '</svg>'
+}
+
+// ---------------------------------------------------------------------------
+// real-data chart builders (pure, SVG strings) — pie / treemap / bubble /
+// line / comparison. Every number comes from the read-only snapshot; nothing
+// is invented or resampled.
+// ---------------------------------------------------------------------------
+
+export type Tone = 'emerald' | 'teal' | 'cyan' | 'sky' | 'blue' | 'indigo' | 'violet' | 'fuchsia' | 'pink' | 'rose' | 'orange' | 'amber' | 'lime'
+
+/** Compact number formatting: drops trailing zeros ("100.00" → "100"). */
+export function fmtNum(value: unknown, digits = 2): string {
+  const n = num(value)
+  const text = n.toFixed(digits)
+  return text.includes('.') ? text.replace(/\.?0+$/, '') : text
+}
+
+export interface SampleSeries {
+  readonly source: string
+  readonly sha256: string
+  readonly bytes: number
+  readonly columns: string[]
+  readonly rows: Array<Array<string | number | null>>
+  readonly rowsCount: number
+  readonly missingIndex: number
+  readonly outlierIndex: number
+  readonly note: string
+}
+
+/** Read-only row series of the audited demo input (examples/sample_raw.csv). */
+export function sampleSeries(snap: FloatingSnapshot | null): SampleSeries | null {
+  if (!snap) return null
+  const raw = rec(snap.series)
+  const columns = arr<string>(raw.columns)
+  const rows = arr<Array<string | number | null>>(raw.rows)
+  if (rows.length === 0 || !columns.includes('value') || !columns.includes('cost_ms')) return null
+  return {
+    source: String(raw.source ?? '—'),
+    sha256: String(raw.sha256 ?? ''),
+    bytes: num(raw.bytes),
+    columns,
+    rows,
+    rowsCount: num(raw.rowsCount, rows.length),
+    missingIndex: num(raw.missingIndex, -1),
+    outlierIndex: num(raw.outlierIndex, -1),
+    note: String(raw.note ?? ''),
+  }
+}
+
+export function seriesLabels(snap: FloatingSnapshot | null): string[] {
+  const series = sampleSeries(snap)
+  if (!series) return []
+  const sim = series.columns.indexOf('sim_id')
+  const step = series.columns.indexOf('step')
+  return series.rows.map((row, i) => `${String(row[sim] ?? `#${i + 1}`)}·${String(row[step] ?? '')}`)
+}
+
+// --- cell composition (donut / pie) ----------------------------------------
+
+export interface CellSlice {
+  readonly key: 'clean' | 'filled' | 'clipped'
+  readonly label: string
+  readonly count: number
+  readonly ratio: number
+  readonly tone: Tone
+}
+
+export interface CellComposition {
+  readonly total: number
+  readonly rows: number
+  readonly columns: number
+  readonly clean: number
+  readonly filled: number
+  readonly clipped: number
+  readonly missing: number
+  readonly droppedRows: number
+  readonly slices: CellSlice[]
+}
+
+export function cellComposition(snap: FloatingSnapshot | null): CellComposition | null {
+  if (!snap) return null
+  const live = rec(snap.live)
+  const cleaning = rec(live.cleaning)
+  const columns = arr<AnyRec>(live.columns).length
+  const rows = num(cleaning.rowsIn, num(live.rows))
+  const total = rows * columns
+  if (total <= 0 || columns <= 0) return null
+  const missing = num(cleaning.missingCells)
+  const filled = num(cleaning.filled)
+  const clipped = num(cleaning.clipped)
+  const clean = Math.max(0, total - missing - clipped)
+  const slices: CellSlice[] = [
+    { key: 'clean', label: '正常值', count: clean, ratio: clean / total, tone: 'emerald' },
+    { key: 'filled', label: '缺失 → 填充', count: filled, ratio: filled / total, tone: 'blue' },
+    { key: 'clipped', label: '异常 → 截断', count: clipped, ratio: clipped / total, tone: 'amber' },
+  ]
+  return { total, rows, columns, clean, filled, clipped, missing, droppedRows: num(cleaning.rowsDropped), slices }
+}
+
+export function donutSvg(
+  slices: readonly CellSlice[],
+  opts: { size?: number; thickness?: number; center?: string; centerSub?: string } = {},
+): string {
+  const size = opts.size ?? 118
+  const thickness = opts.thickness ?? 14
+  const r = (size - thickness) / 2 - 2
+  const cx = size / 2
+  const c = 2 * Math.PI * r
+  const total = slices.reduce((sum, s) => sum + Math.max(0, s.count), 0)
+  if (total <= 0) return ''
+  let offset = 0
+  const segs = slices.filter((s) => s.count > 0).map((s) => {
+    const frac = s.count / total
+    const len = frac * c
+    const visible = Math.max(0.8, len - 1.6)
+    const dash = `${visible.toFixed(2)} ${(c - visible).toFixed(2)}`
+    const seg = `<circle class="dn-seg t-${s.tone}" cx="${cx}" cy="${cx}" r="${r.toFixed(2)}" fill="none" stroke-width="${thickness}" stroke-dasharray="${dash}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 ${cx} ${cx})"><title>${esc(s.label)} ${fmtInt(s.count)} 格 · ${fmtPct(frac, 1)}</title></circle>`
+    offset += len
+    return seg
+  }).join('')
+  return `<svg class="chart-svg donut" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="单元格构成扇形图">`
+    + `<circle class="dn-track" cx="${cx}" cy="${cx}" r="${r.toFixed(2)}" fill="none" stroke-width="${thickness}"/>${segs}`
+    + `<text class="dn-big" x="${cx}" y="${cx - 1}" text-anchor="middle">${esc(opts.center ?? fmtInt(total))}</text>`
+    + `<text class="dn-sub" x="${cx}" y="${cx + 12}" text-anchor="middle">${esc(opts.centerSub ?? '单元格')}</text></svg>`
+}
+
+// --- squarified treemap ----------------------------------------------------
+
+export interface TreemapRect { key: string; x: number; y: number; w: number; h: number }
+
+function worstRatio(row: readonly number[], side: number): number {
+  let sum = 0
+  let max = 0
+  let min = Infinity
+  for (const v of row) { sum += v; if (v > max) max = v; if (v < min) min = v }
+  if (sum <= 0 || side <= 0) return Infinity
+  return Math.max((side * side * max) / (sum * sum), (sum * sum) / (side * side * min))
+}
+
+/** Squarified treemap: positive values → packed rects inside (x, y, w, h). */
+export function squarify(values: readonly number[], x: number, y: number, w: number, h: number): TreemapRect[] {
+  const items = values.map((v, i) => ({ i, v: Math.max(0, v) })).filter((it) => it.v > 0)
+  const out: TreemapRect[] = []
+  if (items.length === 0 || w <= 0 || h <= 0) return out
+  const total = items.reduce((sum, it) => sum + it.v, 0)
+  const areaScale = (w * h) / total
+  const sized = items.map((it) => ({ i: it.i, area: it.v * areaScale }))
+  let rx = x
+  let ry = y
+  let rw = w
+  let rh = h
+  let pos = 0
+  while (pos < sized.length) {
+    const vertical = rw >= rh
+    const side = vertical ? rh : rw
+    const row = [sized[pos]]
+    let best = worstRatio([row[0].area], side)
+    let next = pos + 1
+    while (next < sized.length) {
+      const candidate = [...row.map((r) => r.area), sized[next].area]
+      const ratio = worstRatio(candidate, side)
+      if (ratio > best) break
+      row.push(sized[next])
+      best = ratio
+      next += 1
+    }
+    const rowArea = row.reduce((sum, r) => sum + r.area, 0)
+    if (vertical) {
+      const stripW = rw > 0 && rh > 0 ? rowArea / rh : 0
+      let cy = ry
+      for (const r of row) {
+        const cellH = stripW > 0 ? r.area / stripW : 0
+        out.push({ key: String(r.i), x: rx, y: cy, w: stripW, h: cellH })
+        cy += cellH
+      }
+      rx += stripW
+      rw -= stripW
+    } else {
+      const stripH = rw > 0 && rh > 0 ? rowArea / rw : 0
+      let cx = rx
+      for (const r of row) {
+        const cellW = stripH > 0 ? r.area / stripH : 0
+        out.push({ key: String(r.i), x: cx, y: ry, w: cellW, h: stripH })
+        cx += cellW
+      }
+      ry += stripH
+      rh -= stripH
+    }
+    pos = next
+  }
+  return out
+}
+
+export interface TreemapCell { key: 'normal' | 'filled' | 'clipped'; count: number; label: string; x: number; y: number; w: number; h: number; tone: Tone }
+export interface TreemapGroup { name: string; type: string; tone: Tone; x: number; y: number; w: number; h: number; total: number; cells: TreemapCell[] }
+export interface TreemapModel { width: number; height: number; groups: TreemapGroup[] }
+
+const COLUMN_TONE: Record<string, Tone> = { numeric: 'blue', categorical: 'pink', datetime: 'cyan', boolean: 'amber', text: 'emerald' }
+
+export function columnTreemap(snap: FloatingSnapshot | null, opts: { width?: number; height?: number } = {}): TreemapModel | null {
+  if (!snap) return null
+  const live = rec(snap.live)
+  const cleaning = rec(live.cleaning)
+  const cols = arr<AnyRec>(live.columns)
+  const rows = num(cleaning.rowsIn, num(live.rows))
+  const width = opts.width ?? 320
+  const height = opts.height ?? 168
+  if (cols.length === 0 || rows <= 0) return null
+  const outer = squarify(cols.map(() => rows), 0, 0, width, height)
+  const groups: TreemapGroup[] = []
+  for (const rect of outer) {
+    const column = cols[Number(rect.key)]
+    if (!column) continue
+    const name = String(column.name ?? '—')
+    const type = String(column.type ?? 'unknown')
+    const filled = num(column.filled)
+    const clipped = num(column.clipped)
+    const normal = Math.max(0, rows - filled - clipped)
+    const rawParts: Array<{ key: TreemapCell['key']; count: number; label: string; tone: Tone }> = [
+      { key: 'normal', count: normal, label: '正常', tone: 'emerald' },
+      { key: 'filled', count: filled, label: '缺失→填充', tone: 'blue' },
+      { key: 'clipped', count: clipped, label: '异常→截断', tone: 'amber' },
+    ]
+    const parts = rawParts.filter((p) => p.count > 0)
+    const pad = 1.5
+    const inner = squarify(parts.map((p) => p.count), rect.x + pad, rect.y + pad, Math.max(0, rect.w - pad * 2), Math.max(0, rect.h - pad * 2))
+    const cells: TreemapCell[] = []
+    for (const r of inner) {
+      const part = parts[Number(r.key)]
+      if (!part) continue
+      cells.push({ key: part.key, count: part.count, label: part.label, x: r.x, y: r.y, w: r.w, h: r.h, tone: part.tone })
+    }
+    groups.push({ name, type, tone: COLUMN_TONE[type] ?? 'violet', x: rect.x, y: rect.y, w: rect.w, h: rect.h, total: rows, cells })
+  }
+  return { width, height, groups }
+}
+
+export function treemapSvg(model: TreemapModel): string {
+  const { width, height, groups } = model
+  const body = groups.map((g) => {
+    const cells = g.cells.map((c) => `<rect class="tm-cell t-${c.tone}" x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="${Math.max(0, c.w).toFixed(1)}" height="${Math.max(0, c.h).toFixed(1)}" rx="4"><title>${esc(g.name)} · ${esc(c.label)} ${fmtInt(c.count)} 格</title></rect>`).join('')
+    const showLabel = g.w >= 56 && g.h >= 34
+    const label = showLabel
+      ? `<text class="tm-name" x="${(g.x + 6).toFixed(1)}" y="${(g.y + 14).toFixed(1)}">${esc(g.name)}</text><text class="tm-sub" x="${(g.x + 6).toFixed(1)}" y="${(g.y + 25).toFixed(1)}">${fmtInt(g.total)} 行 · ${esc(g.type)}</text>`
+      : ''
+    return `<g class="tm-group t-${g.tone}" data-act="item" data-item-id="column:${esc(g.name)}" role="button" tabindex="0"><title>${esc(g.name)} · ${esc(g.type)} · ${fmtInt(g.total)} 格（点击固定详情）</title><rect class="tm-outer" x="${g.x.toFixed(1)}" y="${g.y.toFixed(1)}" width="${g.w.toFixed(1)}" height="${g.h.toFixed(1)}" rx="6"/>${cells}${label}</g>`
+  }).join('')
+  return `<svg class="chart-svg treemap" viewBox="0 0 ${width} ${height}" role="img" aria-label="列 × 质量树状图">${body}</svg>`
+}
+
+// --- line chart (multi series, thresholds, markers) ------------------------
+
+export interface LineSeriesDef { values: ReadonlyArray<number | null>; tone: Tone; label?: string; area?: boolean; dotted?: boolean }
+export interface LineMarker { index: number; kind: 'missing' | 'outlier' | 'fail' | 'warn' | 'ok'; label?: string }
+export interface LineThreshold { value: number; tone: Tone; label: string }
+
+export interface LineChartOptions {
+  width: number
+  height: number
+  series: ReadonlyArray<LineSeriesDef>
+  yMin?: number
+  yMax?: number
+  yTicks?: number[]
+  xLabels?: ReadonlyArray<string>
+  xStride?: number
+  thresholds?: ReadonlyArray<LineThreshold>
+  /** Shaded reference band around a centre value (e.g. mean ± σ). */
+  band?: { center: number; radius: number; tone: Tone }
+  markers?: ReadonlyArray<LineMarker>
+  /** Annotate the highest / lowest finite point of the first series. */
+  extremeLabels?: boolean
+  /** Annotate the last finite value of the first series. */
+  endLabel?: boolean
+  ariaLabel?: string
+}
+
+let lineChartSeq = 0
+
+function lnTick(v: number, span: number): string {
+  if (Math.abs(v - Math.round(v)) < 1e-6 && span >= 3) return v.toFixed(0)
+  if (span >= 50) return v.toFixed(0)
+  if (span >= 5) return v.toFixed(1)
+  if (span >= 0.5) return v.toFixed(2)
+  return v.toFixed(3)
+}
+
+export function lineChartSvg(opts: LineChartOptions): string {
+  const { width, height, series } = opts
+  const padL = 30
+  const padR = 10
+  const padT = 14
+  const padB = 16
+  const innerW = Math.max(1, width - padL - padR)
+  const innerH = Math.max(1, height - padT - padB)
+  const finite = series.flatMap((s) => s.values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v)))
+  if (finite.length === 0 || series.length === 0) return ''
+  let lo = opts.yMin ?? Math.min(...finite)
+  let hi = opts.yMax ?? Math.max(...finite)
+  if (opts.band) {
+    lo = Math.min(lo, opts.band.center - opts.band.radius)
+    hi = Math.max(hi, opts.band.center + opts.band.radius)
+  }
+  if (hi - lo < 1e-9) { hi += 1; lo -= 1 }
+  const span = hi - lo
+  const n = Math.max(...series.map((s) => s.values.length))
+  const xAt = (i: number): number => padL + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW)
+  const yAt = (v: number): number => padT + (1 - (v - lo) / span) * innerH
+  const out: string[] = []
+  const late: string[] = []
+  const defs: string[] = []
+  const ticks = opts.yTicks && opts.yTicks.length > 0 ? opts.yTicks : [lo, lo + span / 2, hi]
+  if (opts.band && opts.band.radius > 0) {
+    const top = yAt(opts.band.center + opts.band.radius)
+    const bottom = yAt(opts.band.center - opts.band.radius)
+    out.push(`<rect class="ln-band t-${opts.band.tone}" x="${padL}" y="${top.toFixed(1)}" width="${innerW}" height="${Math.max(0, bottom - top).toFixed(1)}" rx="3"><title>${esc(`均值带 ±σ：${fmtNum(opts.band.center - opts.band.radius)} – ${fmtNum(opts.band.center + opts.band.radius)}`)}</title></rect>`)
+  }
+  out.push('<g class="ln-grid-g">')
+  for (const tick of ticks) {
+    if (tick < lo - 1e-9 || tick > hi + 1e-9) continue
+    const y = yAt(tick)
+    out.push(`<line class="ln-grid" x1="${padL}" y1="${y.toFixed(1)}" x2="${width - padR}" y2="${y.toFixed(1)}"/>`)
+    out.push(`<text class="ln-tick" x="${padL - 4}" y="${(y + 3).toFixed(1)}" text-anchor="end">${lnTick(tick, span)}</text>`)
+  }
+  out.push('</g>')
+  for (const t of opts.thresholds ?? []) {
+    if (t.value < lo || t.value > hi) continue
+    const y = yAt(t.value)
+    out.push(`<line class="ln-thr t-${t.tone}" x1="${padL}" y1="${y.toFixed(1)}" x2="${width - padR}" y2="${y.toFixed(1)}"/>`)
+    // label stays above the data layer so the series never strikes it through
+    const labelW = 10 + [...t.label].reduce((s, ch) => s + (/[\u2e80-\u9fff\uff00-\uffef]/.test(ch) ? 9.2 : 5.4), 0)
+    late.push(`<rect class="ln-thr-bg" x="${padL + 1}" y="${(y - 14.5).toFixed(1)}" width="${labelW.toFixed(1)}" height="12" rx="3"/><text class="ln-thr-t t-${t.tone}" x="${padL + 4}" y="${(y - 4.5).toFixed(1)}" text-anchor="start">${esc(t.label)}</text>`)
+  }
+  const baseY = padT + innerH
+  for (const s of series) {
+    const pts = s.values.map((v, i) => (typeof v === 'number' && Number.isFinite(v) ? { i, x: xAt(i), y: yAt(v), v } : null))
+    const segs: Array<Array<{ i: number; x: number; y: number; v: number }>> = []
+    let cur: Array<{ i: number; x: number; y: number; v: number }> = []
+    for (const p of pts) {
+      if (p) cur.push(p)
+      else if (cur.length > 0) { segs.push(cur); cur = [] }
+    }
+    if (cur.length > 0) segs.push(cur)
+    let gradId = ''
+    if (s.area) {
+      gradId = `ln-g${++lineChartSeq}`
+      defs.push(`<linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--c-${s.tone});stop-opacity:.5"/><stop offset=".7" style="stop-color:var(--c-${s.tone});stop-opacity:.12"/><stop offset="1" style="stop-color:var(--c-${s.tone});stop-opacity:0"/></linearGradient>`)
+    }
+    for (const seg of segs) {
+      const line = seg.map((p, k) => `${k === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
+      if (s.area && seg.length > 1 && gradId) {
+        const area = `${line} L${seg[seg.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L${seg[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
+        out.push(`<path class="ln-area-g" d="${area}" fill="url(#${gradId})"/>`)
+      }
+      out.push(`<path class="ln-line t-${s.tone}${s.dotted ? ' is-dotted' : ''}" d="${line}" fill="none"/>`)
+    }
+    for (let k = 0; k < pts.length; k += 1) {
+      const p = pts[k]
+      if (!p) continue
+      const atMarker = (opts.markers ?? []).some((m) => m.index === p.i && m.kind !== 'missing')
+      const r = atMarker ? 2.5 : 2.2
+      out.push(`<circle class="ln-dot t-${s.tone}" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}"><title>${esc(`${s.label ?? ''} ${opts.xLabels?.[p.i] ?? `#${p.i + 1}`}: ${fmtNum(p.v, 3)}`)}</title></circle>`)
+    }
+  }
+  for (const m of opts.markers ?? []) {
+    const x = xAt(m.index)
+    if (m.kind === 'missing') {
+      const y = padT + innerH - 5
+      out.push(`<line class="ln-mk-missing" x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${(padT + innerH).toFixed(1)}"/><circle class="ln-mk-ring" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2"><title>${esc(m.label ?? '缺失')}</title></circle><text class="ln-mk-t" x="${x.toFixed(1)}" y="${(padT - 1).toFixed(1)}" text-anchor="middle">${esc(m.label ?? '缺失')}</text>`)
+    } else if (m.kind === 'outlier') {
+      const y = padT + 2
+      out.push(`<path class="ln-mk-outlier" d="M${x.toFixed(1)} ${(y + 7).toFixed(1)} L${(x - 4.2).toFixed(1)} ${y.toFixed(1)} L${(x + 4.2).toFixed(1)} ${y.toFixed(1)} Z"><title>${esc(m.label ?? '异常')}</title></path><text class="ln-mk-t t-amber" x="${x.toFixed(1)}" y="${(y + 19).toFixed(1)}" text-anchor="middle">${esc(m.label ?? '异常')}</text>`)
+    } else {
+      const v = series[0]?.values[m.index]
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        out.push(`<circle class="ln-mk-${m.kind}" cx="${x.toFixed(1)}" cy="${yAt(v).toFixed(1)}" r="3.6"><title>${esc(m.label ?? m.kind)}</title></circle>`)
+      }
+    }
+  }
+  const firstPts = series[0].values
+    .map((v, i) => (typeof v === 'number' && Number.isFinite(v) ? { i, x: xAt(i), y: yAt(v), v } : null))
+    .filter((p): p is { i: number; x: number; y: number; v: number } => p !== null)
+  if (firstPts.length > 0) {
+    const tone0 = series[0].tone
+    const nearMarker = (index: number): boolean => (opts.markers ?? []).some((m) => m.kind !== 'missing' && Math.abs(m.index - index) <= 2)
+    if (opts.extremeLabels) {
+      let maxP = firstPts[0]
+      let minP = firstPts[0]
+      for (const p of firstPts) {
+        if (p.v > maxP.v) maxP = p
+        if (p.v < minP.v) minP = p
+      }
+      const fmtv = (v: number): string => fmtNum(v, span >= 20 ? 0 : 2)
+      if (maxP.i !== minP.i) {
+        if (!nearMarker(maxP.i)) {
+          const maxTy = maxP.y - padT < 13 ? maxP.y + 12 : maxP.y - 6
+          out.push(`<text class="ln-peak t-${tone0}" x="${maxP.x.toFixed(1)}" y="${maxTy.toFixed(1)}" text-anchor="middle">高 ${fmtv(maxP.v)}</text>`)
+        }
+        if (!nearMarker(minP.i)) {
+          const minTy = minP.y > padT + innerH - 13 ? minP.y - 7 : minP.y + 13
+          out.push(`<text class="ln-peak t-${tone0}" x="${minP.x.toFixed(1)}" y="${minTy.toFixed(1)}" text-anchor="middle">低 ${fmtv(minP.v)}</text>`)
+        }
+      }
+    }
+    if (opts.endLabel) {
+      const last = firstPts[firstPts.length - 1]
+      const anchor = last.x > width - padR - 32 ? 'end' : 'middle'
+      const endTy = last.y - padT < 13 ? last.y + 12 : last.y - 6
+      out.push(`<text class="ln-end t-${tone0}" x="${last.x.toFixed(1)}" y="${endTy.toFixed(1)}" text-anchor="${anchor}">末值 ${fmtNum(last.v, 2)}</text>`)
+    }
+  }
+  const labels = opts.xLabels ?? []
+  if (labels.length > 0) {
+    const stride = opts.xStride && opts.xStride > 0 ? opts.xStride : Math.max(1, Math.ceil(n / 7))
+    for (let i = 0; i < n; i += stride) {
+      const text = labels[i]
+      if (!text) continue
+      const x = xAt(i)
+      out.push(`<line class="ln-xtick" x1="${x.toFixed(1)}" y1="${baseY.toFixed(1)}" x2="${x.toFixed(1)}" y2="${(baseY + 3).toFixed(1)}"/>`)
+      out.push(`<text class="ln-xl" x="${x.toFixed(1)}" y="${(height - 3).toFixed(1)}" text-anchor="middle">${esc(text)}</text>`)
+    }
+  }
+  const defsHtml = defs.length > 0 ? `<defs>${defs.join('')}</defs>` : ''
+  return `<svg class="chart-svg linechart" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(opts.ariaLabel ?? '折线图')}">${defsHtml}${out.join('')}${late.join('')}</svg>`
+}
+
+// --- bubble chart (numeric columns: mean ± σ, min–max whiskers) -----------
+
+export interface BubbleMetric { name: string; mean: number; std: number; min: number; max: number; tone: Tone; itemId: string }
+
+export function bubbleMetrics(snap: FloatingSnapshot | null): BubbleMetric[] {
+  if (!snap) return []
+  const metrics = rec(rec(rec(snap.live).summary).metrics)
+  const tones: Tone[] = ['blue', 'emerald', 'violet', 'amber', 'pink', 'cyan']
+  return Object.entries(metrics)
+    .map(([name, m], i) => {
+      const r = rec(m)
+      return { name, mean: num(r.mean), std: num(r.std), min: num(r.min), max: num(r.max), tone: tones[i % tones.length], itemId: `clean:metric:${name}` }
+    })
+    .filter((m) => m.max > m.min)
+}
+
+export function bubbleChartSvg(metrics: readonly BubbleMetric[], opts: { width?: number; height?: number } = {}): string {
+  if (metrics.length === 0) return ''
+  const width = opts.width ?? 320
+  const height = opts.height ?? 150
+  const padL = 12
+  const padR = 12
+  const padT = 8
+  const padB = 22
+  const lo = Math.min(...metrics.map((m) => m.min))
+  const hi = Math.max(...metrics.map((m) => m.max))
+  const span = hi - lo || 1
+  const innerW = width - padL - padR
+  const xAt = (v: number): number => padL + ((v - lo) / span) * innerW
+  const laneH = (height - padT - padB) / metrics.length
+  const maxStd = Math.max(...metrics.map((m) => m.std), 1e-6)
+  const out: string[] = []
+  // axis
+  const axisY = height - padB
+  out.push(`<line class="bb-axis" x1="${padL}" y1="${axisY.toFixed(1)}" x2="${width - padR}" y2="${axisY.toFixed(1)}"/>`)
+  for (const tick of [lo, lo + span / 2, hi]) {
+    const x = xAt(tick)
+    out.push(`<line class="bb-tickline" x1="${x.toFixed(1)}" y1="${axisY.toFixed(1)}" x2="${x.toFixed(1)}" y2="${(axisY + 4).toFixed(1)}"/><text class="ln-tick" x="${x.toFixed(1)}" y="${(axisY + 14).toFixed(1)}" text-anchor="middle">${fmtNum(tick, span >= 20 ? 0 : 1)}</text>`)
+  }
+  metrics.forEach((m, i) => {
+    const cy = padT + laneH * (i + 0.5)
+    const r = Math.max(11, Math.min(laneH * 0.34, 10 + (m.std / maxStd) * 22))
+    const x = xAt(m.mean)
+    const xmin = xAt(m.min)
+    const xmax = xAt(m.max)
+    out.push(`<g class="bb-row t-${m.tone}" data-act="item" data-item-id="${esc(m.itemId)}" role="button" tabindex="0">`
+      + `<title>${esc(`${m.name} · 均值 ${m.mean} ± ${m.std} · 范围 [${m.min}, ${m.max}]（点击固定详情）`)}</title>`
+      + `<line class="bb-wire" x1="${xmin.toFixed(1)}" y1="${cy.toFixed(1)}" x2="${xmax.toFixed(1)}" y2="${cy.toFixed(1)}"/>`
+      + `<line class="bb-cap" x1="${xmin.toFixed(1)}" y1="${(cy - 5).toFixed(1)}" x2="${xmin.toFixed(1)}" y2="${(cy + 5).toFixed(1)}"/>`
+      + `<line class="bb-cap" x1="${xmax.toFixed(1)}" y1="${(cy - 5).toFixed(1)}" x2="${xmax.toFixed(1)}" y2="${(cy + 5).toFixed(1)}"/>`
+      + `<circle class="bb-bub" cx="${x.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}"/>`
+      + `<circle class="bb-mean" cx="${x.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.4"/>`
+      + `<text class="bb-name" x="${x.toFixed(1)}" y="${(cy - r - 3).toFixed(1)}" text-anchor="middle">${esc(m.name)}</text>`
+      + `<text class="bb-val" x="${x.toFixed(1)}" y="${(cy + r + 9).toFixed(1)}" text-anchor="middle">x̄ ${m.mean.toFixed(3)} ± ${m.std.toFixed(3)}</text>`
+      + '</g>')
+  })
+  return `<svg class="chart-svg bubble" viewBox="0 0 ${width} ${height}" role="img" aria-label="数值列分布圆圈图">${out.join('')}</svg>`
+}
+
+// --- comparison rows (real benchmarks: baseline / previous vs current) -----
+
+export interface CompareRow {
+  readonly key: string
+  readonly label: string
+  readonly before: number
+  readonly after: number
+  readonly beforeText: string
+  readonly afterText: string
+  readonly beforeLabel: string
+  readonly afterLabel: string
+  readonly deltaPct: number
+  readonly deltaText: string
+  readonly good: boolean
+  readonly neutral?: boolean
+  readonly tone: Tone
+  readonly itemId: string
+}
+
+export function compareRows(snap: FloatingSnapshot | null): CompareRow[] {
+  if (!snap) return []
+  const p = rec(snap.performance)
+  const rows: CompareRow[] = []
+  const push = (row: { key: string; label: string; before: number; after: number; beforeText: string; afterText: string; beforeLabel: string; afterLabel: string; lowerIsBetter?: boolean; neutral?: boolean; tone: Tone; itemId: string }): void => {
+    const { lowerIsBetter = true, neutral = false, ...rest } = row
+    if (neutral) {
+      // Different surface (e.g. v0.3.3 in-tab panel vs v0.3.4 floating window): showing a
+      // percentage would be misleading, so the row keeps both real values and says so.
+      rows.push({ ...rest, deltaPct: 0, deltaText: '新表面', good: true, neutral: true })
+      return
+    }
+    const pct = rest.before !== 0 ? ((rest.after - rest.before) / Math.abs(rest.before)) * 100 : 0
+    const good = lowerIsBetter ? rest.after <= rest.before : rest.after >= rest.before
+    rows.push({ ...rest, deltaPct: pct, deltaText: `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`, good })
+  }
+  const latency = rec(p.latency)
+  if (num(latency.baselineMean) > 0 && num(latency.pluginWarmMean) > 0) {
+    push({ key: 'latency', label: '调用延迟（热）', before: num(latency.baselineMean), after: num(latency.pluginWarmMean), beforeText: fmtMs(latency.baselineMean), afterText: fmtMs(latency.pluginWarmMean), beforeLabel: 'CLI', afterLabel: '插件', tone: 'violet', itemId: 'perf:latency' })
+  }
+  const load = rec(p.load)
+  const prev = rec(p.loadPrevious)
+  const prevVer = `v${String(prev.version ?? 'prev')}`
+  if (num(prev.importMs) > 0 && num(load.importMs) > 0) {
+    push({ key: 'import', label: '加载 import', before: num(prev.importMs), after: num(load.importMs), beforeText: fmtMs(prev.importMs, 1), afterText: fmtMs(load.importMs, 1), beforeLabel: prevVer, afterLabel: '当前', tone: 'cyan', itemId: 'perf:load' })
+  }
+  if (num(prev.heapImportMB) > 0 && num(load.heapImportMB) > 0) {
+    push({ key: 'heap', label: '堆增 heap', before: num(prev.heapImportMB), after: num(load.heapImportMB), beforeText: fmtMb(prev.heapImportMB), afterText: fmtMb(load.heapImportMB), beforeLabel: prevVer, afterLabel: '当前', tone: 'teal', itemId: 'perf:load' })
+  }
+  const size = rec(p.size)
+  if (num(size.previousTarballBytes) > 0 && num(size.tarballBytes) > 0) {
+    push({ key: 'tarball', label: 'Tarball 包体', before: num(size.previousTarballBytes), after: num(size.tarballBytes), beforeText: fmtBytes(size.previousTarballBytes), afterText: fmtBytes(size.tarballBytes), beforeLabel: `v${String(size.previousVersion ?? 'prev')}`, afterLabel: '当前', tone: 'amber', itemId: 'perf:size' })
+  }
+  const inter = rec(p.interaction)
+  const before = rec(inter.before)
+  const after = rec(inter.after)
+  const surfaceChanged = typeof before.surface === 'string' && typeof after.surface === 'string' && before.surface !== after.surface
+  if (num(before.openMs) > 0 && num(after.openMs) > 0) {
+    push({ key: 'openMs', label: '面板打开', before: num(before.openMs), after: num(after.openMs), beforeText: fmtMs(before.openMs), afterText: fmtMs(after.openMs, 0), beforeLabel: `v${String(before.version ?? 'prev')}`, afterLabel: `v${String(after.version ?? 'cur')}`, neutral: surfaceChanged, tone: 'pink', itemId: 'perf:interaction' })
+  }
+  if (num(before.domNodes) > 0 && num(after.domNodes) > 0) {
+    push({ key: 'domNodes', label: 'DOM 节点', before: num(before.domNodes), after: num(after.domNodes), beforeText: fmtInt(before.domNodes), afterText: fmtInt(after.domNodes), beforeLabel: `v${String(before.version ?? 'prev')}`, afterLabel: `v${String(after.version ?? 'cur')}`, neutral: surfaceChanged, tone: 'indigo', itemId: 'perf:interaction' })
+  }
+  return rows
+}
+
+// ---------------------------------------------------------------------------
+// DOM rendering
+// ---------------------------------------------------------------------------
+
+let state: FloatingUiState = {
+  snapshot: null,
+  theme: 'dark',
+  filter: 'all',
+  query: '',
+  sort: 'type',
+  pinnedId: null,
+  hoverId: null,
+  activeIndex: 0,
+  benchOpen: false,
+  sse: 'connecting',
+  refreshing: false,
+  native: false,
+  collapsed: false,
+  topmost: false,
+  maximized: false,
+  dockOpen: false,
+  inspectorOpen: true,
+  flash: null,
+  flashUntil: 0,
+}
+
+let root: HTMLElement | null = null
+let itemsCache: BrowserItem[] = []
+let visibleCache: BrowserItem[] = []
+let lastRefreshAt = 0
+let eventSource: EventSource | null = null
+let snapshotFetching = false
+
+function webview(): { postMessage: (message: string) => void; addEventListener: (type: string, listener: (event: { data: unknown }) => void) => void } | null {
+  const candidate = (window as unknown as { chrome?: { webview?: { postMessage?: unknown; addEventListener?: unknown } } }).chrome?.webview
+  if (candidate && typeof candidate.postMessage === 'function' && typeof candidate.addEventListener === 'function') {
+    return candidate as { postMessage: (message: string) => void; addEventListener: (type: string, listener: (event: { data: unknown }) => void) => void }
+  }
+  return null
+}
+
+function sendToHost(message: AnyRec): void {
+  const target = webview()
+  if (!target) return
+  try { target.postMessage(JSON.stringify(message)) } catch { /* host gone; panel keeps running in browser fallback */ }
+}
+
+function loadPrefs(): void {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as AnyRec
+    if (parsed.theme === 'light' || parsed.theme === 'dark') state.theme = parsed.theme
+    if (typeof parsed.benchOpen === 'boolean') state.benchOpen = parsed.benchOpen
+    if (parsed.filter === 'all' || ITEM_TYPES.includes(parsed.filter as ItemType)) state.filter = parsed.filter as ItemType | 'all'
+    if (parsed.sort === 'type' || parsed.sort === 'name' || parsed.sort === 'status') state.sort = parsed.sort
+    if (typeof parsed.pinnedId === 'string') state.pinnedId = parsed.pinnedId
+    if (typeof parsed.inspectorOpen === 'boolean') state.inspectorOpen = parsed.inspectorOpen
+  } catch { /* storage unavailable */ }
+}
+
+function savePrefs(): void {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({
+      theme: state.theme,
+      benchOpen: state.benchOpen,
+      filter: state.filter,
+      sort: state.sort,
+      pinnedId: state.pinnedId,
+      inspectorOpen: state.inspectorOpen,
+    }))
+  } catch { /* ignore */ }
+}
+
+function snapshot(): FloatingSnapshot | null {
+  return state.snapshot
+}
+
+function flash(text: string): void {
+  state.flash = text
+  state.flashUntil = Date.now() + 1800
+  renderStatusbar()
+  window.setTimeout(() => {
+    if (Date.now() >= state.flashUntil) { state.flash = null; renderStatusbar() }
+  }, 1900)
+}
+
+// --- title bar -------------------------------------------------------------
+
+const ICONS: Record<string, string> = {
+  refresh: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7M13.2 2.6v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  theme: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2z" fill="currentColor"/></svg>',
+  pin: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9.6 2.2l4.2 4.2-1.4 1.4-1.2-.4-2.4 2.4.5 2.5-1.2 1.2-2.6-2.6-3 3-.7-.7 3-3-2.6-2.6 1.2-1.2 2.5.5 2.4-2.4-.4-1.2z" fill="currentColor"/></svg>',
+  dock: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.6 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg>',
+  collapse: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 9.5l4.5-4 4.5 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  expand: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 6.5l4.5 4 4.5-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  minimize: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  maximize: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>',
+  restore: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.2 10.6V4.6c0-.8.6-1.4 1.4-1.4h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+  close: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  copy: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5V4.3c0-.7-.5-1.3-1.2-1.3H4.3c-.8 0-1.3.6-1.3 1.3v5c0 .7.5 1.2 1.3 1.2h1.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
+  chevron: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+}
+
+function headerStatusText(): string {
+  const snap = snapshot()
+  if (!snap) return '正在连接只读审计服务…'
+  const liveChecked = clockTime(snap.floating.liveCheckedAt)
+  return `只读核验 ${liveChecked} · rev ${snap.floating.revision}`
+}
+
+function renderTitlebar(): void {
+  const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
+  if (!bar) return
+  const snap = snapshot()
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.4')
+  const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
+  const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
+  bar.innerHTML = `
+    <div class="tb-left" data-role="tb-status">
+      <span class="brand-dot"></span>
+      <span class="brand-name">SciData</span>
+      <span class="brand-sub">数据面板</span>
+      <span class="chip chip-ver">v${esc(version)}</span>
+      <span class="chip chip-ro">只读审计</span>
+      <span class="pill pill-live pill-${sseTone}"><i></i>${esc(sseLabel)}</span>
+      <span class="tb-status">${esc(headerStatusText())}</span>
+    </div>
+    <div class="tb-right">
+      <button class="tbtn ${state.refreshing ? 'spin' : ''}" data-act="refresh" title="只读刷新 (r)" aria-label="只读刷新">${ICONS.refresh}</button>
+      <button class="tbtn" data-act="theme" title="切换深色/浅色 (t)" aria-label="切换主题">${ICONS.theme}</button>
+      ${state.native ? `
+      <button class="tbtn ${state.topmost ? 'on' : ''}" data-act="pin" title="窗口置顶" aria-label="窗口置顶" aria-pressed="${state.topmost}">${ICONS.pin}</button>
+      <div class="dock-wrap">
+        <button class="tbtn" data-act="dock-toggle" title="停靠到屏幕边缘" aria-label="停靠菜单" aria-expanded="${state.dockOpen}">${ICONS.dock}</button>
+        ${state.dockOpen ? `<div class="menu" role="menu">
+          <button class="menu-item" data-act="dock" data-value="left" role="menuitem">⇤ 停靠左半屏</button>
+          <button class="menu-item" data-act="dock" data-value="right" role="menuitem">⇥ 停靠右半屏</button>
+          <button class="menu-item" data-act="dock" data-value="top" role="menuitem">⇡ 停靠上半屏</button>
+          <button class="menu-item" data-act="dock" data-value="bottom" role="menuitem">⇣ 停靠下半屏</button>
+          <button class="menu-item" data-act="dock" data-value="fill" role="menuitem">⛶ 铺满当前屏</button>
+          <button class="menu-item" data-act="dock" data-value="center" role="menuitem">◎ 居中并恢复默认尺寸</button>
+        </div>` : ''}
+      </div>
+      <button class="tbtn" data-act="collapse" title="${state.collapsed ? '展开面板' : '折叠为标题栏'}" aria-label="折叠或展开">${state.collapsed ? ICONS.expand : ICONS.collapse}</button>
+      <button class="tbtn" data-act="minimize" title="最小化" aria-label="最小化">${ICONS.minimize}</button>
+      <button class="tbtn" data-act="maximize" title="${state.maximized ? '还原' : '最大化'}" aria-label="最大化或还原">${state.maximized ? ICONS.restore : ICONS.maximize}</button>
+      <button class="tbtn tbtn-close" data-act="close" title="关闭浮窗" aria-label="关闭">${ICONS.close}</button>` : ''}
+    </div>`
+}
+
+// --- KPI strip -------------------------------------------------------------
+
+function renderKpis(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="kpis"]')
+  if (!host) return
+  const snap = snapshot()
+  if (!snap) { host.innerHTML = '<div class="skeleton-row"><i></i><i></i><i></i><i></i><i></i><i></i></div>'; return }
+  const kpis = liveKpis(snap)
+  host.innerHTML = kpis.map((kpi) => {
+    const active = state.pinnedId === kpi.id || state.hoverId === kpi.id
+    const width = Math.round(Math.max(0, Math.min(1, kpi.bar)) * 100)
+    return `<button class="kpi kpi-${kpi.tone} kpi-h-${kpi.hue} ${active ? 'is-active' : ''}" data-act="item" data-item-id="${esc(kpi.id)}" title="点击固定到逐项详情浏览器">
+      <span class="kpi-top"><span class="kpi-label"><i class="kpi-hue-dot"></i>${esc(kpi.label)}</span><em class="kpi-sub-en">${esc(kpi.sub)}</em></span>
+      <span class="kpi-value">${esc(kpi.value)}<small>${esc(kpi.unit)}</small></span>
+      <span class="kpi-foot">${esc(kpi.foot)}</span>
+      <span class="kpi-bar"><i style="width:${width}%"></i></span>
+    </button>`
+  }).join('')
+}
+
+// --- cards -----------------------------------------------------------------
+
+function liveColsRows(snap: FloatingSnapshot): string {
+  const columns = arr<AnyRec>(rec(snap.live).columns)
+  const maxPsi = Math.max(0.001, ...columns.map((c) => num(c.psi)))
+  return columns.map((column) => {
+    const name = String(column.name ?? '—')
+    const item = itemsCache.find((i) => i.id === `column:${name}`)
+    const status = item?.status ?? 'info'
+    const active = state.pinnedId === `column:${name}` || state.hoverId === `column:${name}`
+    const psiW = Math.round(Math.max(0, Math.min(1, num(column.psi) / maxPsi)) * 100)
+    const missW = Math.round(Math.max(0, Math.min(1, num(column.missingRatio) * 8)) * 100)
+    return `<div class="colrow ${active ? 'is-active' : ''}" data-coltype="${esc(String(column.type ?? 'unknown'))}" data-act="item" data-item-id="column:${esc(name)}" tabindex="0">
+      <span class="dot dot-${status}"></span>
+      <span class="col-name">${esc(name)}</span>
+      <span class="tag tag-type">${esc(String(column.type ?? '—'))}</span>
+      <span class="col-metric"><i>缺失</i><b class="mini-bar"><em style="width:${missW}%"></em></b><u>${fmtPct(column.missingRatio, 2)}</u></span>
+      <span class="col-metric"><i>PSI</i><b class="mini-bar mini-psi"><em style="width:${psiW}%"></em></b><u>${num(column.psi).toFixed(3)}</u></span>
+      <span class="col-flags">${num(column.filled) > 0 ? `<span class="tag tag-fill">填 ${fmtInt(column.filled)}</span>` : ''}${num(column.clipped) > 0 ? `<span class="tag tag-clip">截 ${fmtInt(column.clipped)}</span>` : ''}<span class="col-count">${fmtInt(column.count)} 行</span></span>
+    </div>`
+  }).join('')
+}
+
+function gatesBody(snap: FloatingSnapshot): string {
+  const gates = rec(rec(snap.live).gates)
+  const drift = rec(rec(snap.live).drift)
+  const gateItem = (key: string, text: string): string => {
+    const item = itemsCache.find((i) => i.id === `gate:${key}`)
+    const tone = item?.status ?? 'info'
+    return `<button class="gate gate-${tone}" data-act="item" data-item-id="gate:${key}" title="点击查看详情">
+      <i class="dot dot-${tone}"></i><span>${esc(key)}</span><b>${esc(text)}</b></button>`
+  }
+  const pass = Math.max(0, Math.min(1, num(drift.checked) > 0 ? num(drift.passed) / num(drift.checked) : 0))
+  return `<div class="gates">${gateItem('schema', String(gates.schema ?? '—'))}${gateItem('quality', String(gates.quality ?? '—'))}${gateItem('drift', String(gates.drift ?? '—'))}${gateItem('overall', String(gates.overall ?? '—'))}</div>
+    <div class="drift-line"><div class="drift-ring">${ringSvg(pass, 56, 6, num(drift.failed) > 0 ? 'fail' : 'ok')}</div>
+      <div class="drift-facts">
+        <div class="fact"><b>${fmtInt(drift.passed)}/${fmtInt(drift.checked)}</b><span>列通过</span></div>
+        <div class="fact"><b>${num(drift.maxPsi).toFixed(3)}</b><span>max PSI</span></div>
+        <div class="fact"><b>${fmtInt(drift.warned)} / ${fmtInt(drift.failed)}</b><span>告警/失败</span></div>
+      </div></div>
+    <div class="hint-line">契约基线：${esc(shortHash(rec(rec(snap.live).contract).sha256, 18))} · 只读校验，不自动修改数据</div>`
+}
+
+function cleanBody(snap: FloatingSnapshot): string {
+  const cleaning = rec(rec(snap.live).cleaning)
+  const fill = rec(cleaning.fill)
+  const clip = rec(cleaning.clip)
+  const retained = num(cleaning.retainedRatio)
+  const missPct = num(cleaning.missingRate)
+  const metricRows = Object.entries(rec(rec(rec(snap.live).summary).metrics)).map(([name, m]) => {
+    const metric = rec(m)
+    const filled = num(rec(fill)[name])
+    const clipped = num(rec(rec(clip)[name]).clipped)
+    return `<div class="split-row"><span class="split-name">${esc(name)}</span><span class="split-bar"><i class="seg-fill" style="width:${Math.min(100, filled * 12)}%"></i><i class="seg-clip" style="width:${Math.min(100, clipped * 12)}%"></i></span><span class="split-val">填 ${fmtInt(filled)} · 截 ${fmtInt(clipped)}</span></div>`
+  }).join('')
+  return `<div class="clean-top">
+      <div class="ring-wrap">${ringSvg(retained, 86, 9, retained >= 0.99 ? 'ok' : 'warn')}<div class="ring-cap">行保留率</div></div>
+      <ul class="legend">
+        <li><i class="lg lg-in"></i><span>输入行</span><b>${fmtInt(cleaning.rowsIn)}</b></li>
+        <li><i class="lg lg-out"></i><span>输出行</span><b>${fmtInt(cleaning.rowsOut)}</b></li>
+        <li><i class="lg lg-drop"></i><span>丢弃行</span><b>${fmtInt(cleaning.rowsDropped)}</b></li>
+        <li><i class="lg lg-fill"></i><span>缺失 → 填充</span><b>${fmtInt(cleaning.missingCells)} → ${fmtInt(cleaning.filled)}</b></li>
+        <li><i class="lg lg-clip"></i><span>异常截断</span><b>${fmtInt(cleaning.clipped)}</b></li>
+      </ul></div>
+    <div class="split-block"><div class="split-head"><span>分指标：填充 vs 截断</span><em>缺失率 ${missPct.toFixed(3)} · ${esc(String(cleaning.fillStrategy ?? '—'))} / ${esc(String(cleaning.outlierMethod ?? '').toUpperCase())}</em></div>${metricRows}</div>`
+}
+
+function stageBody(snap: FloatingSnapshot): string {
+  const live = rec(snap.live)
+  const cleaning = rec(live.cleaning)
+  const gates = rec(live.gates)
+  const stages: Array<{ key: string; label: string; value: string; ratio: number; tone: ItemStatus; item?: string }> = [
+    { key: 'in', label: '读入样本', value: `${fmtInt(cleaning.rowsIn)} 行`, ratio: 1, tone: 'ok', item: 'clean:rows' },
+    { key: 'fill', label: '缺失填充', value: `${fmtInt(cleaning.filled)} 格`, ratio: Math.max(0.08, num(cleaning.filled) / Math.max(1, num(cleaning.rowsIn))), tone: 'info', item: 'clean:fill' },
+    { key: 'clip', label: '异常截断', value: `${fmtInt(cleaning.clipped)} 处`, ratio: Math.max(0.08, num(cleaning.clipped) / Math.max(1, num(cleaning.rowsIn))), tone: 'warn', item: 'clean:clip' },
+    { key: 'gate', label: '门禁校验', value: String(gates.overall ?? '—'), ratio: 1, tone: gateStatus(gates.overall), item: 'gate:overall' },
+    { key: 'fp', label: '指纹签发', value: shortHash(live.fingerprint, 8), ratio: 1, tone: 'ok', item: 'fingerprint:run' },
+  ]
+  const cells = stages.map((stage, index) => `<button class="stage stage-${stage.tone} stage-c${index + 1}" data-act="item" data-item-id="${esc(stage.item ?? '')}" title="点击查看详情">
+      <span class="stage-idx">${index + 1}</span><span class="stage-dot"></span><b>${esc(stage.label)}</b><em>${esc(stage.value)}</em></button>`).join('')
+  const bar = stages.map((stage, index) => `<i class="seg-c${index + 1}" style="flex:${Math.max(1, Math.round(stage.ratio * 10))}"></i>`).join('')
+  const summary = rec(live.summary)
+  const groups = rec(summary.groups)
+  const unique = rec(groups.unique)
+  const uniqueText = Object.entries(unique).map(([k, v]) => `${k.replace(/^unique_/, '')} ${fmtInt(v)}`).join(' · ') || '—'
+  const primary = String(summary.primaryMetric ?? '—')
+  return `<div class="stage-bar" aria-hidden="true">${bar}</div>
+    <div class="stages">${cells}</div>
+    <div class="stat-grid">
+      <div class="stat"><span>主指标</span><b>${esc(primary)}</b><em>x̄ ${num(summary.mean).toFixed(3)} ± ${num(summary.std).toFixed(3)}</em></div>
+      <div class="stat"><span>样本数</span><b>${fmtInt(summary.samples)}</b><em>只读汇总</em></div>
+      <div class="stat"><span>分组维度</span><b>${esc(arr(groups.idColumns).join(' + ') || '—')}</b><em>${esc(uniqueText)}</em></div>
+    </div>`
+}
+
+function perfBody(snap: FloatingSnapshot): string {
+  const performance = rec(snap.performance)
+  const latency = rec(performance.latency)
+  const load = rec(performance.load)
+  const size = rec(performance.size)
+  const after = rec(rec(performance.interaction).after)
+  const floating = rec(performance.floating)
+  const qc = rec(performance.qualityConsistency)
+  const bc = rec(performance.benchmarkConsistency)
+  const maxLatency = Math.max(1, num(latency.pluginWarmMean), num(latency.baselineMean))
+  const barW = (v: unknown): number => Math.round(Math.max(3, Math.min(100, (num(v) / maxLatency) * 100)))
+  const floatingRow = Object.keys(floating).length > 0
+    ? `<div class="perf-row"><span>系统浮窗首屏 / exe</span><b>${esc(floating.firstPaintText ?? `${fmtMs(rec(floating.timings).firstPaintMs)} · ${fmtBytes(rec(floating.size).exeBytes ?? floating.exeBytes)}`)}</b></div>`
+    : ''
+  return `<div class="perf-block">
+      <div class="perf-head"><span>调用延迟（热）</span><em>插件 vs CLI 基线</em></div>
+      <div class="pair"><span>插件</span><b class="pair-bar"><i style="width:${barW(latency.pluginWarmMean)}%"></i></b><u>${fmtMs(latency.pluginWarmMean)}</u></div>
+      <div class="pair"><span>CLI</span><b class="pair-bar pair-base"><i style="width:${barW(latency.baselineMean)}%"></i></b><u>${fmtMs(latency.baselineMean)}</u></div>
+      <div class="perf-note">开销 +${num(latency.overheadMs).toFixed(2)} ms · +${num(latency.overheadPct).toFixed(2)}% · 冷调用 ${fmtMs(latency.pluginColdMean)}</div>
+    </div>
+    <div class="kpi-mini-grid">
+      <div class="mini mini-c1"><span>一致性</span><b>${fmtInt(qc.matched)}/${fmtInt(qc.total)}</b><em>基准 ${fmtInt(bc.matched)}/${fmtInt(bc.total)}</em></div>
+      <div class="mini mini-c2"><span>加载 import</span><b>${fmtMs(load.importMs, 1)}</b><em>堆增 ${fmtMb(load.heapImportMB, 2)}</em></div>
+      <div class="mini mini-c3"><span>面板打开</span><b>${fmtMs(after.openMs, 1)}</b><em>${fmtInt(after.domNodes)} DOM</em></div>
+      <div class="mini mini-c4"><span>Tarball</span><b>${fmtBytes(size.tarballBytes)}</b><em>${fmtInt(size.files)} files</em></div>
+    </div>
+    ${floatingRow}`
+}
+
+function auditBody(snap: FloatingSnapshot): string {
+  const audit = rec(snap.audit)
+  const live = rec(snap.live)
+  const input = rec(live.input)
+  const files = arr<AnyRec>(audit.files).slice(0, 6).map((file) => {
+    const path = String(file.path ?? '—')
+    const ok = file.verified !== false
+    return `<button class="file ${ok ? '' : 'file-bad'}" data-act="item" data-item-id="audit:${esc(path)}" title="${esc(path)}">
+      <span class="dot dot-${ok ? 'ok' : 'fail'}"></span><span class="file-name">${esc(String(file.label ?? path))}</span><span class="file-hash">${esc(shortHash(file.sha256, 10))}</span></button>`
+  }).join('')
+  return `<div class="audit-top">
+      <div class="audit-score">${ringSvg(num(audit.total) > 0 ? num(audit.checked) / num(audit.total) : 0, 56, 6, 'ok')}<div><b>${fmtInt(audit.checked)}/${fmtInt(audit.total)}</b><span>产物 SHA-256 校验</span></div></div>
+      <div class="audit-facts"><span>输入 <b>${esc(String(input.name ?? '—'))}</b> · ${fmtBytes(input.bytes)}</span><span>指纹 <b>${esc(shortHash(live.fingerprint, 16))}</b></span></div>
+    </div>
+    <div class="files">${files}</div>
+    <div class="hint-line">核心 ${esc(String(live.version ?? '—'))} · Python ${esc(String(rec(live.runtime).python ?? '—'))} · pandas ${esc(String(rec(live.runtime).pandas ?? '—'))}</div>`
+}
+
+function benchBody(snap: FloatingSnapshot): string {
+  if (!state.benchOpen) return ''
+  const benchmark = rec(snap.benchmark)
+  const kpis = arr<AnyRec>(benchmark.kpis)
+  const rows = arr<AnyRec>(rec(benchmark.quality).rows)
+  const driftCols = arr<AnyRec>(rec(benchmark.drift).columns).filter((c) => c.drifted === true).slice(0, 4)
+  const kpiCards = kpis.map((kpi, index) => {
+    const ratio = Math.max(0, Math.min(1, num(kpi.value)))
+    return `<div class="bk-kpi bk-c${index + 1}"><div class="bk-ring">${ringSvg(ratio, 52, 6, 'bench')}</div><div><span>${esc(String(kpi.label ?? kpi.key ?? ''))}</span><b>${esc(String(kpi.display ?? ''))}</b><em>${esc(String(kpi.hint ?? ''))}</em></div></div>`
+  }).join('')
+  const rowsHtml = rows.map((row) => `<tr data-act="item" data-item-id="bench:row:${esc(String(row.id ?? ''))}">
+      <td><b>${esc(String(row.id ?? ''))}</b></td><td>${esc(String(row.scenario ?? ''))}</td><td class="num">${fmtPct(row.accuracy, 1)}</td><td class="num">${row.f1 === null || row.f1 === undefined ? '—' : num(row.f1).toFixed(3)}</td><td>${esc(String(row.injected ?? ''))}</td></tr>`).join('')
+  const driftHtml = driftCols.map((c) => `<span class="tag tag-drift">${esc(String(c.name ?? ''))} PSI ${num(c.psi).toFixed(2)}</span>`).join('')
+  const driftAll = arr<AnyRec>(rec(benchmark.drift).columns)
+  const psiChart = driftAll.length > 0
+    ? lineChartSvg({
+        width: 520, height: 168, ariaLabel: '离线基准漂移 PSI 曲线（10 列）',
+        series: [{ values: driftAll.map((c) => num(c.psi)), tone: 'violet', area: true, label: 'PSI' }],
+        yMin: 0, xLabels: driftAll.map((c) => String(c.name ?? '')), xStride: 1,
+        thresholds: [{ value: 0.10, tone: 'amber', label: 'warn 0.10' }, { value: 0.25, tone: 'rose', label: 'fail 0.25' }],
+        markers: driftAll.map((c, i) => ({ index: i, kind: (c.status === 'fail' ? 'fail' : c.status === 'warn' ? 'warn' : 'ok') as LineMarker['kind'], label: `${String(c.name ?? '')} PSI ${num(c.psi).toFixed(3)} · ${String(c.status ?? '')}` })).filter((m, i) => driftAll[i]?.drifted === true),
+        extremeLabels: true,
+      })
+    : ''
+  const accChart = rows.length > 0
+    ? lineChartSvg({
+        width: 320, height: 168, ariaLabel: '离线基准场景准确率与 F1 折线（Q1–Q4）',
+        series: [
+          { values: rows.map((r) => num(r.accuracy)), tone: 'fuchsia', area: true, label: 'accuracy' },
+          { values: rows.map((r) => (r.f1 === null || r.f1 === undefined ? null : num(r.f1))), tone: 'cyan', label: 'F1' },
+        ],
+        yMin: 0, yMax: 1, yTicks: [0, 0.25, 0.5, 0.75, 1], xLabels: rows.map((r) => String(r.id ?? '')), xStride: 1,
+        extremeLabels: true,
+      })
+    : ''
+  const charts = psiChart || accChart
+    ? `<div class="bk-charts">
+        ${psiChart ? `<div class="bk-chart"><h4>漂移 PSI 曲线 · 10 列 <em>阈值 warn 0.10 / fail 0.25</em></h4>${psiChart}</div>` : ''}
+        ${accChart ? `<div class="bk-chart"><h4>场景准确率 / F1 折线 <em>Q1–Q4 · 注入错误</em></h4>${accChart}</div>` : ''}
+      </div>`
+    : ''
+  return `<div class="bench-body">
+      <div class="bench-banner"><b>synthetic / offline</b><span>向真实数据注入已知错误后的离线评测 · 综合分 ${num(benchmark.overall).toFixed(3)} · 与实时审计 KPI 严格区分</span></div>
+      <div class="bk-grid">${kpiCards}</div>
+      ${charts}
+      <table class="bk-table"><thead><tr><th>ID</th><th>场景</th><th>准确率</th><th>F1</th><th>注入</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+      <div class="bk-drift"><span>注入漂移列</span>${driftHtml || '<em>—</em>'}</div>
+    </div>`
+}
+
+// --- 0.3.4 visual cards: pie / treemap / line / bubble / comparison -------
+
+function cellsBody(snap: FloatingSnapshot): string {
+  const comp = cellComposition(snap)
+  if (!comp) return '<div class="hint-line">暂无可解析的单元格构成数据</div>'
+  const donut = donutSvg(comp.slices, { size: 124, thickness: 14, center: fmtInt(comp.total), centerSub: '单元格' })
+  const legend = comp.slices.map((s) => `<li class="dn-li t-${s.tone}"><i class="dn-dot"></i><span>${esc(s.label)}</span><b>${fmtInt(s.count)}</b><em>${fmtPct(s.ratio, 1)}</em></li>`).join('')
+  const stack = comp.slices.filter((s) => s.count > 0).map((s) => `<i class="t-${s.tone}" style="flex:${Math.max(1, s.count)}" title="${esc(s.label)} ${fmtInt(s.count)} 格"></i>`).join('')
+  return `<div class="chart-btn dn-wrap" data-act="item" data-item-id="cells:composition" role="button" tabindex="0" title="点击固定 · 单元格构成">
+      <div class="dn-ring">${donut}</div>
+      <ul class="dn-legend">${legend}</ul>
+    </div>
+    <div class="dn-stack">${stack}</div>
+    <div class="hint-line">${fmtInt(comp.rows)} 行 × ${fmtInt(comp.columns)} 列 = ${fmtInt(comp.total)} 格 · 丢弃行 ${fmtInt(comp.droppedRows)} · 只读审计</div>`
+}
+
+function treemapBody(snap: FloatingSnapshot): string {
+  const model = columnTreemap(snap, { width: 320, height: 196 })
+  if (!model) return '<div class="hint-line">暂无列画像数据</div>'
+  const legend = '<div class="tm-legend"><span><i class="tm-dot t-emerald"></i>正常</span><span><i class="tm-dot t-blue"></i>缺失→填充</span><span><i class="tm-dot t-amber"></i>异常→截断</span><em>点击列块看详情</em></div>'
+  return `${treemapSvg(model)}${legend}`
+}
+
+function seriesBody(snap: FloatingSnapshot): string {
+  const series = sampleSeries(snap)
+  if (!series) return '<div class="hint-line">当前快照未包含只读样本序列（运行 scripts/sample-series.mjs 生成）</div>'
+  const valueIdx = series.columns.indexOf('value')
+  const costIdx = series.columns.indexOf('cost_ms')
+  const rawValues = series.rows.map((row) => row[valueIdx])
+  const costs = series.rows.map((row) => (typeof row[costIdx] === 'number' ? (row[costIdx] as number) : null))
+  const clip = rec(rec(rec(snap.live).cleaning).clip)
+  const clipHigh = num(rec(clip.value).high, 0)
+  const valid = rawValues.filter((v): v is number => typeof v === 'number' && v < 1000)
+  const domainLo = Math.floor(Math.min(...valid)) - 1
+  const domainHi = Math.ceil(Math.max(...valid, clipHigh > 0 ? clipHigh : 0)) + 0
+  const dispSpan = domainHi - domainLo
+  const displayValues = rawValues.map((v) => (typeof v === 'number' && v < 1000 ? v : null))
+  const labels = seriesLabels(snap)
+  const markers: LineMarker[] = []
+  if (series.missingIndex >= 0) markers.push({ index: series.missingIndex, kind: 'missing', label: '缺失' })
+  if (series.outlierIndex >= 0) markers.push({ index: series.outlierIndex, kind: 'outlier', label: `${fmtNum(rawValues[series.outlierIndex], 0)}→截` })
+  const valueChart = lineChartSvg({
+    width: 420, height: 172, ariaLabel: '样本 value 折线图',
+    series: [{ values: displayValues, tone: 'emerald', label: 'value', area: true }],
+    yMin: domainLo, yMax: domainHi, yTicks: [domainLo, domainLo + dispSpan / 3, domainLo + (dispSpan * 2) / 3, domainHi],
+    xLabels: labels, xStride: 4, markers, extremeLabels: true,
+  })
+  const costNums = costs.filter((v): v is number => typeof v === 'number')
+  const costMean = costNums.length > 0 ? costNums.reduce((s, v) => s + v, 0) / costNums.length : 0
+  const costSummary = rec(rec(rec(rec(snap.live).summary).metrics)[String(series.columns[costIdx] ?? 'cost_ms')])
+  const costStd = num(costSummary.std, 0)
+  const costLo = Math.floor(Math.min(...costNums) - 2)
+  const costHi = Math.ceil(Math.max(...costNums) + 2)
+  const costSpan = costHi - costLo
+  const costChart = lineChartSvg({
+    width: 420, height: 172, ariaLabel: '样本 cost_ms 折线图',
+    series: [{ values: costs, tone: 'blue', label: 'cost_ms', area: true }],
+    yMin: costLo, yMax: costHi, yTicks: [costLo, costLo + costSpan / 2, costHi],
+    band: costStd > 0 ? { center: costMean, radius: costStd, tone: 'cyan' } : undefined,
+    thresholds: [{ value: costMean, tone: 'cyan', label: `均值 ${costMean.toFixed(1)} ±σ ${costStd.toFixed(2)}` }],
+    xLabels: labels, xStride: 4, extremeLabels: true, endLabel: true,
+  })
+  const hashOk = String(rec(rec(snap.live).input).sha256 ?? '') === series.sha256
+  const missRow = series.missingIndex >= 0 ? series.rows[series.missingIndex] : null
+  const outRow = series.outlierIndex >= 0 ? series.rows[series.outlierIndex] : null
+  return `<div class="ln-grid2">
+    <div class="ln-block">
+      <div class="ln-head"><span class="t-emerald"><i class="ln-k"></i>value 逐行原始值</span><em>${hashOk ? '输入 SHA-256 一致 ✓' : '构建期样本'}</em></div>
+      <div class="chart-btn" data-act="item" data-item-id="series:value" role="button" tabindex="0" title="点击固定 · value 序列">${valueChart}</div>
+      <div class="ln-note">${missRow ? `<span class="ln-dot-miss"></span>缺失 #${series.missingIndex + 1} ${esc(String(missRow[0] ?? ''))}·step${esc(String(missRow[1] ?? ''))}` : ''}${outRow ? `<span class="ln-dot-out"></span>异常 #${series.outlierIndex + 1} 原始 ${fmtNum(outRow[valueIdx], 0)} → 截断 ≤ ${clipHigh || '—'}` : ''}<span><i class="ln-legend-line"></i>折线＝原始值（断线处不填充）</span></div>
+    </div>
+    <div class="ln-block">
+      <div class="ln-head"><span class="t-blue"><i class="ln-k"></i>cost_ms 逐行原始值</span><em>${costNums.length}/${fmtInt(series.rows.length)} 有效 · 圆带＝均值 ±σ</em></div>
+      <div class="chart-btn" data-act="item" data-item-id="series:cost" role="button" tabindex="0" title="点击固定 · cost_ms 序列">${costChart}</div>
+      <div class="ln-note"><span><i class="ln-legend-band"></i>阴影带＝均值 ±σ（summary.metrics）</span><span><i class="ln-legend-line ln-legend-dash"></i>虚线＝均值</span></div>
+    </div>
+  </div>`
+}
+
+function bubbleBody(snap: FloatingSnapshot): string {
+  const metrics = bubbleMetrics(snap)
+  if (metrics.length === 0) return '<div class="hint-line">暂无 summary.metrics 数值分布</div>'
+  const svg = bubbleChartSvg(metrics, { width: 320, height: 200 })
+  const legend = metrics.map((m) => `<span class="bb-lg t-${m.tone}"><i></i>${esc(m.name)} <b>[${fmtNum(m.min)}, ${fmtNum(m.max)}]</b></span>`).join('')
+  return `<div class="bb-wrap">${svg}</div><div class="bb-legend">${legend}</div><div class="hint-line">圆圈半径 ∝ 标准差 σ · 须线为 min–max 值域 · summary.metrics（清洗后只读汇总）</div>`
+}
+
+function compareBody(snap: FloatingSnapshot): string {
+  const rows = compareRows(snap)
+  if (rows.length === 0) return '<div class="hint-line">暂无对比基准数据</div>'
+  const html = rows.map((r) => {
+    const max = Math.max(r.before, r.after, 1e-9)
+    const bw = Math.max(6, Math.round((r.before / max) * 100))
+    const aw = Math.max(6, Math.round((r.after / max) * 100))
+    return `<div class="cmp-row t-${r.tone}" data-act="item" data-item-id="${esc(r.itemId)}" role="button" tabindex="0" title="${esc(`${r.label}: ${r.beforeLabel} ${r.beforeText} → ${r.afterLabel} ${r.afterText} (${r.deltaText})`)}">
+      <span class="cmp-k">${esc(r.label)}</span>
+      <span class="cmp-bars"><i class="cmp-b" style="width:${bw}%"></i><i class="cmp-a" style="width:${aw}%"></i></span>
+      <span class="cmp-v"><em>${esc(r.beforeText)}</em><b>${esc(r.afterText)}</b></span>
+      <em class="cmp-d ${r.neutral ? 'is-neutral' : (r.good ? 'is-good' : 'is-bad')}">${esc(r.deltaText)}</em>
+    </div>`
+  }).join('')
+  return `<div class="cmp-list">${html}</div><div class="hint-line">真实基准对比：CLI 基线 / 上一版本 → 当前 · 绿=改善 · 红=开销/回退</div>`
+}
+
+function renderCards(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="cards"]')
+  if (!host) return
+  const snap = snapshot()
+  if (!snap) { host.innerHTML = '<div class="skeleton-card"></div><div class="skeleton-card"></div>'; return }
+  const audit = rec(snap.audit)
+  const series = sampleSeries(snap)
+  host.innerHTML = `
+    <section class="card span-4" data-card="cells">
+      <header class="card-head"><h3>单元格构成 · 扇形图</h3><em>只读审计</em></header>
+      ${cellsBody(snap)}
+    </section>
+    <section class="card span-4" data-card="treemap">
+      <header class="card-head"><h3>列 × 质量树状图</h3><em>Treemap · 面积∝格数</em></header>
+      ${treemapBody(snap)}
+    </section>
+    <section class="card span-4" data-card="bubble">
+      <header class="card-head"><h3>数值列分布 · 圆圈图</h3><em>均值 ± σ · min–max</em></header>
+      ${bubbleBody(snap)}
+    </section>
+    <section class="card span-12" data-card="series">
+      <header class="card-head"><h3>样本序列 · 折线图</h3><em>${series ? `${fmtInt(series.rows.length)} 行 · 只读输入 · 与输入 SHA-256 对齐` : '只读输入'}</em></header>
+      ${seriesBody(snap)}
+    </section>
+    <section class="card span-5" data-card="clean">
+      <header class="card-head"><h3>行保留与缺失修复</h3><em>Cleaning audit · 实时</em></header>
+      ${cleanBody(snap)}
+    </section>
+    <section class="card span-7" data-card="columns">
+      <header class="card-head"><h3>列画像 · Column profile</h3><em>${fmtInt(arr(rec(snap.live).columns).length)} 列 · 点击行固定详情</em></header>
+      <div class="colrows">${liveColsRows(snap)}</div>
+    </section>
+    <section class="card span-4" data-card="gates">
+      <header class="card-head"><h3>质量门禁与漂移校验</h3><em>Read-only gates</em></header>
+      ${gatesBody(snap)}
+    </section>
+    <section class="card span-4" data-card="timeline">
+      <header class="card-head"><h3>运行时间轴 · 清洗阶段</h3><em>只读阶段 · 非耗时</em></header>
+      ${stageBody(snap)}
+    </section>
+    <section class="card span-4" data-card="perf">
+      <header class="card-head"><h3>性能与包体</h3><em>真实基准</em></header>
+      ${perfBody(snap)}
+    </section>
+    <section class="card span-6" data-card="compare">
+      <header class="card-head"><h3>对比 · 基线与版本</h3><em>真实基准 · Δ%</em></header>
+      ${compareBody(snap)}
+    </section>
+    <section class="card span-6" data-card="audit">
+      <header class="card-head"><h3>审计溯源 · Provenance</h3><em>${fmtInt(audit.checked)}/${fmtInt(audit.total)} verified</em></header>
+      ${auditBody(snap)}
+    </section>
+    <section class="card span-12 card-bench ${state.benchOpen ? 'is-open' : ''}" data-card="benchmark">
+      <header class="card-head">
+        <button class="bench-toggle" data-act="bench-toggle" aria-expanded="${state.benchOpen}">
+          ${state.benchOpen ? ICONS.chevron : ICONS.chevron}<h3>离线合成基准评测 · Benchmark</h3><em class="tag tag-offline">synthetic / offline · 注入错误</em>
+        </button>
+        <em>独立于实时审计 KPI · 点击展开/折叠</em>
+      </header>
+      ${benchBody(snap)}
+    </section>`
+}
+
+// --- inspector -------------------------------------------------------------
+
+function currentDetailItem(): { item: BrowserItem | null; mode: 'hover' | 'pin' | 'none' } {
+  if (state.pinnedId) {
+    const pinned = itemsCache.find((i) => i.id === state.pinnedId)
+    if (pinned && (state.hoverId === null || state.hoverId === state.pinnedId)) return { item: pinned, mode: 'pin' }
+  }
+  if (state.hoverId) {
+    const hovered = itemsCache.find((i) => i.id === state.hoverId)
+    if (hovered) return { item: hovered, mode: 'hover' }
+  }
+  if (state.pinnedId) {
+    const pinned = itemsCache.find((i) => i.id === state.pinnedId)
+    if (pinned) return { item: pinned, mode: 'pin' }
+  }
+  return { item: null, mode: 'none' }
+}
+
+function statusLabel(status: ItemStatus): string {
+  return status === 'ok' ? '正常' : status === 'warn' ? '告警' : status === 'fail' ? '失败' : '信息'
+}
+
+function renderInspectorHead(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="insp-head"]')
+  if (!host) return
+  host.innerHTML = `<div class="insp-title"><b>逐项详情浏览器</b><span class="insp-count">${fmtInt(visibleCache.length)} / ${fmtInt(itemsCache.length)} 项</span></div>
+    <div class="insp-actions"><span class="insp-hint">悬停预览 · 点击固定</span><button class="tbtn" data-act="insp-toggle" title="${state.inspectorOpen ? '收起详情浏览器' : '展开详情浏览器'}" aria-label="收起或展开详情浏览器">${state.inspectorOpen ? ICONS.close : ICONS.chevron}</button></div>`
+}
+
+function renderInspectorTools(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="insp-tools"]')
+  if (!host) return
+  const chips = (['all', ...ITEM_TYPES] as const).map((type) => {
+    const active = state.filter === type
+    return `<button class="chipbtn ${active ? 'on' : ''}" data-act="filter" data-value="${type}" aria-pressed="${active}">${esc(TYPE_LABEL[type].zh)}</button>`
+  }).join('')
+  host.innerHTML = `<div class="search-wrap"><input id="sd-search" class="search" data-role="search" type="search" placeholder="搜索指标 / 列名 / 文件…（/）" value="${esc(state.query)}" autocomplete="off" spellcheck="false" aria-label="搜索指标"/></div>
+    <div class="chiprow">${chips}</div>
+    <div class="sortrow">
+      <span class="sort-label">排序</span>
+      <button class="sortbtn ${state.sort === 'type' ? 'on' : ''}" data-act="sort" data-value="type">类型</button>
+      <button class="sortbtn ${state.sort === 'name' ? 'on' : ''}" data-act="sort" data-value="name">名称</button>
+      <button class="sortbtn ${state.sort === 'status' ? 'on' : ''}" data-act="sort" data-value="status">状态</button>
+      <span class="keys-hint">↑↓ 选择 · Enter 固定 · Esc 清除</span>
+    </div>`
+}
+
+function renderList(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="list"]')
+  if (!host) return
+  if (visibleCache.length === 0) {
+    host.innerHTML = '<li class="empty">没有匹配的指标。调整筛选或搜索关键词。</li>'
+    return
+  }
+  if (state.activeIndex >= visibleCache.length) state.activeIndex = 0
+  host.innerHTML = visibleCache.map((item, index) => {
+    const pinned = state.pinnedId === item.id
+    const active = index === state.activeIndex
+    return `<li class="it it-${item.type} ${active ? 'is-active' : ''} ${pinned ? 'is-pinned' : ''}" data-type="${item.type}" data-act="item" data-item-id="${esc(item.id)}" data-index="${index}" tabindex="-1" role="option" aria-selected="${pinned}">
+      <i class="dot dot-${item.status}"></i>
+      <span class="it-main"><b class="it-t">${esc(item.title)}</b><em class="it-s">${esc(item.subtitle)}</em></span>
+      <span class="it-side"><b class="it-v">${esc(item.value)}</b><em class="it-k">${esc(TYPE_LABEL[item.type].zh)}${pinned ? ' · 已固定' : ''}</em></span>
+    </li>`
+  }).join('')
+}
+
+function prettyJson(value: unknown): string {
+  try {
+    const text = JSON.stringify(value, null, 2)
+    return text.length > 4000 ? `${text.slice(0, 4000)}\n…` : text
+  } catch {
+    return String(value)
+  }
+}
+
+function renderDetail(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="detail"]')
+  if (!host) return
+  const { item, mode } = currentDetailItem()
+  if (!item) {
+    host.innerHTML = `<div class="detail-empty">
+        <div class="detail-empty-ico">${ICONS.dock}</div>
+        <b>选择任一指标查看详情</b>
+        <span>悬停 KPI、列画像行或列表项即时预览；点击固定后，移动鼠标不会丢失详情。</span>
+        <div class="detail-tips"><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 固定 · <kbd>Esc</kbd> 清除 · <kbd>/</kbd> 搜索 · <kbd>r</kbd> 刷新 · <kbd>t</kbd> 主题</div>
+      </div>`
+    return
+  }
+  const rows = item.detail.map(([key, value]) => `<div class="kv"><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join('')
+  const modeChip = mode === 'hover'
+    ? `<span class="mode-chip mode-hover">预览${state.pinnedId && state.pinnedId !== item.id ? ' · 已固定项保留' : ''}</span>`
+    : '<span class="mode-chip mode-pin">已固定</span>'
+  host.innerHTML = `<div class="detail-card type-${item.type}">
+      <div class="detail-head">
+        <span class="tag tag-type">${esc(TYPE_LABEL[item.type].zh)}</span>
+        <i class="dot dot-${item.status}"></i><span class="detail-status">${esc(statusLabel(item.status))}</span>${modeChip}
+        ${mode === 'pin' ? '<button class="tbtn tbtn-mini" data-act="unpin" title="取消固定 (Esc)" aria-label="取消固定">×</button>' : ''}
+      </div>
+      <h4 class="detail-title">${esc(item.title)}</h4>
+      <div class="detail-sub">${esc(item.subtitle)}</div>
+      <div class="detail-value">${esc(item.value)}</div>
+      <dl class="kv-list">${rows}</dl>
+      <details class="raw-details" ${mode === 'pin' ? 'open' : ''}><summary>原始 JSON</summary><pre>${esc(prettyJson(item.raw))}</pre></details>
+    </div>`
+}
+
+function renderStatusbar(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="statusbar"]')
+  if (!host) return
+  const snap = snapshot()
+  const floating = rec(snap?.floating)
+  const sseDot = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'fail'
+  const sseText = state.collapsed ? '折叠暂停刷新' : state.sse === 'live' ? 'SSE 实时推送' : state.sse === 'connecting' ? 'SSE 连接中' : 'SSE 重连中'
+  const source = String(floating.source ?? '—')
+  const sourceLabel: Record<string, string> = { embedded: '构建期快照', seed: '宿主种子快照', host: 'DSH 宿主只读快照', refresh: '磁盘只读重读' }
+  const served = clockTime(floating.servedAt)
+  const flashText = state.flash ? `<span class="sb-flash">${esc(state.flash)}</span>` : ''
+  host.innerHTML = `<span class="sb-item"><i class="dot dot-${sseDot}"></i>${esc(sseText)}</span>
+    <span class="sb-item">数据源：${esc(sourceLabel[source] ?? source)}</span>
+    <span class="sb-item">${esc(flashText || `下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
+    <span class="sb-spacer"></span>
+    <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.4'))}</span>`
+}
+
+function renderControlsDisabled(): void {
+  const container = root?.querySelector<HTMLElement>('.win')
+  if (!container) return
+  container.classList.toggle('is-collapsed', state.collapsed)
+  container.classList.toggle('is-bench-open', state.benchOpen)
+  container.classList.toggle('is-inspector-closed', !state.inspectorOpen)
+}
+
+function renderAll(): void {
+  if (!root) return
+  renderControlsDisabled()
+  renderTitlebar()
+  renderKpis()
+  renderCards()
+  renderInspectorHead()
+  renderInspectorTools()
+  renderList()
+  renderDetail()
+  renderStatusbar()
+}
+
+function refreshCaches(): void {
+  const snap = snapshot()
+  itemsCache = snap ? buildItems(snap) : []
+  visibleCache = filterItems(itemsCache, state.filter, state.query, state.sort)
+}
+
+function syncActiveToPinned(): void {
+  if (!state.pinnedId) return
+  const index = visibleCache.findIndex((i) => i.id === state.pinnedId)
+  if (index >= 0) state.activeIndex = index
+}
+
+function applySnapshot(snap: FloatingSnapshot, options: { first?: boolean } = {}): void {
+  state.snapshot = snap
+  refreshCaches()
+  // First paint lands on a complete panel: pin the first live KPI so the
+  // inspector is never an empty column on open. Esc / × unpins as usual.
+  if (options.first && state.pinnedId === null) {
+    const firstKpi = liveKpis(snap)[0]
+    if (firstKpi && itemsCache.some((i) => i.id === firstKpi.id)) state.pinnedId = firstKpi.id
+  }
+  syncActiveToPinned()
+  renderAll()
+  if (options.first) {
+    // A fresh window always starts at the top of the real-time overview.
+    const scroll = root?.querySelector<HTMLElement>('[data-role="scroll"]')
+    if (scroll) scroll.scrollTop = 0
+    const firstPaintMs = Math.round(performance.now())
+    sendToHost({ type: 'ready', firstPaintMs, version: snap.floating.version })
+  }
+}
+
+// ---------------------------------------------------------------------------
+// network / lifecycle
+// ---------------------------------------------------------------------------
+
+async function fetchSnapshot(options: { first?: boolean } = {}): Promise<void> {
+  if (snapshotFetching) return
+  snapshotFetching = true
+  try {
+    const response = await fetch('/api/snapshot', { cache: 'no-store' })
+    if (!response.ok) return
+    const parsed = parseSnapshot(await response.json())
+    if (parsed) applySnapshot(parsed, options)
+  } catch {
+    if (state.sse !== 'paused') { state.sse = 'offline'; renderTitlebar(); renderStatusbar() }
+  } finally {
+    snapshotFetching = false
+  }
+}
+
+function closeEvents(): void {
+  if (eventSource) {
+    try { eventSource.close() } catch { /* already closed */ }
+    eventSource = null
+  }
+}
+
+function connectEvents(): void {
+  if (state.collapsed || document.visibilityState === 'hidden') {
+    state.sse = 'paused'
+    closeEvents()
+    renderTitlebar()
+    renderStatusbar()
+    return
+  }
+  if (eventSource) return
+  if (typeof EventSource === 'undefined') { state.sse = 'offline'; return }
+  state.sse = 'connecting'
+  const source = new EventSource('/api/events')
+  eventSource = source
+  source.onopen = () => { state.sse = 'live'; renderTitlebar(); renderStatusbar() }
+  source.addEventListener('hello', () => { state.sse = 'live'; renderTitlebar(); renderStatusbar() })
+  source.addEventListener('update', () => {
+    state.sse = 'live'
+    void fetchSnapshot()
+  })
+  source.onerror = () => {
+    state.sse = 'offline'
+    renderTitlebar()
+    renderStatusbar()
+  }
+  renderTitlebar()
+  renderStatusbar()
+}
+
+async function manualRefresh(): Promise<void> {
+  const now = Date.now()
+  if (state.refreshing || now - lastRefreshAt < 1200) return
+  lastRefreshAt = now
+  state.refreshing = true
+  renderTitlebar()
+  try {
+    const response = await fetch('/api/refresh', { method: 'POST' })
+    if (response.ok) {
+      await fetchSnapshot()
+      flash('已只读重读审计产物')
+    } else {
+      flash('刷新失败：审计产物暂不可用（保留当前快照）')
+    }
+  } catch {
+    flash('刷新失败：服务未响应')
+  } finally {
+    state.refreshing = false
+    renderTitlebar()
+  }
+}
+
+function setCollapsed(collapsed: boolean): void {
+  if (state.collapsed === collapsed) return
+  state.collapsed = collapsed
+  sendToHost({ type: 'ctl', action: 'collapse', collapsed })
+  if (collapsed) {
+    state.sse = 'paused'
+    closeEvents()
+  } else {
+    connectEvents()
+    void fetchSnapshot()
+  }
+  renderControlsDisabled()
+  renderTitlebar()
+  renderStatusbar()
+}
+
+function handleHostMessage(data: unknown): void {
+  let parsed: unknown = data
+  if (typeof data === 'string') {
+    try { parsed = JSON.parse(data) } catch { return }
+  }
+  if (!isRec(parsed)) return
+  if (parsed.type === 'state') {
+    if (typeof parsed.topmost === 'boolean') state.topmost = parsed.topmost
+    if (typeof parsed.maximized === 'boolean') state.maximized = parsed.maximized
+    if (typeof parsed.collapsed === 'boolean' && parsed.collapsed !== state.collapsed) {
+      state.collapsed = parsed.collapsed
+      if (state.collapsed) { state.sse = 'paused'; closeEvents() } else { connectEvents(); void fetchSnapshot() }
+    }
+    renderTitlebar()
+  }
+}
+
+function toggleTheme(): void {
+  state.theme = state.theme === 'dark' ? 'light' : 'dark'
+  document.documentElement.setAttribute('data-theme', state.theme)
+  savePrefs()
+  sendToHost({ type: 'theme', theme: state.theme })
+}
+
+function pinItem(id: string): void {
+  state.pinnedId = state.pinnedId === id ? null : id
+  savePrefs()
+  syncActiveToPinned()
+  renderKpis()
+  renderCards()
+  renderList()
+  renderDetail()
+}
+
+function setFilter(filter: ItemType | 'all'): void {
+  state.filter = filter
+  state.activeIndex = 0
+  refreshCaches()
+  syncActiveToPinned()
+  savePrefs()
+  renderInspectorHead()
+  renderInspectorTools()
+  renderList()
+}
+
+function setSort(sort: 'type' | 'name' | 'status'): void {
+  state.sort = sort
+  refreshCaches()
+  syncActiveToPinned()
+  savePrefs()
+  renderInspectorTools()
+  renderList()
+}
+
+function moveActive(delta: number): void {
+  if (visibleCache.length === 0) return
+  state.activeIndex = (state.activeIndex + delta + visibleCache.length) % visibleCache.length
+  const rows = root?.querySelectorAll<HTMLElement>('.it')
+  rows?.forEach((row, index) => {
+    row.classList.toggle('is-active', index === state.activeIndex)
+    if (index === state.activeIndex) row.scrollIntoView({ block: 'nearest' })
+  })
+  state.hoverId = visibleCache[state.activeIndex]?.id ?? null
+  renderDetail()
+}
+
+function pinActive(): void {
+  const item = visibleCache[state.activeIndex]
+  if (item) pinItem(item.id)
+}
+
+// ---------------------------------------------------------------------------
+// events
+// ---------------------------------------------------------------------------
+
+function onClick(event: Event): void {
+  const target = event.target as HTMLElement | null
+  if (!target) return
+  if (state.dockOpen && !target.closest('.dock-wrap')) {
+    state.dockOpen = false
+    renderTitlebar()
+    return
+  }
+  const node = target.closest<HTMLElement>('[data-act]')
+  if (!node) return
+  const act = node.dataset.act
+  if (act === 'refresh') { void manualRefresh(); return }
+  if (act === 'theme') { toggleTheme(); return }
+  if (act === 'pin') {
+    state.topmost = !state.topmost
+    sendToHost({ type: 'ctl', action: 'pin', value: state.topmost })
+    renderTitlebar()
+    return
+  }
+  if (act === 'dock-toggle') { state.dockOpen = !state.dockOpen; renderTitlebar(); return }
+  if (act === 'dock') {
+    state.dockOpen = false
+    sendToHost({ type: 'ctl', action: 'dock', value: node.dataset.value })
+    renderTitlebar()
+    return
+  }
+  if (act === 'collapse') { setCollapsed(!state.collapsed); return }
+  if (act === 'minimize') { sendToHost({ type: 'ctl', action: 'minimize' }); return }
+  if (act === 'maximize') {
+    state.maximized = !state.maximized
+    sendToHost({ type: 'ctl', action: 'maximize', value: state.maximized })
+    renderTitlebar()
+    return
+  }
+  if (act === 'close') { sendToHost({ type: 'ctl', action: 'close' }); return }
+  if (act === 'bench-toggle') {
+    state.benchOpen = !state.benchOpen
+    savePrefs()
+    renderCards()
+    return
+  }
+  if (act === 'insp-toggle') {
+    state.inspectorOpen = !state.inspectorOpen
+    savePrefs()
+    renderControlsDisabled()
+    renderInspectorHead()
+    return
+  }
+  if (act === 'filter') { setFilter(String(node.dataset.value ?? 'all') as ItemType | 'all'); return }
+  if (act === 'sort') { setSort(String(node.dataset.value ?? 'type') as 'type' | 'name' | 'status'); return }
+  if (act === 'unpin') { state.pinnedId = null; state.hoverId = null; savePrefs(); renderKpis(); renderCards(); renderList(); renderDetail(); return }
+  if (act === 'item') {
+    const id = node.dataset.itemId ?? ''
+    if (id && itemsCache.some((i) => i.id === id)) pinItem(id)
+  }
+}
+
+function onPointerOver(event: Event): void {
+  const target = event.target as HTMLElement | null
+  const node = target?.closest<HTMLElement>('[data-item-id]')
+  const id = node?.dataset.itemId ?? null
+  if (id === state.hoverId) return
+  state.hoverId = id
+  renderDetail()
+}
+
+function onPointerOut(event: Event): void {
+  const target = event.target as HTMLElement | null
+  const node = target?.closest<HTMLElement>('[data-item-id]')
+  if (!node) return
+  const related = (event as MouseEvent).relatedTarget as Node | null
+  if (related && node.contains(related)) return
+  if (state.hoverId !== null) {
+    state.hoverId = null
+    renderDetail()
+  }
+}
+
+function onInput(event: Event): void {
+  const target = event.target as HTMLInputElement | null
+  if (!target || target.dataset.role !== 'search') return
+  state.query = target.value
+  state.activeIndex = 0
+  refreshCaches()
+  syncActiveToPinned()
+  renderInspectorHead()
+  renderList()
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+  const target = event.target as HTMLElement | null
+  const inSearch = target?.id === 'sd-search'
+  if (event.key === 'Escape') {
+    if (inSearch && state.query !== '') {
+      state.query = ''
+      refreshCaches()
+      renderInspectorTools()
+      renderInspectorHead()
+      renderList()
+      ;(root?.querySelector<HTMLInputElement>('#sd-search'))?.focus()
+      return
+    }
+    if (state.pinnedId || state.hoverId) {
+      state.pinnedId = null
+      state.hoverId = null
+      savePrefs()
+      renderKpis()
+      renderCards()
+      renderList()
+      renderDetail()
+      return
+    }
+    return
+  }
+  if (inSearch && event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return
+  if (event.key === 'ArrowDown') { event.preventDefault(); moveActive(1); return }
+  if (event.key === 'ArrowUp') { event.preventDefault(); moveActive(-1); return }
+  if (event.key === 'Enter') {
+    const active = document.activeElement as HTMLElement | null
+    if (active && active.dataset.act === 'item') return
+    event.preventDefault()
+    pinActive()
+    return
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === '/') {
+    event.preventDefault()
+    root?.querySelector<HTMLInputElement>('#sd-search')?.focus()
+    return
+  }
+  if (event.key === 'r' || event.key === 'R') { void manualRefresh(); return }
+  if (event.key === 't' || event.key === 'T') { toggleTheme(); return }
+  if (event.key === 'f' || event.key === 'F') {
+    const order: Array<ItemType | 'all'> = ['all', ...ITEM_TYPES]
+    const next = order[(order.indexOf(state.filter) + 1) % order.length]
+    setFilter(next)
+    return
+  }
+  if (event.key === 'c' || event.key === 'C') { setCollapsed(!state.collapsed) }
+}
+
+// ---------------------------------------------------------------------------
+// boot
+// ---------------------------------------------------------------------------
+
+function shellHtml(): string {
+  return `<div class="win" data-role="win">
+    <header class="titlebar" data-region="titlebar" data-act="drag"></header>
+    <div class="win-body">
+      <main class="content" data-role="scroll">
+        <section class="kpis" data-region="kpis" aria-label="实时只读审计 KPI"></section>
+        <section class="cards" data-region="cards"></section>
+      </main>
+      <aside class="inspector" aria-label="逐项详情浏览器">
+        <div class="insp-head" data-region="insp-head"></div>
+        <div class="insp-tools" data-region="insp-tools"></div>
+        <div class="insp-detail" data-region="detail"></div>
+        <ul class="insp-list" data-region="list" role="listbox" aria-label="指标列表"></ul>
+      </aside>
+    </div>
+    <footer class="statusbar" data-region="statusbar"></footer>
+  </div>`
+}
+
+export function bootFloatingApp(container?: HTMLElement): void {
+  if (root) return
+  root = container ?? document.getElementById('app')
+  if (!root) return
+  loadPrefs()
+  state.native = webview() !== null
+  document.documentElement.setAttribute('data-theme', state.theme)
+  root.classList.add('sd-root')
+  root.innerHTML = shellHtml()
+  renderAll()
+
+  const view = webview()
+  view?.addEventListener('message', (event) => handleHostMessage(event.data))
+
+  document.addEventListener('click', onClick)
+  document.addEventListener('mouseover', onPointerOver)
+  document.addEventListener('mouseout', onPointerOut)
+  document.addEventListener('input', onInput)
+  document.addEventListener('keydown', onKeyDown)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      closeEvents()
+      state.sse = 'paused'
+    } else {
+      connectEvents()
+      if (state.snapshot) void fetchSnapshot()
+    }
+    renderTitlebar()
+    renderStatusbar()
+  })
+  window.addEventListener('beforeunload', () => { closeEvents() })
+  const titlebar = root.querySelector<HTMLElement>('[data-region="titlebar"]')
+  titlebar?.addEventListener('dblclick', (event) => {
+    if ((event.target as HTMLElement).closest('button')) return
+    state.maximized = !state.maximized
+    sendToHost({ type: 'ctl', action: 'maximize', value: state.maximized })
+    renderTitlebar()
+  })
+  titlebar?.addEventListener('mousedown', (event) => {
+    if (event.button !== 0) return
+    const target = event.target as HTMLElement
+    if (target.closest('button') || state.dockOpen) return
+    sendToHost({ type: 'ctl', action: 'drag' })
+  })
+
+  void fetchSnapshot({ first: true }).then(() => {
+    if (!state.snapshot) {
+      // retry once after the server has finished binding (e.g. manual reload)
+      window.setTimeout(() => { void fetchSnapshot({ first: true }) }, 600)
+    }
+  })
+  connectEvents()
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => bootFloatingApp())
+  } else {
+    bootFloatingApp()
+  }
+}
+
+export { isValidFloatingSnapshot }

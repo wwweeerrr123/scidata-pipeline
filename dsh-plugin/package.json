@@ -1,7 +1,7 @@
 {
   "name": "dsh-scidata-plugin",
-  "version": "0.3.3",
-  "description": "Run SciData-Pipeline from DSH with explicit-config cleaning, profile contracts, schema/quality/drift gates, real GitHub/local/webhook feedback, and a read-only live dashboard registered as a native conversation tab: first-screen real-data audit KPIs, multi-card grid with rings/timeline/segmented bars, separate offline synthetic benchmark card, drag/dock/resize, runtime fingerprints and reproducibility audits.",
+  "version": "0.3.4",
+  "description": "Run SciData-Pipeline from DSH with explicit-config cleaning, profile contracts, schema/quality/drift gates, real feedback, a read-only live dashboard tab, and a system-level floating data panel (native borderless always-on-top WebView2 window with its own detached loopback server): dsh-context-grade dark/light multi-card grid, compact real-time audit KPIs, rings/segmented bars/column profile, item-by-item detail browser (hover preview, click-to-pin, filter/sort/search/keyboard), separate offline synthetic benchmark, per-monitor-DPI drag/resize/dock/collapse/maximize with remembered bounds.",
   "license": "MIT",
   "author": {
     "name": "Fei Qingfeng",
@@ -30,7 +30,12 @@
     "dashboard",
     "interactive",
     "dockable",
-    "data-profiling"
+    "data-profiling",
+    "floating-window",
+    "system-window",
+    "webview2",
+    "always-on-top",
+    "audit"
   ],
   "type": "module",
   "sideEffects": [
@@ -49,6 +54,7 @@
     "./package.json": "./package.json"
   },
   "files": [
+    "floating",
     "lib",
     "client.js",
     "cordis.patch.yml",
@@ -108,13 +114,13 @@
     "vitest": "5.1.2"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "build": "node scripts/build.mjs && node scripts/build-floating.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.floating.json && tsc -p tsconfig.test.json",
     "test": "vitest run",
-    "check": "node --check client.js && tsc -p tsconfig.json && tsc -p tsconfig.test.json && node scripts/build.mjs && vitest run",
+    "check": "node --check client.js && tsc -p tsconfig.json && tsc -p tsconfig.floating.json && tsc -p tsconfig.test.json && node scripts/build.mjs && node scripts/build-floating.mjs && vitest run",
     "audit": "node scripts/audit.mjs --check",
-    "prepare": "node scripts/build.mjs",
-    "prepublishOnly": "node --check client.js && tsc -p tsconfig.json && tsc -p tsconfig.test.json && vitest run"
+    "prepare": "node scripts/build.mjs && node scripts/build-floating.mjs",
+    "prepublishOnly": "node --check client.js && tsc -p tsconfig.json && tsc -p tsconfig.floating.json && tsc -p tsconfig.test.json && vitest run"
   },
   "packageManager": "pnpm@11.28.5",
   "publishConfig": {

@@ -1,0 +1,63 @@
+// Build the system-level floating data panel (0.3.4):
+//   lib/floating-server.js  — detached loopback Node server (esm, node20),
+//                             seeds from `bench/dashboard-data-<version>.json`
+//   lib/floating-app.js     — vanilla TS/DOM panel (iife, browser, minified)
+//   lib/floating-app.css    — copied stylesheet (dark-first, light theme)
+//
+// The native window host (floating/window/SciDataFloatingWindow.cs + vendored
+// WebView2 SDK DLLs under floating/sdk) ships as source in the package and is
+// compiled on first use by the DSH plugin host with the in-box csc.exe.
+import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join, resolve } from 'node:path'
+import { build } from 'esbuild'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+process.chdir(root)
+
+const pkg = JSON.parse(await readFile('package.json', 'utf8'))
+let dataPath = join('bench', `dashboard-data-${pkg.version}.json`)
+if (!existsSync(dataPath)) dataPath = join('bench', `dashboard-data-0.3.3.json`)
+const dashboardData = JSON.parse(await readFile(dataPath, 'utf8'))
+
+await mkdir('lib', { recursive: true })
+
+await build({
+  absWorkingDir: root,
+  entryPoints: ['src/floating/server.ts'],
+  outfile: 'lib/floating-server.js',
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  packages: 'external',
+  legalComments: 'none',
+  sourcemap: false,
+  logLevel: 'info',
+  define: {
+    __SCIDATA_VERSION__: JSON.stringify(pkg.version),
+    __SCIDATA_DATA__: JSON.stringify(dashboardData),
+  },
+})
+
+await build({
+  absWorkingDir: root,
+  entryPoints: ['src/floating/app.ts'],
+  outfile: 'lib/floating-app.js',
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: 'chrome110',
+  legalComments: 'none',
+  minify: true,
+  sourcemap: false,
+  logLevel: 'info',
+})
+
+await copyFile('src/floating/app.css', 'lib/floating-app.css')
+
+for (const file of ['lib/floating-server.js', 'lib/floating-app.js', 'lib/floating-app.css']) {
+  const info = await stat(file)
+  console.log(`  ${file}  ${info.size.toLocaleString('en-US')} B`)
+}

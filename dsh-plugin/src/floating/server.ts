@@ -1,0 +1,421 @@
+/**
+ * Detached loopback server behind the system-level floating data panel.
+ *
+ * It is started by the DSH host half (or by the compiled WebView2 window host)
+ * as its own process, so the floating window keeps rendering and refreshing
+ * after the DSH window is closed or minimised. Everything it serves is
+ * read-only: the build-time real-run snapshot, a validated `scidata-audit/v1`
+ * live snapshot refreshed by reading run artifacts from disk, and real
+ * benchmark numbers. It never writes data files and never calls an LLM.
+ */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadAuditSnapshot } from '../scidata/audit.ts'
+import { renderFloatingHtml } from './template.ts'
+import {
+  FLOATING_WINDOW_TITLE,
+  isValidFloatingSnapshot,
+  isValidLiveAudit,
+  mergeFloatingSnapshot,
+  type FloatingServerInfo,
+  type FloatingSnapshot,
+  type JsonRecord,
+} from './types.ts'
+
+declare const __SCIDATA_DATA__: unknown
+declare const __SCIDATA_VERSION__: unknown
+
+const SERVER_JSON = 'server.json'
+const MAX_BODY_BYTES = 8 * 1024 * 1024
+
+export interface FloatingAssets {
+  readonly js: string
+  readonly css: string
+}
+
+export interface FloatingServerOptions {
+  readonly stateDir: string
+  readonly auditDir?: string | null
+  readonly projectRoot?: string | null
+  readonly embedded?: JsonRecord
+  readonly seedFile?: string | null
+  readonly assets?: FloatingAssets
+  readonly assetsDir?: string
+  readonly version?: string
+  readonly host?: string
+  readonly port?: number
+  readonly env?: NodeJS.ProcessEnv
+  readonly now?: () => Date
+}
+
+export interface FloatingServerHandle {
+  readonly server: Server
+  readonly port: number
+  readonly url: string
+  readonly info: FloatingServerInfo
+  snapshot: () => FloatingSnapshot
+  refresh: () => Promise<{ ok: boolean; revision: number; liveCheckedAt: string | null; error?: string }>
+  reload: (snapshot: unknown) => { ok: boolean; revision: number; error?: string }
+  close: () => Promise<void>
+}
+
+function builtinEmbedded(): JsonRecord {
+  return typeof __SCIDATA_DATA__ === 'object' && __SCIDATA_DATA__ !== null && !Array.isArray(__SCIDATA_DATA__)
+    ? (__SCIDATA_DATA__ as JsonRecord)
+    : {}
+}
+
+function builtinVersion(): string {
+  return typeof __SCIDATA_VERSION__ === 'string' ? __SCIDATA_VERSION__ : '0.0.0'
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  })
+  res.end(text)
+}
+
+function sendText(res: ServerResponse, status: number, type: string, body: string): void {
+  res.writeHead(status, {
+    'content-type': type,
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  })
+  res.end(body)
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  return await new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let total = 0
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length
+      if (total > MAX_BODY_BYTES) {
+        reject(new Error('body too large'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+
+async function readJsonFile(path: string): Promise<JsonRecord | null> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'))
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as JsonRecord) : null
+  } catch {
+    return null
+  }
+}
+
+async function writeFileAtomic(path: string, text: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  const temp = `${path}.${process.pid}.tmp`
+  await writeFile(temp, text, 'utf8')
+  await rename(temp, path)
+}
+
+/**
+ * Create the floating panel HTTP server. It binds on loopback; `port: 0` asks
+ * the OS for a free port (the host half reads it back from `server.json`).
+ */
+export async function createFloatingServer(options: FloatingServerOptions): Promise<FloatingServerHandle> {
+  const now = options.now ?? (() => new Date())
+  const env = options.env ?? process.env
+  const version = options.version ?? builtinVersion()
+  const stateDir = options.stateDir
+  await mkdir(stateDir, { recursive: true })
+
+  const embedded = options.embedded && Object.keys(options.embedded).length > 0 ? options.embedded : builtinEmbedded()
+  const assets: FloatingAssets = options.assets ?? {
+    js: await readFile(join(options.assetsDir ?? dirname(fileURLToPath(import.meta.url)), 'floating-app.js'), 'utf8'),
+    css: await readFile(join(options.assetsDir ?? dirname(fileURLToPath(import.meta.url)), 'floating-app.css'), 'utf8'),
+  }
+  const html = renderFloatingHtml({ css: assets.css, js: assets.js, title: FLOATING_WINDOW_TITLE, version })
+
+  let revision = 0
+  let source: 'embedded' | 'seed' | 'host' | 'refresh' = 'embedded'
+  let liveRefreshError: string | null = null
+  const startedAt = now().toISOString()
+
+  let baseData: JsonRecord = embedded
+  let currentLive: JsonRecord | null = null
+
+  if (options.seedFile) {
+    const seed = await readJsonFile(options.seedFile)
+    if (seed && isValidFloatingSnapshot(seed)) {
+      const { floating: _floating, ...rest } = seed
+      baseData = rest
+      currentLive = seed.live as JsonRecord
+      source = 'seed'
+    }
+  }
+
+  function buildSnapshot(): FloatingSnapshot {
+    const live = currentLive ?? ((baseData.live && typeof baseData.live === 'object' ? baseData.live : {}) as JsonRecord)
+    const meta = {
+      version,
+      revision,
+      source,
+      serverStartedAt: startedAt,
+      liveCheckedAt: (live as JsonRecord).checkedAt as string | undefined ?? (live as JsonRecord).generatedAt as string | undefined ?? null,
+      liveRefreshError,
+    }
+    const snapshot = mergeFloatingSnapshot(baseData, live, meta)
+    return { ...snapshot, floating: { ...snapshot.floating, servedAt: now().toISOString() } }
+  }
+
+  let cached: FloatingSnapshot = buildSnapshot()
+  const bump = (): void => {
+    revision += 1
+    cached = buildSnapshot()
+  }
+
+  const sseClients = new Set<ServerResponse>()
+  const broadcast = (event: string, payload: unknown): void => {
+    const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`
+    for (const client of sseClients) {
+      try { client.write(frame) } catch { sseClients.delete(client) }
+    }
+  }
+  const heartbeat = setInterval(() => {
+    for (const client of sseClients) {
+      try { client.write(': keep-alive\n\n') } catch { sseClients.delete(client) }
+    }
+  }, 15000)
+  heartbeat.unref?.()
+
+  async function refresh(): Promise<{ ok: boolean; revision: number; liveCheckedAt: string | null; error?: string }> {
+    const dir = options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null
+    if (!dir && !options.projectRoot) {
+      liveRefreshError = 'no audit dir configured'
+      cached = buildSnapshot()
+      return { ok: false, revision, liveCheckedAt: cached.floating.liveCheckedAt, error: liveRefreshError }
+    }
+    try {
+      const live = await loadAuditSnapshot({
+        dir: dir ?? undefined,
+        projectRoot: options.projectRoot ?? undefined,
+        env,
+        checkedAt: now().toISOString(),
+      })
+      if (!isValidLiveAudit(live)) {
+        const reason = String((live as JsonRecord).reason ?? 'audit artifacts unavailable').slice(0, 200)
+        liveRefreshError = reason
+        cached = buildSnapshot()
+        return { ok: false, revision, liveCheckedAt: cached.floating.liveCheckedAt, error: reason }
+      }
+      currentLive = live as unknown as JsonRecord
+      source = 'refresh'
+      liveRefreshError = null
+      bump()
+      broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+      return { ok: true, revision, liveCheckedAt: cached.floating.liveCheckedAt }
+    } catch (error) {
+      liveRefreshError = String(error instanceof Error ? error.message : error).slice(0, 220)
+      cached = buildSnapshot()
+      return { ok: false, revision, liveCheckedAt: cached.floating.liveCheckedAt, error: liveRefreshError }
+    }
+  }
+
+  function reload(snapshot: unknown): { ok: boolean; revision: number; error?: string } {
+    if (!isValidFloatingSnapshot(snapshot)) return { ok: false, revision, error: 'invalid floating snapshot' }
+    const { floating: _floating, ...rest } = snapshot
+    baseData = rest
+    currentLive = snapshot.live as JsonRecord
+    source = 'host'
+    liveRefreshError = null
+    bump()
+    broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+    return { ok: true, revision }
+  }
+
+  const server = createServer((req, res) => {
+    void (async () => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const method = (req.method ?? 'GET').toUpperCase()
+      const path = url.pathname
+      const common = {
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'no-referrer',
+      }
+      if (method === 'GET' && (path === '/' || path === '/index.html')) {
+        res.writeHead(200, {
+          ...common,
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'",
+        })
+        res.end(html)
+        return
+      }
+      if (method === 'GET' && path === '/app.js') { sendText(res, 200, 'text/javascript; charset=utf-8', assets.js); return }
+      if (method === 'GET' && path === '/app.css') { sendText(res, 200, 'text/css; charset=utf-8', assets.css); return }
+      if (method === 'GET' && path === '/api/health') {
+        sendJson(res, 200, {
+          ok: true,
+          pid: process.pid,
+          version,
+          startedAt,
+          revision,
+          source,
+          liveCheckedAt: cached.floating.liveCheckedAt,
+          liveRefreshError,
+          auditDir: options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null,
+        })
+        return
+      }
+      if (method === 'GET' && path === '/api/snapshot') { sendJson(res, 200, cached); return }
+      if (method === 'POST' && path === '/api/refresh') {
+        const result = await refresh()
+        sendJson(res, result.ok ? 200 : 503, result)
+        return
+      }
+      if (method === 'POST' && path === '/api/reload') {
+        let body: unknown
+        try { body = JSON.parse(await readBody(req)) } catch { sendJson(res, 400, { ok: false, error: 'invalid JSON' }); return }
+        const result = reload(body)
+        sendJson(res, result.ok ? 200 : 400, result)
+        return
+      }
+      if (method === 'POST' && path === '/api/shutdown') {
+        sendJson(res, 200, { ok: true })
+        setTimeout(() => { void handle.close() }, 30).unref?.()
+        return
+      }
+      if (method === 'GET' && path === '/api/events') {
+        res.writeHead(200, {
+          ...common,
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+        })
+        res.write(`event: hello\ndata: ${JSON.stringify({ revision, liveCheckedAt: cached.floating.liveCheckedAt, source })}\n\n`)
+        sseClients.add(res)
+        req.on('close', () => { sseClients.delete(res) })
+        return
+      }
+      sendJson(res, 404, { ok: false, error: 'not found' })
+    })().catch((error: unknown) => {
+      try {
+        if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(error instanceof Error ? error.message : error) })
+        else res.end()
+      } catch { /* socket already gone */ }
+    })
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(options.port ?? 0, options.host ?? '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  const address = server.address()
+  const port = typeof address === 'object' && address ? address.port : options.port ?? 0
+  const url = `http://127.0.0.1:${port}/`
+  const info: FloatingServerInfo = {
+    pid: process.pid,
+    port,
+    url,
+    startedAt,
+    version,
+    auditDir: options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null,
+    projectRoot: options.projectRoot ?? null,
+  }
+  await writeFileAtomic(join(stateDir, SERVER_JSON), JSON.stringify(info, null, 2))
+
+  let closed = false
+  const handle: FloatingServerHandle = {
+    server,
+    port,
+    url,
+    info,
+    snapshot: () => cached,
+    refresh,
+    reload,
+    close: async () => {
+      if (closed) return
+      closed = true
+      clearInterval(heartbeat)
+      for (const client of sseClients) { try { client.end() } catch { /* gone */ } }
+      sseClients.clear()
+      await new Promise<void>((resolve) => { server.close(() => resolve()) })
+      const current = await readJsonFile(join(stateDir, SERVER_JSON))
+      if (current && current.pid === process.pid) {
+        try { await unlink(join(stateDir, SERVER_JSON)) } catch { /* already removed */ }
+      }
+    },
+  }
+  return handle
+}
+
+interface CliArgs {
+  stateDir: string | null
+  auditDir: string | null
+  projectRoot: string | null
+  port: number
+  seedFile: string | null
+  assetsDir: string | null
+}
+
+export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
+  const out: CliArgs = { stateDir: null, auditDir: null, projectRoot: null, port: 0, seedFile: null, assetsDir: null }
+  for (let i = 0; i < argv.length; i += 1) {
+    const flag = argv[i]
+    const next = (): string | null => (i + 1 < argv.length ? argv[i + 1] ?? null : null)
+    if (flag === '--state-dir') { out.stateDir = next(); i += 1 }
+    else if (flag === '--audit-dir') { out.auditDir = next(); i += 1 }
+    else if (flag === '--project-root') { out.projectRoot = next(); i += 1 }
+    else if (flag === '--port') { const parsed = Number(next()); out.port = Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0; i += 1 }
+    else if (flag === '--seed') { out.seedFile = next(); i += 1 }
+    else if (flag === '--assets-dir') { out.assetsDir = next(); i += 1 }
+  }
+  return out
+}
+
+/** Standalone entry: `node lib/floating-server.js --state-dir <dir> [--audit-dir <dir>] ...` */
+export async function runFloatingServerMain(argv: readonly string[]): Promise<FloatingServerHandle | null> {
+  const parsed = parseFloatingServerArgs(argv)
+  if (!parsed.stateDir) {
+    process.stderr.write('floating-server: --state-dir is required\n')
+    return null
+  }
+  const handle = await createFloatingServer({
+    stateDir: parsed.stateDir,
+    auditDir: parsed.auditDir,
+    projectRoot: parsed.projectRoot,
+    seedFile: parsed.seedFile,
+    assetsDir: parsed.assetsDir ?? undefined,
+    port: parsed.port,
+  })
+  process.stdout.write(`floating-server listening on ${handle.url}\n`)
+  const shutdown = (): void => { void handle.close().then(() => process.exit(0)) }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
+  return handle
+}
+
+const isMain = (() => {
+  try {
+    return process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]
+  } catch {
+    return false
+  }
+})()
+
+if (isMain) {
+  runFloatingServerMain(process.argv.slice(2)).catch((error: unknown) => {
+    process.stderr.write(`floating-server failed: ${String(error instanceof Error ? error.stack ?? error.message : error)}\n`)
+    process.exit(1)
+  })
+}
