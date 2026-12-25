@@ -219,15 +219,20 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     @media (max-width: 559px) { .dsh-sf-backdrop { padding: 8px; } .dsh-sf-panel { padding: 14px; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); } .dsh-sf-actions { justify-content: stretch; } .dsh-sf-actions .dsh-sf-primary, .dsh-sf-actions .dsh-sf-secondary { flex: 1 1 auto; } }
 @media (pointer: coarse) { .dsh-sf-toggle, .dsh-sf-primary, .dsh-sf-secondary, .dsh-sf-icon-btn { min-height: 44px; } .dsh-sf-icon-btn { min-width: 44px; } .dsh-sf-input { font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { .dsh-sf-toggle, .dsh-sf-input { transition: none; } }
-    .dsh-sd-video-page { position: relative; display: block; width: 100%; height: 100%; min-height: 100%; flex: 1 1 auto; align-self: stretch; overflow: hidden; isolation: isolate; background: var(--dsw-alias-bg-base, Canvas); color: var(--dsw-alias-label-primary); contain: layout paint style; }
+    .dsh-sd-video-page { position: relative; display: flex; align-items: stretch; justify-content: center; width: 100%; height: 100%; min-height: 100%; flex: 1 1 auto; align-self: stretch; overflow: hidden; isolation: isolate; padding: clamp(10px, 2.2vmin, 26px); background: radial-gradient(120% 96% at 18% 10%, color-mix(in srgb, var(--dsw-alias-brand-primary) 26%, transparent), transparent 62%), radial-gradient(100% 88% at 84% 90%, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 18%, transparent), transparent 64%), color-mix(in srgb, var(--dsw-alias-bg-base, Canvas) 86%, var(--dsw-alias-bg-layer-1, Canvas)); color: var(--dsw-alias-label-primary); contain: layout paint style; }
     .dsh-sd-video-page *, .dsh-sd-video-page *::before, .dsh-sd-video-page *::after { box-sizing: border-box; }
-    .dsh-sd-video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; pointer-events: none; user-select: none; background: var(--dsw-alias-bg-base, Canvas); }
     .dsh-sd-video-fallback { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(120% 92% at 16% 10%, color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent), transparent 60%), radial-gradient(96% 82% at 84% 22%, color-mix(in srgb, var(--dsw-alias-state-success-primary) 22%, transparent), transparent 62%), radial-gradient(110% 90% at 52% 108%, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 24%, transparent), transparent 66%), linear-gradient(150deg, var(--dsw-alias-bg-base, Canvas), var(--dsw-alias-bg-layer-1, Canvas)); }
     .dsh-sd-video-orb { position: absolute; display: block; border-radius: 50%; filter: blur(52px); opacity: .58; animation: dsh-sd-orb 18s ease-in-out infinite alternate; }
     .dsh-sd-video-orb.is-a { width: 46vmin; height: 46vmin; left: 6%; top: 8%; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, transparent); }
     .dsh-sd-video-orb.is-b { width: 38vmin; height: 38vmin; right: 4%; top: 16%; background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 48%, transparent); animation-delay: -6s; }
     .dsh-sd-video-orb.is-c { width: 44vmin; height: 44vmin; left: 34%; bottom: -12%; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 46%, transparent); animation-delay: -11s; }
     .dsh-sd-video-grid { position: absolute; inset: 0; opacity: .5; background-image: linear-gradient(color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent) 1px, transparent 1px); background-size: 46px 46px; -webkit-mask-image: radial-gradient(72% 72% at 50% 48%, Canvas, transparent); mask-image: radial-gradient(72% 72% at 50% 48%, Canvas, transparent); }
+    .dsh-sd-video-stage { position: relative; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; isolation: isolate; container-type: size; border-radius: clamp(18px, 2.8vmin, 34px); background: radial-gradient(120% 100% at 18% 14%, color-mix(in srgb, var(--dsw-alias-brand-primary) 40%, transparent), transparent 64%), radial-gradient(100% 96% at 84% 88%, color-mix(in srgb, var(--dsw-alias-state-success-primary) 26%, transparent), transparent 62%), radial-gradient(90% 86% at 76% 8%, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 22%, transparent), transparent 60%), color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 82%, var(--dsw-alias-brand-primary)); box-shadow: 0 20px 48px color-mix(in srgb, black 36%, transparent), 0 0 46px color-mix(in srgb, var(--dsw-alias-brand-primary) 22%, transparent), 0 0 0 1px color-mix(in srgb, white 12%, transparent) inset; }
+    .dsh-sd-video-stage::before { content: ''; position: absolute; inset: -8%; z-index: 0; pointer-events: none; background: radial-gradient(40% 46% at 22% 28%, color-mix(in srgb, var(--dsw-alias-brand-primary) 58%, transparent), transparent 70%), radial-gradient(38% 44% at 78% 72%, color-mix(in srgb, var(--dsw-alias-state-success-primary) 42%, transparent), transparent 72%), radial-gradient(34% 40% at 62% 18%, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 36%, transparent), transparent 72%); filter: blur(38px); opacity: .78; }
+    .dsh-sd-video-fit { position: absolute; left: 50%; top: 50%; z-index: 1; transform: translate(-50%, -50%); width: min(100cqw, 177.7778cqh); height: min(100cqh, 56.25cqw); max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: clamp(12px, 2.2vmin, 24px); overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 76%, var(--dsw-alias-brand-primary)); box-shadow: 0 14px 38px color-mix(in srgb, black 30%, transparent), 0 0 34px color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent); }
+    .dsh-sd-video-fit::after { content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; border-radius: inherit; background: radial-gradient(ellipse 100% 100% at 50% 50%, transparent 78%, color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 22%, transparent) 92%, color-mix(in srgb, var(--dsw-alias-brand-primary) 34%, transparent) 100%); box-shadow: inset 0 0 34px 9px color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent); }
+    .dsh-sd-video { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; object-position: 50% 50%; pointer-events: none; user-select: none; background: transparent; border-radius: inherit; -webkit-mask-image: radial-gradient(ellipse 100% 100% at 50% 50%, black 82%, transparent 100%); mask-image: radial-gradient(ellipse 100% 100% at 50% 50%, black 82%, transparent 100%); }
+    @supports not (width: 1cqw) { .dsh-sd-video-fit { inset: 0; margin: auto; transform: none; width: 100%; height: 100%; } }
     @keyframes dsh-sd-orb { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(5%, -4%, 0) scale(1.1); } }
     @media (prefers-reduced-motion: reduce) { .dsh-sd-video-orb { animation: none; } }
     `;
@@ -402,15 +407,17 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       return undefined;
     }
 
-    // ---------------- 0.3.5 immersive video tab + floating window bridge ----------------
+    // ---------------- 0.3.5/0.3.6 immersive video tab + floating window bridge ----------------
     //
-    // The DSH 「数据面板」 tab is now a full-page, auto-playing, looping, muted,
-    // cover-fitted video with no buttons. Opening the tab (or clicking the tab
-    // again after the floating panel was closed) calls the read-only host
-    // command /scidata-floating open, which starts/reuses the detached loopback
-    // server + native WebView2 window. The same loopback origin serves the
-    // bundled video at /media/dashboard.mp4; when it is unavailable the page
-    // degrades to an animated CSS backdrop. Everything stays read-only.
+    // The DSH 「数据面板」 tab is an auto-playing, looping, muted video page
+    // with no buttons. Since 0.3.6 the video is fully visible (object-fit:
+    // contain, no crop) inside a rounded soft stage with feathered, blurred
+    // edges. Opening the tab (or clicking the tab again after the floating
+    // panel was closed) calls the read-only host command /scidata-floating
+    // open, which starts/reuses the detached loopback server + native WebView2
+    // window. The same loopback origin serves the bundled video at
+    // /media/dashboard.mp4; when it is unavailable the page degrades to an
+    // animated CSS backdrop. Everything stays read-only.
     const FLOATING_RESULT_PREFIX = 'SCIDATA_FLOATING_RESULT '
 
     function parseFloatingStatusText(text) {
@@ -581,23 +588,27 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
           h('span', { className: 'dsh-sd-video-orb is-c' }),
           h('span', { className: 'dsh-sd-video-grid' })
         ),
-        videoSrc ? h('video', {
-          ref: videoRef,
-          className: 'dsh-sd-video',
-          src: videoSrc,
-          autoPlay: true,
-          loop: true,
-          muted: true,
-          playsInline: true,
-          preload: 'auto',
-          disablePictureInPicture: true,
-          controls: false,
-          tabIndex: -1,
-          'aria-hidden': 'true',
-          onPlaying: handlePlaying,
-          onError: handleError,
-          onContextMenu: handleContextMenu,
-        }) : null
+        videoSrc ? h('div', { className: 'dsh-sd-video-stage' },
+          h('div', { className: 'dsh-sd-video-fit' },
+            h('video', {
+              ref: videoRef,
+              className: 'dsh-sd-video',
+              src: videoSrc,
+              autoPlay: true,
+              loop: true,
+              muted: true,
+              playsInline: true,
+              preload: 'auto',
+              disablePictureInPicture: true,
+              controls: false,
+              tabIndex: -1,
+              'aria-hidden': 'true',
+              onPlaying: handlePlaying,
+              onError: handleError,
+              onContextMenu: handleContextMenu,
+            })
+          )
+        ) : null
       )
     }
 

@@ -1351,6 +1351,7 @@ const ICONS: Record<string, string> = {
   close: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   copy: '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5V4.3c0-.7-.5-1.3-1.2-1.3H4.3c-.8 0-1.3.6-1.3 1.3v5c0 .7.5 1.2 1.3 1.2h1.2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
   chevron: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M5 6.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  chevronLeft: '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 }
 
 function headerStatusText(): string {
@@ -1364,7 +1365,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.5')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.6')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1805,7 +1806,7 @@ function renderInspectorHead(): void {
   const host = root?.querySelector<HTMLElement>('[data-region="insp-head"]')
   if (!host) return
   host.innerHTML = `<div class="insp-title"><b>逐项详情浏览器</b><span class="insp-count">${fmtInt(visibleCache.length)} / ${fmtInt(itemsCache.length)} 项</span></div>
-    <div class="insp-actions"><span class="insp-hint">悬停预览 · 点击固定</span><button class="tbtn" data-act="insp-toggle" title="${state.inspectorOpen ? '收起详情浏览器' : '展开详情浏览器'}" aria-label="收起或展开详情浏览器">${state.inspectorOpen ? ICONS.close : ICONS.chevron}</button></div>`
+    <div class="insp-actions"><span class="insp-hint">悬停预览 · 点击固定 · i 收起/展开</span><button class="tbtn" data-act="insp-toggle" title="${state.inspectorOpen ? '收起详情浏览器（i 或右侧「逐项详情」可恢复）' : '展开详情浏览器'}" aria-label="收起或展开详情浏览器" aria-expanded="${state.inspectorOpen}" aria-controls="sd-inspector">${state.inspectorOpen ? ICONS.close : ICONS.chevronLeft}</button></div>`
 }
 
 function renderInspectorTools(): void {
@@ -1901,7 +1902,27 @@ function renderStatusbar(): void {
     <span class="sb-item">${esc(flashText || `下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.5'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.6'))}</span>`
+}
+
+function renderInspectorReopen(): void {
+  const body = root?.querySelector<HTMLElement>('.win-body')
+  if (!body) return
+  const existing = body.querySelector<HTMLElement>('.insp-reopen')
+  if (state.inspectorOpen) {
+    existing?.remove()
+    return
+  }
+  const button: HTMLButtonElement = (existing as HTMLButtonElement | null) ?? document.createElement('button')
+  button.className = 'insp-reopen'
+  button.type = 'button'
+  button.dataset.act = 'insp-toggle'
+  button.title = '展开逐项详情浏览器（i）'
+  button.setAttribute('aria-label', '展开逐项详情浏览器')
+  button.setAttribute('aria-expanded', 'false')
+  button.setAttribute('aria-controls', 'sd-inspector')
+  button.innerHTML = `<span class="insp-reopen-ico">${ICONS.chevronLeft}</span><span class="insp-reopen-txt">逐项详情</span><span class="insp-reopen-n">${fmtInt(itemsCache.length)}</span>`
+  if (!existing) body.appendChild(button)
 }
 
 function renderControlsDisabled(): void {
@@ -1910,6 +1931,21 @@ function renderControlsDisabled(): void {
   container.classList.toggle('is-collapsed', state.collapsed)
   container.classList.toggle('is-bench-open', state.benchOpen)
   container.classList.toggle('is-inspector-closed', !state.inspectorOpen)
+  const inspector = root?.querySelector<HTMLElement>('#sd-inspector')
+  if (inspector) inspector.setAttribute('aria-hidden', String(!state.inspectorOpen))
+  renderInspectorReopen()
+}
+
+function toggleInspector(): void {
+  const opening = !state.inspectorOpen
+  state.inspectorOpen = opening
+  savePrefs()
+  renderControlsDisabled()
+  renderInspectorHead()
+  const target = opening
+    ? root?.querySelector<HTMLElement>('#sd-inspector [data-act="insp-toggle"]')
+    : root?.querySelector<HTMLElement>('.insp-reopen')
+  if (target && typeof target.focus === 'function') target.focus({ preventScroll: true })
 }
 
 function renderAll(): void {
@@ -2165,13 +2201,7 @@ function onClick(event: Event): void {
     renderCards()
     return
   }
-  if (act === 'insp-toggle') {
-    state.inspectorOpen = !state.inspectorOpen
-    savePrefs()
-    renderControlsDisabled()
-    renderInspectorHead()
-    return
-  }
+  if (act === 'insp-toggle') { toggleInspector(); return }
   if (act === 'filter') { setFilter(String(node.dataset.value ?? 'all') as ItemType | 'all'); return }
   if (act === 'sort') { setSort(String(node.dataset.value ?? 'type') as 'type' | 'name' | 'status'); return }
   if (act === 'unpin') { state.pinnedId = null; state.hoverId = null; savePrefs(); renderKpis(); renderCards(); renderList(); renderDetail(); return }
@@ -2256,6 +2286,7 @@ function onKeyDown(event: KeyboardEvent): void {
   }
   if (event.key === 'r' || event.key === 'R') { void manualRefresh(); return }
   if (event.key === 't' || event.key === 'T') { toggleTheme(); return }
+  if (event.key === 'i' || event.key === 'I') { toggleInspector(); return }
   if (event.key === 'f' || event.key === 'F') {
     const order: Array<ItemType | 'all'> = ['all', ...ITEM_TYPES]
     const next = order[(order.indexOf(state.filter) + 1) % order.length]
@@ -2277,7 +2308,7 @@ function shellHtml(): string {
         <section class="kpis" data-region="kpis" aria-label="实时只读审计 KPI"></section>
         <section class="cards" data-region="cards"></section>
       </main>
-      <aside class="inspector" aria-label="逐项详情浏览器">
+      <aside class="inspector" id="sd-inspector" aria-label="逐项详情浏览器" aria-hidden="false">
         <div class="insp-head" data-region="insp-head"></div>
         <div class="insp-tools" data-region="insp-tools"></div>
         <div class="insp-detail" data-region="detail"></div>

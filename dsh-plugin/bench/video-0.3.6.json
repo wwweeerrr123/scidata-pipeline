@@ -1,0 +1,376 @@
+{
+  "schema": "scidata-video-panel-uat/v1",
+  "generatedAt": "2026-12-25T15:07:34.493Z",
+  "pluginVersion": "0.3.6",
+  "note": "真实 DSH Web UAT（隔离 DSH_HOME，DSH 0.3.0-rc.5 web 模式，Chrome headless CDP；0.3.6 最终 tarball 重装后实测）。所有数值直接读取自 tmp/uat-036/*.json 原始运行结果，未合成或手改。",
+  "environment": {
+    "dsh": "0.3.0-rc.5 (dsh web --no-open --port 3081, isolated DSH_HOME tmp/dsh-home-036)",
+    "browser": "Chrome headless CDP",
+    "os": "Windows 11 x64 (win32-x64)"
+  },
+  "media": {
+    "file": "floating/media/dashboard-loop.mp4",
+    "bytes": 2764407,
+    "sha256": "ac8dd813ec2ee73359c9099e58134ecec85a3d90a4a68ae3895f57ff29858361",
+    "container": "MP4 (video-only track; no audio track)",
+    "codec": "H.264 (avc1)",
+    "width": 1920,
+    "height": 1080,
+    "durationSec": 11.233,
+    "route": "/media/dashboard.mp4 (alias /media/dashboard-loop.mp4)",
+    "headers": {
+      "content-type": "video/mp4",
+      "accept-ranges": "bytes",
+      "cache-control": "public,max-age=3600",
+      "access-control-allow-origin": "*",
+      "rangeStatus": 206,
+      "rangeSample": "bytes=0-1023/2764407"
+    }
+  },
+  "desktop": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "dpr": 1.5
+    },
+    "tabs": [
+      "对话",
+      "轨迹",
+      "数据面板"
+    ],
+    "tabBox": {
+      "x": 450,
+      "y": 57.5,
+      "w": 72,
+      "h": 35
+    },
+    "pageRect": {
+      "x": 280,
+      "y": 76,
+      "w": 1193,
+      "h": 692
+    },
+    "videoRect": {
+      "x": 300,
+      "y": 98,
+      "w": 1153,
+      "h": 649
+    },
+    "stage": {
+      "rect": {
+        "x": 300,
+        "y": 96,
+        "w": 1153,
+        "h": 652
+      },
+      "radius": "25.2px",
+      "overflow": "hidden",
+      "containers": "size",
+      "glowFilter": "blur(38px)"
+    },
+    "fit": {
+      "rect": {
+        "x": 300,
+        "y": 98,
+        "w": 1153,
+        "h": 649
+      },
+      "radius": "19.8px",
+      "overflow": "hidden",
+      "aspect": 1.778,
+      "afterBackground": "radial-gradient(100% 100%, rgba(0, 0, 0, 0) 78%, color(srgb 1 1 1 / 0.22) 92%, color(srgb 0.0588235 0.0666667 0.0823529 / 0.34) 100%)",
+      "afterShadow": "color(srgb 0.0588235 0.0666667 0.0823529 / 0.24) 0px 0px 34px 9px inset"
+    },
+    "mountMs": 62,
+    "videoReadyMs": 394,
+    "videoState": "playing",
+    "video": {
+      "src": "/media/dashboard.mp4",
+      "paused": false,
+      "muted": true,
+      "loop": true,
+      "autoplay": true,
+      "controls": false,
+      "playsInline": true,
+      "duration": 11.233,
+      "videoWidth": 1920,
+      "videoHeight": 1080,
+      "readyState": 4,
+      "t": 0.81,
+      "error": null,
+      "tabIndex": -1,
+      "preload": "auto"
+    },
+    "playbackAdvance": {
+      "from": 2.45,
+      "to": 3.16,
+      "advanced": true
+    },
+    "objectFit": "contain",
+    "layoutChecks": {
+      "fullVideoNotCropped": true,
+      "fitAspect16x9": true,
+      "fitInsideStage": true,
+      "videoElementMatchesFit": true,
+      "roundedStage": true,
+      "roundedFit": true,
+      "featheredVideoMask": true,
+      "blurredGlowLayer": true,
+      "softEdgeFeatherOverlay": true
+    },
+    "buttons": 0,
+    "legacyDom": {
+      "layer": 0,
+      "dialog": 0,
+      "section": 0,
+      "kpi": 0,
+      "openBtn": 0
+    },
+    "floatingLaunched": {
+      "firstOpen": true,
+      "windowPid": 25540,
+      "hwnd": 919756,
+      "width": 1800,
+      "height": 1200,
+      "x": 380,
+      "y": 164,
+      "dpr": 1.5,
+      "firstPaintMs": 2231,
+      "url": "http://127.0.0.1:49677/",
+      "mediaRangeStatus": 206,
+      "healthVersion": "0.3.6",
+      "mediaAvailable": true
+    },
+    "reclickWhenVisible": {
+      "hidden": false,
+      "samePid": 25540
+    },
+    "errors": []
+  },
+  "lightTheme": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "dpr": 1.5
+    },
+    "dshSetting": "账号菜单 → 设置 → 外观 → 浅色 (via real UI clicks)",
+    "bodyBackground": "rgb(255, 255, 255)",
+    "pageRect": {
+      "x": 280,
+      "y": 76,
+      "w": 1193,
+      "h": 692
+    },
+    "videoRect": {
+      "x": 300,
+      "y": 98,
+      "w": 1153,
+      "h": 649
+    },
+    "mountMs": 9,
+    "videoReadyMs": 172,
+    "videoState": "playing",
+    "video": {
+      "paused": false,
+      "muted": true,
+      "loop": true,
+      "controls": false,
+      "playsInline": true,
+      "duration": 11.233,
+      "videoWidth": 1920,
+      "videoHeight": 1080,
+      "readyState": 4
+    },
+    "objectFit": "contain",
+    "buttons": 0,
+    "legacyDom": {
+      "layer": 0,
+      "dialog": 0,
+      "section": 0,
+      "kpi": 0,
+      "openBtn": 0
+    },
+    "errors": []
+  },
+  "mobile": {
+    "viewport": {
+      "width": 390,
+      "height": 844,
+      "dpr": 2
+    },
+    "entry": "clicked:更多会话视图",
+    "pageRect": {
+      "x": 0,
+      "y": 76,
+      "w": 403,
+      "h": 616
+    },
+    "videoRect": {
+      "x": 10,
+      "y": 276,
+      "w": 383,
+      "h": 215
+    },
+    "mountMs": 2,
+    "videoReadyMs": 2,
+    "videoState": "playing",
+    "video": {
+      "paused": false,
+      "muted": true,
+      "loop": true,
+      "controls": false,
+      "playsInline": true,
+      "duration": 11.233,
+      "videoWidth": 1920,
+      "videoHeight": 1080,
+      "readyState": 4
+    },
+    "objectFit": "contain",
+    "documentScroll": {
+      "scrollW": 390,
+      "scrollH": 844
+    },
+    "buttons": 0,
+    "legacyDom": {
+      "layer": 0,
+      "dialog": 0,
+      "section": 0,
+      "kpi": 0,
+      "openBtn": 0
+    },
+    "errors": []
+  },
+  "fallback": {
+    "trigger": "installed plugin media file temporarily renamed away; loopback /media returns 404 (health.mediaAvailable=false)",
+    "mediaStatus": 404,
+    "mediaAvailable": false,
+    "videoState": "fallback",
+    "videoSrcAttr": "none",
+    "statusText": "视频不可用 · 优雅降级背景",
+    "hasVideoEl": false,
+    "orbs": 3,
+    "grid": true,
+    "buttons": 0,
+    "pageRect": {
+      "x": 280,
+      "y": 76,
+      "w": 1193,
+      "h": 692
+    }
+  },
+  "restore": {
+    "trigger": "WM_CLOSE sent to real floating window pid 3476 (same path as app × close)",
+    "hide": {
+      "pid": 25540,
+      "before": {
+        "hidden": false,
+        "visible": true
+      },
+      "after": {
+        "hidden": true,
+        "visible": false,
+        "processAlive": true
+      }
+    },
+    "statusWhileHidden": {
+      "hidden": true,
+      "message": "系统浮窗已收起到系统托盘（点击托盘图标或再次点击「数据面板」标签可恢复）"
+    },
+    "restoreByTabReclick": {
+      "mechanism": "show.request token written by host; native show flag watcher (220 ms) -> restore-from-tray reason=show-request",
+      "showRequestChanged": true,
+      "hiddenBefore": true,
+      "hiddenAfter": false,
+      "samePid": 25540,
+      "restored": true,
+      "token": "1798211208255"
+    },
+    "remountFlow": {
+      "switchToChatUnmountsVideo": true,
+      "switchBackDataPanelRemounts": true,
+      "videoStateAfterRemount": "playing",
+      "hiddenAfterRemount": false,
+      "samePid": 25540
+    },
+    "errors": []
+  },
+  "inspectorRecovery": {
+    "viewport": {
+      "width": 1200,
+      "height": 800,
+      "dpr": 1.5
+    },
+    "origin": "http://127.0.0.1:49677",
+    "initial": {
+      "version": null,
+      "cards": 12,
+      "items": 60,
+      "kpis": 6,
+      "dom": 1298,
+      "inspectorOpen": true,
+      "inspectorDisplay": "flex",
+      "reopen": 0,
+      "pinnedId": "clean:rows"
+    },
+    "closed": {
+      "winClassClosed": true,
+      "inspectorDisplay": "none",
+      "ariaHidden": "true",
+      "dom": 1313,
+      "reopenCount": 1,
+      "reopenDisplay": "flex",
+      "reopenText": "逐项详情\n60",
+      "reopenAria": "展开逐项详情浏览器",
+      "reopenRect": {
+        "x": 1170,
+        "y": 408,
+        "w": 30,
+        "h": 125
+      },
+      "contentPadRight": "36px"
+    },
+    "reopened": {
+      "clickMs": 5.9,
+      "winClassClosed": false,
+      "inspectorDisplay": "flex",
+      "ariaHidden": "false",
+      "reopenLeft": 0,
+      "dom": 1307,
+      "pinnedId": "column:cost_ms",
+      "detailChars": 386,
+      "focused": "tbtn"
+    },
+    "statePreserved": true,
+    "keyboard": {
+      "closed": {
+        "closed": true,
+        "reopen": 1
+      },
+      "reopened": {
+        "closed": false,
+        "reopen": 0,
+        "pinnedId": "column:cost_ms"
+      }
+    },
+    "light": {
+      "closed": {
+        "theme": "light",
+        "bg": "rgb(238, 241, 247)",
+        "reopen": 1
+      },
+      "reopened": {
+        "closed": false,
+        "display": "flex",
+        "pinnedId": "column:cost_ms"
+      }
+    },
+    "errors": []
+  },
+  "methodology": {
+    "mountMs": "click 数据面板 tab → .dsh-sd-video-page present",
+    "videoReadyMs": "click 数据面板 tab → data-video-state=playing and video.readyState>=2 and videoWidth>0",
+    "buttons": "count of button, a, input, [role=button], [role=slider] inside .dsh-sd-video-page",
+    "layoutChecks": "getBoundingClientRect + getComputedStyle on .dsh-sd-video-stage / .dsh-sd-video-fit / video; fullVideoNotCropped = object-fit:contain && |fitAspect-16/9|<0.02 && fit inside stage && video element matches fit",
+    "inspectorRecovery": "click header × on .insp-head [data-act=insp-toggle], click .insp-reopen, compare pinned detail text before/after; also keyboard i and light theme"
+  }
+}
