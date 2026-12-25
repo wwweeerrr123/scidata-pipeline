@@ -1,4 +1,4 @@
-/* SciData system-level floating data panel (0.3.4) — dark-first, light-compatible. */
+/* SciData system-level floating data panel (0.3.4+, served for 0.3.5) — dark-first, light-compatible. */
 
 :root {
   --bg: #0a0e16;
@@ -493,6 +493,11 @@ kbd { display: inline-block; padding: 0 4px; margin: 0 1px; border-radius: 4px; 
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 .it:hover { background: var(--hover); }
+.it::before { content: ''; width: 7px; height: 7px; border-radius: 50%; display: block; background: var(--text-3); }
+.it[data-status="ok"]::before { background: var(--ok); }
+.it[data-status="warn"]::before { background: var(--warn); }
+.it[data-status="fail"]::before { background: var(--fail); }
+.it[data-status="info"]::before { background: var(--info); }
 .it.is-active { background: var(--hover); border-color: var(--line); }
 .it.is-pinned { background: var(--active-bg); border-left-color: var(--accent); }
 .it-main { display: flex; flex-direction: column; min-width: 0; }

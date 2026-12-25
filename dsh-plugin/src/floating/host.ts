@@ -1,5 +1,5 @@
 /**
- * Host-side orchestration for the 0.3.4 system-level floating data panel.
+ * Host-side orchestration for the 0.3.5 system-level floating data panel.
  *
  * Everything here is read-only: the host never edits data files. It starts a
  * detached loopback server (`lib/floating-server.js`) that serves the panel
@@ -32,6 +32,8 @@ const SERVER_SCRIPT = 'floating-server.js'
 const SERVER_STATE_FILE = 'server.json'
 const SEED_FILE = 'snapshot.json'
 const WINDOW_STATE_FILE = 'window-state.json'
+const SHOW_REQUEST_FILE = 'show.request'
+const MEDIA_FILE = joinPath('floating', 'media', 'dashboard-loop.mp4')
 const WINDOW_EXE = 'SciDataFloatingWindow.exe'
 const WINDOW_SOURCE = joinPath('floating', 'window', 'SciDataFloatingWindow.cs')
 const WINDOW_MANIFEST = joinPath('floating', 'window', 'app.manifest')
@@ -194,6 +196,8 @@ export interface FloatingPaths {
   readonly serverJson: string
   readonly seedFile: string
   readonly windowState: string
+  readonly showRequest: string
+  readonly mediaFile: string
   readonly windowExe: string
   readonly windowLog: string
   readonly webviewData: string
@@ -210,6 +214,8 @@ export function floatingPaths(options: Pick<FloatingHostOptions, 'env' | 'plugin
     serverJson: joinPath(stateDir, SERVER_STATE_FILE),
     seedFile: joinPath(stateDir, SEED_FILE),
     windowState: joinPath(stateDir, WINDOW_STATE_FILE),
+    showRequest: joinPath(stateDir, SHOW_REQUEST_FILE),
+    mediaFile: joinPath(pluginRoot, MEDIA_FILE),
     windowExe: joinPath(stateDir, 'bin', WINDOW_EXE),
     windowLog: joinPath(stateDir, 'window.log'),
     webviewData: joinPath(stateDir, 'webview2'),
@@ -347,6 +353,7 @@ export async function ensureFloatingServer(
     '--project-root', ctx.projectRoot,
     '--port', '0',
     '--assets-dir', dirName(paths.serverScript),
+    '--media', paths.mediaFile,
   ]
   if (seed) args.push('--seed', paths.seedFile)
   const child = await doSpawn(ctx, process.execPath, args, {
@@ -439,13 +446,16 @@ export async function getFloatingStatus(options: FloatingHostOptions = {}): Prom
   }
   const windowPid = windowState?.pid ?? null
   const windowAlive = Boolean(windowPid && pidAlive(windowPid))
+  const windowHidden = windowAlive && windowState?.hidden === true
   const bounds = windowState && typeof windowState.x === 'number' && typeof windowState.y === 'number'
     ? { x: windowState.x, y: windowState.y, width: windowState.width ?? 0, height: windowState.height ?? 0 }
     : null
   const message = !serverAlive
     ? '系统浮窗未运行'
     : windowAlive
-      ? `系统浮窗运行中 · ${info?.url ?? ''}`
+      ? windowHidden
+        ? '系统浮窗已收起到系统托盘（点击托盘图标或再次点击「数据面板」标签可恢复）'
+        : `系统浮窗运行中 · ${info?.url ?? ''}`
       : supported
         ? '浮窗服务运行中，原生窗口未打开'
         : '当前平台不支持原生窗口（可用浏览器预览地址）'
@@ -455,6 +465,7 @@ export async function getFloatingStatus(options: FloatingHostOptions = {}): Prom
     version: ctx.version,
     running: serverAlive,
     windowRunning: windowAlive,
+    hidden: windowHidden,
     url: info?.url ?? null,
     port: serverAlive ? info?.port ?? null : null,
     serverPid: serverAlive ? info?.pid ?? null : null,
@@ -481,6 +492,37 @@ async function waitForWindow(ctx: ResolvedContext, stateFile: string, pid: numbe
   }
   const last = await readJsonFile<FloatingWindowState>(stateFile)
   return last && last.pid === pid ? last : null
+}
+
+/**
+ * Ask an already-running native window to show / restore itself (0.3.5): the
+ * host writes `show.request`; the C# window host polls it and restores a
+ * window hidden in the tray, minimised, or behind other windows. Returns the
+ * freshest window state observed while waiting briefly for the ack.
+ */
+async function requestWindowShow(
+  ctx: ResolvedContext,
+  paths: FloatingPaths,
+  pid: number,
+): Promise<{ wasHidden: boolean; state: FloatingWindowState | null }> {
+  const before = await readJsonFile<FloatingWindowState>(paths.windowState)
+  const wasHidden = Boolean(before && before.pid === pid && before.hidden)
+  try {
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(paths.showRequest, `${ctx.now()}`, 'utf8')
+  } catch { /* the tray icon / tab can still restore it */ }
+  const deadline = ctx.now() + Math.min(1500, ctx.windowTimeoutMs)
+  let state = before
+  while (ctx.now() < deadline) {
+    await ctx.sleep(70)
+    const next = await readJsonFile<FloatingWindowState>(paths.windowState)
+    if (next && next.pid === pid) {
+      state = next
+      if (next.hidden !== true) break
+    }
+    if (!pidAlive(pid)) return { wasHidden, state: null }
+  }
+  return { wasHidden, state }
 }
 
 /**
@@ -557,32 +599,45 @@ export async function openFloatingWindow(options: FloatingHostOptions = {}): Pro
 
   const existingWindow = await readJsonFile<FloatingWindowState>(paths.windowState)
   if (existingWindow?.pid && pidAlive(existingWindow.pid)) {
-    return {
-      ok: true,
-      supported: true,
-      version: ctx.version,
-      running: true,
-      windowRunning: true,
-      alreadyRunning: true,
-      url: server.info.url,
-      port: server.info.port,
-      serverPid: server.info.pid,
-      windowPid: existingWindow.pid,
-      bounds: existingWindow.x !== undefined ? { x: existingWindow.x, y: existingWindow.y ?? 0, width: existingWindow.width ?? 0, height: existingWindow.height ?? 0 } : null,
-      topmost: Boolean(existingWindow.topmost),
-      collapsed: Boolean(existingWindow.collapsed),
-      maximized: Boolean(existingWindow.maximized),
-      liveCheckedAt: seedLiveCheckedAt,
-      revision: null,
-      startedAt: server.info.startedAt,
-      stateDir: ctx.stateDir,
-      message: `系统浮窗已在运行（pid ${existingWindow.pid}）`,
+    const shown = await requestWindowShow(ctx, paths, existingWindow.pid)
+    if (shown.state !== null) {
+      const current = shown.state
+      const stillHidden = current.hidden === true
+      return {
+        ok: true,
+        supported: true,
+        version: ctx.version,
+        running: true,
+        windowRunning: true,
+        hidden: stillHidden,
+        alreadyRunning: true,
+        url: server.info.url,
+        port: server.info.port,
+        serverPid: server.info.pid,
+        windowPid: existingWindow.pid,
+        bounds: current.x !== undefined ? { x: current.x, y: current.y ?? 0, width: current.width ?? 0, height: current.height ?? 0 } : null,
+        topmost: Boolean(current.topmost),
+        collapsed: Boolean(current.collapsed),
+        maximized: Boolean(current.maximized),
+        liveCheckedAt: seedLiveCheckedAt,
+        revision: null,
+        startedAt: server.info.startedAt,
+        stateDir: ctx.stateDir,
+        message: stillHidden
+          ? `已请求恢复系统浮窗（pid ${existingWindow.pid}），托盘恢复尚未回报`
+          : shown.wasHidden
+            ? `系统浮窗已从系统托盘恢复（pid ${existingWindow.pid}）`
+            : `系统浮窗已在运行（pid ${existingWindow.pid}）`,
+      }
     }
+    // The window exited between the liveness check and the show request:
+    // fall through and launch a fresh native window (bounds are remembered).
   }
 
   const child = await doSpawn(ctx, exe.exe, [
     '--url', server.info.url,
     '--state', paths.windowState,
+    '--showflag', paths.showRequest,
     '--ud', paths.webviewData,
     '--log', paths.windowLog,
     '--title', FLOATING_WINDOW_TITLE,

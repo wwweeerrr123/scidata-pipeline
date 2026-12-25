@@ -11,6 +11,10 @@
 //   - dock to screen working area: left / right / top / bottom / fill / centre
 //   - persist bounds + flags to window-state.json; restore on next launch
 //     (validated against all screens so a disconnected monitor never hides it)
+//   - close (×) hides to the system tray instead of exiting, so the panel can
+//     always be restored (tray icon / DSH 「数据面板」 tab); the host writes
+//     `show.request` and this process polls it to restore a hidden/minimised
+//     window. Choosing "退出数据面板" in the tray menu really exits.
 //   - serve the read-only loopback page in WebView2 and relay control messages
 //
 // The window never touches data: everything it shows comes from the detached
@@ -38,6 +42,7 @@ namespace SciDataFloating
         public string UserDataDir;
         public string LogPath;
         public string Title;
+        public string ShowFlagPath;
 
         public static LaunchArgs Parse(string[] args)
         {
@@ -52,6 +57,7 @@ namespace SciDataFloating
                 else if (flag == "--ud") { parsed.UserDataDir = value; i++; }
                 else if (flag == "--log") { parsed.LogPath = value; i++; }
                 else if (flag == "--title") { parsed.Title = value; i++; }
+                else if (flag == "--showflag") { parsed.ShowFlagPath = value; i++; }
             }
             return parsed;
         }
@@ -82,6 +88,7 @@ namespace SciDataFloating
         // ---- native interop ----
         private const int WM_NCHITTEST = 0x0084;
         private const int WM_GETMINMAXINFO = 0x0024;
+        private const int WM_CLOSE = 0x0010;
         private const int WM_EXITSIZEMOVE = 0x0232;
         private const int WM_NCLBUTTONDOWN = 0x00A1;
         private const int HTCAPTION = 2;
@@ -145,8 +152,23 @@ namespace SciDataFloating
         [DllImport("user32.dll")]
         private static extern int GetWindowLong(IntPtr hWnd, int index);
 
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        private const int SW_RESTORE = 9;
+
         private readonly LaunchArgs args;
         private WebView2 web;
+        private NotifyIcon tray;
+        private ContextMenuStrip trayMenu;
+        private System.Windows.Forms.Timer showTimer;
+        private string lastShowToken = "";
+        private bool hidden;
+        private bool exiting;
+        private bool balloonShown;
         private bool webReady;
         private bool initialized;
         private bool collapsed;
@@ -169,7 +191,7 @@ namespace SciDataFloating
             DoubleBuffered = true;
             TopMost = true;
             ShowInTaskbar = true;
-            Log("launch url=" + (parsed.Url ?? "") + " state=" + (parsed.StatePath ?? ""));
+            Log("launch url=" + (parsed.Url ?? "") + " state=" + (parsed.StatePath ?? "") + " showflag=" + (parsed.ShowFlagPath ?? ""));
         }
 
         // ---------------- logging ----------------
@@ -304,6 +326,7 @@ namespace SciDataFloating
                 sb.Append("\"topmost\":").Append(topmost ? "true" : "false").Append(",");
                 sb.Append("\"collapsed\":").Append(collapsed ? "true" : "false").Append(",");
                 sb.Append("\"maximized\":").Append((WindowState == FormWindowState.Maximized || maximized) ? "true" : "false").Append(",");
+                sb.Append("\"hidden\":").Append((hidden || !Visible) ? "true" : "false").Append(",");
                 sb.Append("\"dpr\":").Append(scale.ToString("0.###", CultureInfo.InvariantCulture)).Append(",");
                 sb.Append("\"screenWidth\":").Append(screen.Bounds.Width.ToString(CultureInfo.InvariantCulture)).Append(",");
                 sb.Append("\"screenHeight\":").Append(screen.Bounds.Height.ToString(CultureInfo.InvariantCulture)).Append(",");
@@ -369,8 +392,129 @@ namespace SciDataFloating
             {
                 MaximizeWindow();
             }
+            InitTray();
+            InitShowRequestWatch();
             PersistState();
             StartWebView();
+        }
+
+        // ---------------- tray + restore-to-show (0.3.5) ----------------
+
+        private void InitTray()
+        {
+            try
+            {
+                trayMenu = new ContextMenuStrip();
+                ToolStripMenuItem openItem = new ToolStripMenuItem("打开数据面板");
+                openItem.Click += delegate { RestoreFromHidden("tray-menu"); };
+                ToolStripMenuItem exitItem = new ToolStripMenuItem("退出数据面板");
+                exitItem.Click += delegate { ExitFromTray(); };
+                trayMenu.Items.Add(openItem);
+                trayMenu.Items.Add(exitItem);
+                tray = new NotifyIcon();
+                tray.Icon = SystemIcons.Application;
+                tray.Text = "SciData 数据面板 · 只读实时审计";
+                tray.ContextMenuStrip = trayMenu;
+                tray.Visible = true;
+                tray.DoubleClick += delegate { RestoreFromHidden("tray-doubleclick"); };
+                tray.MouseClick += delegate(object sender, MouseEventArgs e)
+                {
+                    if (e.Button == MouseButtons.Left) RestoreFromHidden("tray-click");
+                };
+            }
+            catch (Exception ex)
+            {
+                Log("InitTray failed: " + ex.Message);
+            }
+        }
+
+        private void InitShowRequestWatch()
+        {
+            if (string.IsNullOrEmpty(args.ShowFlagPath)) return;
+            try
+            {
+                if (File.Exists(args.ShowFlagPath))
+                {
+                    lastShowToken = (File.ReadAllText(args.ShowFlagPath, Encoding.UTF8) ?? "").Trim();
+                }
+            }
+            catch { }
+            showTimer = new System.Windows.Forms.Timer();
+            showTimer.Interval = 220;
+            showTimer.Tick += delegate { PollShowRequest(); };
+            showTimer.Start();
+        }
+
+        private void PollShowRequest()
+        {
+            if (exiting || string.IsNullOrEmpty(args.ShowFlagPath)) return;
+            try
+            {
+                if (!File.Exists(args.ShowFlagPath)) return;
+                string token = (File.ReadAllText(args.ShowFlagPath, Encoding.UTF8) ?? "").Trim();
+                if (token.Length == 0 || token == lastShowToken) return;
+                lastShowToken = token;
+                Log("show flag changed token=" + token);
+                RestoreFromHidden("show-request");
+            }
+            catch (Exception ex)
+            {
+                Log("PollShowRequest failed: " + ex.Message);
+            }
+        }
+
+        private void HideToTray()
+        {
+            if (exiting) return;
+            if (hidden) return;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            hidden = true;
+            Hide();
+            PersistState();
+            Log("hide-to-tray");
+            if (tray != null && !balloonShown)
+            {
+                balloonShown = true;
+                try
+                {
+                    tray.ShowBalloonTip(3500, "SciData 数据面板", "面板已收起到系统托盘 · 双击托盘图标或再次点击 DSH「数据面板」标签即可恢复。", ToolTipIcon.Info);
+                }
+                catch { }
+            }
+        }
+
+        private void RestoreFromHidden(string reason)
+        {
+            bool wasHidden = hidden;
+            hidden = false;
+            try
+            {
+                if (!Visible) Show();
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                ShowWindow(this.Handle, SW_RESTORE);
+                ApplyTopMost();
+                Activate();
+                SetForegroundWindow(this.Handle);
+                BringToFront();
+            }
+            catch (Exception ex)
+            {
+                Log("RestoreFromHidden failed: " + ex.Message);
+            }
+            PersistState();
+            SendStateToPage();
+            if (wasHidden) Log("restore-from-tray reason=" + reason);
+        }
+
+        private void ExitFromTray()
+        {
+            exiting = true;
+            try { if (showTimer != null) { showTimer.Stop(); showTimer.Dispose(); showTimer = null; } } catch { }
+            try { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } } catch { }
+            try { if (trayMenu != null) { trayMenu.Dispose(); trayMenu = null; } } catch { }
+            try { PersistState(); } catch { }
+            try { Close(); } catch { }
+            try { Application.Exit(); } catch { }
         }
 
         protected override void OnShown(EventArgs e)
@@ -475,6 +619,18 @@ namespace SciDataFloating
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            Log("OnFormClosing reason=" + e.CloseReason + " exiting=" + (exiting ? "true" : "false"));
+            if (!exiting && e.CloseReason != CloseReason.WindowsShutDown)
+            {
+                // 0.3.5: × hides to the system tray instead of destroying the
+                // panel; it can always be restored from the tray or the DSH
+                // 「数据面板」 tab. Only the tray menu's 退出 really exits.
+                e.Cancel = true;
+                HideToTray();
+                return;
+            }
+            try { if (showTimer != null) { showTimer.Stop(); showTimer.Dispose(); showTimer = null; } } catch { }
+            try { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } } catch { }
             PersistState();
             base.OnFormClosing(e);
         }
@@ -483,6 +639,16 @@ namespace SciDataFloating
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_CLOSE && !exiting)
+            {
+                // 0.3.5: every attempt to close the window (title-bar × if it
+                // ever reaches Win32, Alt+F4, external WM_CLOSE, taskkill
+                // without /F) hides it to the tray instead of exiting.
+                Log("WM_CLOSE -> hide to tray");
+                HideToTray();
+                m.Result = IntPtr.Zero;
+                return;
+            }
             if (m.Msg == WM_GETMINMAXINFO && !collapsed)
             {
                 try
@@ -549,7 +715,8 @@ namespace SciDataFloating
             {
                 string json = "{\"type\":\"state\",\"topmost\":" + (topmost ? "true" : "false")
                     + ",\"maximized\":" + (WindowState == FormWindowState.Maximized ? "true" : "false")
-                    + ",\"collapsed\":" + (collapsed ? "true" : "false") + "}";
+                    + ",\"collapsed\":" + (collapsed ? "true" : "false")
+                    + ",\"hidden\":" + ((hidden || !Visible) ? "true" : "false") + "}";
                 web.CoreWebView2.PostWebMessageAsJson(json);
             }
             catch (Exception ex)
@@ -761,7 +928,7 @@ namespace SciDataFloating
                 }
                 if (action == "close")
                 {
-                    Close();
+                    HideToTray();
                     return;
                 }
             }

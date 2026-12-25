@@ -1364,7 +1364,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.4')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.5')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1837,8 +1837,8 @@ function renderList(): void {
   host.innerHTML = visibleCache.map((item, index) => {
     const pinned = state.pinnedId === item.id
     const active = index === state.activeIndex
-    return `<li class="it it-${item.type} ${active ? 'is-active' : ''} ${pinned ? 'is-pinned' : ''}" data-type="${item.type}" data-act="item" data-item-id="${esc(item.id)}" data-index="${index}" tabindex="-1" role="option" aria-selected="${pinned}">
-      <i class="dot dot-${item.status}"></i>
+    // 0.3.5: the status dot is painted by CSS (li::before) instead of a child <i>, saving one DOM node per item.
+    return `<li class="it it-${item.type} ${active ? 'is-active' : ''} ${pinned ? 'is-pinned' : ''}" data-type="${item.type}" data-status="${item.status}" data-act="item" data-item-id="${esc(item.id)}" data-index="${index}" tabindex="-1" role="option" aria-selected="${pinned}">
       <span class="it-main"><b class="it-t">${esc(item.title)}</b><em class="it-s">${esc(item.subtitle)}</em></span>
       <span class="it-side"><b class="it-v">${esc(item.value)}</b><em class="it-k">${esc(TYPE_LABEL[item.type].zh)}${pinned ? ' · 已固定' : ''}</em></span>
     </li>`
@@ -1901,7 +1901,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${esc(flashText || `下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.4'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.5'))}</span>`
 }
 
 function renderControlsDisabled(): void {

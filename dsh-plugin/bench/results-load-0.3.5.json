@@ -1,0 +1,39 @@
+{
+  "generatedAt": "2026-12-25T11:21:20.094Z",
+  "node": "v22.23.2",
+  "runs": 7,
+  "a": {
+    "entry": "C:\\Users\\admin\\Desktop\\Deepseek_2\\tmp\\scidata-034\\package\\lib\\index.js",
+    "version": "0.3.4",
+    "exportCount": 74,
+    "toolCount": 4,
+    "runs": 7,
+    "importMsMedian": 39.61,
+    "createMsMedian": 3.3,
+    "heapUsedAfterImportMedian": 7531192,
+    "heapUsedAfterCreateMedian": 8457712,
+    "rssAfterImportMedian": 42520576,
+    "rssAfterCreateMedian": 43012096,
+    "heapDeltaImportMedian": 3243200,
+    "heapDeltaCreateMedian": 926264,
+    "rssDeltaImportMedian": 10964992,
+    "rssDeltaCreateMedian": 471040
+  },
+  "b": {
+    "entry": "C:\\Users\\admin\\Desktop\\Deepseek_2\\tmp\\scidata-035\\package\\lib\\index.js",
+    "version": "0.3.5",
+    "exportCount": 74,
+    "toolCount": 4,
+    "runs": 7,
+    "importMsMedian": 40.35,
+    "createMsMedian": 3.47,
+    "heapUsedAfterImportMedian": 7525280,
+    "heapUsedAfterCreateMedian": 8451848,
+    "rssAfterImportMedian": 42577920,
+    "rssAfterCreateMedian": 42991616,
+    "heapDeltaImportMedian": 3237288,
+    "heapDeltaCreateMedian": 926344,
+    "rssDeltaImportMedian": 10780672,
+    "rssDeltaCreateMedian": 462848
+  }
+}

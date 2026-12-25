@@ -1,23 +1,42 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.3.4`，适配仓库 `v1.0.4` 的 Python CLI。`0.3.4` 把数据面板升级为**系统级独立悬浮窗**：插件内新建 detached 回环服务（`lib/floating-server.js`，只绑 `127.0.0.1` 随机端口）+ 原生无边框置顶 WebView2 窗（`floating/window/SciDataFloatingWindow.cs`，C# 5 编译，单实例 Mutex、DWM 圆角、按 DPI 缩放）：可在整屏任意位置拖动、8 向缩放、停靠、最大化/还原、折叠、最小化，记忆上次位置/尺寸/主题；关闭面板或关闭/最小化 DSH 主窗口后仍保持显示运行；与 DSH 内 `数据面板` 标签通过 `scidata-floating` 命令与“系统浮窗”按钮联动，数据仍为只读实时审计。外观与信息密度对标并超越 dsh-context：12 卡 12 列网格、6 个只读审计 KPI、环形图 + 图例 + 堆叠条、列×质量树状图、数值列分布圆圈图、双折线图（渐变面积、均值±σ 带、阈值线、极值与缺失/异常标记）、版本对比条、质量门禁与时间轴、性能与包体、审计溯源、独立折叠的离线合成基准（PSI 与准确率图）；逐项详情浏览器 58 项，支持悬停预览、点击固定、类型筛选、排序、搜索与键盘操作；深色/浅色主题同步。只读复述/审计/验证/可视化定位不变，四个工具、反馈三渠道与开关旁反馈入口保持兼容；合并后立即发布 npm 与社区条目（取消延迟）。
+SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.3.5`，适配仓库 `v1.0.4` 的 Python CLI。`0.3.5` 把 DSH 顶部「数据面板」标签页改为**全屏循环视频页**（内置用户提供的 `chibi-girl-cozy-blue-bedroom.mp4`，静音自动播放、循环、`object-fit: cover`、无任何按钮；缺失时纯 CSS 优雅降级），点开标签第一眼即播放视频，同时直接唤起/恢复 `0.3.4` 引入的**系统级独立悬浮窗**（独立回环 Node 服务 + 原生无边框置顶 WebView2 窗，可在整屏任意位置拖动、缩放、停靠、最大化/折叠/置顶，关闭或最小化 DSH 主窗后仍运行）。`0.3.5` 修复了两个恢复类问题：悬浮窗右上角 × 改为**隐藏到系统托盘**（明确托盘图标/菜单/气泡 + 再次点击标签经 `show.request` 恢复，进程不退出），整个数据面板关掉后再次点击顶部「数据面板」标签必能重开/恢复且不空白卡死；同时彻底移除 `0.3.3` 遗留内嵌面板与旧逻辑（`client.js` 217 KB → 66 KB，−69.6%）。外观与信息密度对标并超越 dsh-context：12 卡 12 列网格、6 个只读审计 KPI、环形图 + 图例 + 堆叠条、列×质量树状图、数值列分布圆圈图、双折线图、版本对比条、质量门禁与时间轴、性能与包体、审计溯源、独立折叠的离线合成基准；逐项详情浏览器 60 项，支持悬停预览、点击固定、类型筛选、排序、搜索与键盘操作；深色/浅色主题同步。只读复述/审计/验证/可视化定位不变，四个工具、反馈三渠道与开关旁反馈入口保持兼容；合并后立即发布 npm 与社区条目（取消延迟）。
 
-## 0.3.4：系统级独立悬浮窗与 dsh-context 级多色数据面板（当前版本）
+## 0.3.5：数据面板视频页 + 恢复修复 + 清理旧内嵌面板（当前版本）
+
+- **「数据面板」标签页 = 全屏循环视频页**：`conversation.view`（`scidata-dashboard`, order 20）在 `client.js` 中改为 `DashboardVideoView`：`<video class="dsh-sd-video">` 指向本插件回环服务的 `/media/dashboard.mp4`，`autoPlay` / `loop` / `muted` / `playsInline` / `controls=false` / `preload=auto` / `tabIndex=-1`，`object-fit: cover` 铺满会话内容区；页面内**没有任何按钮/链接/输入控件**（真实 UAT `buttons=0`）。内置视频来自用户提供的 `C:\Users\admin\Desktop\chibi-girl-cozy-blue-bedroom.mp4`，原样复制为 `floating/media/dashboard-loop.mp4`（2,764,407 B，SHA-256 `ac8dd813…58361`，H.264 1920×1080、11.233 s、仅视频轨道）。视频缺失/解码失败时优雅降级为纯 CSS 动态背景（3 orbs + 网格，无 `<video>`，`data-video-state="fallback"`）；`visibilitychange` 隐藏时暂停解码、可见时恢复。
+- **点击/打开标签直接唤起或恢复独立悬浮窗**：`DashboardVideoView` 挂载时经会话命令 `/scidata-floating open`（`SCIDATA_FLOATING_RESULT`）解析真实回环地址作为视频源，并同时请求 host 打开/恢复浮窗；在捕获阶段监听 `[data-conversation-tabs] [role="tab"]` 的 `click`/`pointerdown`（含对已激活标签的再次点击，650 ms 节流 + in-flight 防重），每次点击「数据面板」都经 host `openFloatingWindow` 打开或写 `show.request` 从托盘恢复。切换标签会卸载/重挂视频页但不关闭浮窗；切回「数据面板」仍回到 `playing`。
+- **修复「× 关闭后无法恢复」**：原生窗 `SciDataFloatingWindow.cs` 在 `WndProc` 拦截 `WM_CLOSE`（应用内 ×、Alt+F4、外部 `PostMessage`）→ `HideToTray()`：`hidden=true`、窗口隐藏但进程存活、首次托盘气泡提示；托盘图标提供右键菜单「打开数据面板 / 退出数据面板」，左键/双击恢复。`window-state.json` 与 `status` 增加 `hidden`；`host.openFloatingWindow` 发现窗口 hidden 时写 `show.request` token 并轮询至 `hidden!==true`；原生窗 220 ms 定时器发现 token 变化即 `ShowWindow(SW_RESTORE)` + 置顶 + 前台 + 持久化状态。真实日志：`WM_CLOSE -> hide to tray` → `hide-to-tray` → `show flag changed token=…` → `restore-from-tray reason=show-request`。
+- **修复「叉掉整个数据面板后再次点击顶部「数据面板」标签无法重开」**：再次点击标签会重新调用 `/scidata-floating open`：窗口 hidden → 托盘恢复；窗口/服务进程不在 → host 重新 spawn 回环服务与原生窗；视频页重新挂载并播放。真实 UAT：`hidden:true→false`、pid 24316 不变、切走再切回 `videoState=playing`、无空白卡死。
+- **回环媒体路由**：`src/floating/server.ts` 新增 `OPTIONS 204` 与 `/media/dashboard.mp4`、`/media/dashboard-loop.mp4`（只读流式 `video/mp4`、`accept-ranges: bytes`、`cache-control: public,max-age=3600`、CORS `*`、`cross-origin-resource-policy: cross-origin`，支持 `GET/HEAD/Range 206`、后缀范围、`416`、缺失文件 JSON 404）；`/api/health` 增加 `mediaAvailable`；host 启动参数新增 `--media <path>`。
+- **清理 0.3.3 旧内嵌面板与旧逻辑**：移除内嵌 `DASHBOARD_DATA`、旧 `DashboardWindow`/`Section`/`View`、旧 `.dsh-sd-*` CSS、旧 locale 与 `plugins.detail.section` 内联摘要；真实 DSH DOM 中旧 `.dsh-sd-layer`/`#dsh-scidata-dashboard-panel`/`.dsh-sd-section`/`.dsh-sd-kpi`/`button.dsh-sd-open` 计数均为 0。`client.js` 65,924 B（0.3.4 为 217,067 B）。
+- **保留 0.3.4 悬浮窗全部能力**：独立于 DSH 的回环 Node 服务 + 原生 WebView2 窗（C# 5 编译、单实例、DWM 圆角、按屏 DPI）、整屏任意位置拖动、8 向缩放、停靠、最大化/还原、折叠为标题栏、置顶、记忆位置/尺寸/主题、关闭/最小化 DSH 主窗后仍显示运行；12 卡 12 列多色面板、环形图/树状图/圆圈图/折线图/堆叠条/时间轴、60 项详情浏览器（悬停预览/点击固定/筛选/排序/搜索/键盘；状态点改由 CSS `li::before` 绘制，DOM −60 节点）、深色/浅色主题、SSE 实时只读审计与离线合成基准独立折叠卡全部保留。
+- **真实 UAT（隔离 `DSH_HOME`，DSH 0.3.0-rc.5 web，Chrome headless CDP）**：桌面 1440×900@1.5 点「数据面板」→ `mountMs=71`、`videoReadyMs=235`、`pageRect=videoRect={x:280,y:76,w:1153,h:652}`、`objectFit=cover`、`state=playing`、`1920×1080`、`readyState=4`、播放推进 2.16→2.87 s、`buttons=0`、旧 DOM=0；同一次点击拉起真实原生浮窗（pid 24316 / hwnd 1901966 / 1800×1200 / firstPaint 2278 ms / 媒体 Range `206 bytes 0-1023/2764407` / `health.version=0.3.5 mediaAvailable=true`）；浅色主题真实切换后 `mountMs=8`、`videoReadyMs=173`；移动端 390×844@2 经「更多会话视图」溢出菜单进入视频页 `383×596`、`mountMs=1`、`videoReadyMs=2`、`playing`、`buttons=0`；媒体文件临时移走 → `health.mediaAvailable=false`、`mediaStatus=404`、`state=fallback`、`hasVideo=false`、`orbs=3`、`grid=true`；`WM_CLOSE` → `hidden=true, visible=false, alive=true`；再次点击标签 → `show.request` token 变化、`restored=true`、`hidden=false`、pid 不变；切换「对话」再切回 → 视频页重挂 `playing`；console/page/network error 全 0。截图见下方真实界面截图（`assets/screenshot-13`–`18`）。
+- **真实性能 / 内存 / 包体（全部为真实运行，无合成）**：插件 vs Python CLI **9/9 一致**，本轮热调用均值 **986.42 ms vs 964.84 ms**（+21.58 ms，+2.24%；与 0.3.4 的 +2.27% 相对开销一致，绝对耗时受本机负载影响上移，不声称提速），冷启动均值 1,509.80 ms；加载/内存（同目录依赖解析，7 个新进程中位）：0.3.4 → 0.3.5 import **39.61 → 40.35 ms**、create **3.30 → 3.47 ms**、import 堆增量 **3.093 → 3.087 MB**、RSS 增量 **10.457 → 10.281 MB**（同机多次运行 ±3–5 ms 波动）；浮窗交互（Chrome headless/CDP 5 轮对真实回环服务）：冷导航 **181 ms**、**1298 DOM / 12 卡 / 60 项 / 6 KPI**、搜索 0.5 ms、`POST /api/refresh` **25.7 ms**、0 错误；首轮实测 1342 DOM（较 0.3.4 的 1315 多 27 节点 / +2.1%，负向项）已重做：详情列表状态点由 CSS `li::before` 绘制（每项省 1 个 DOM 节点），重测 1298 DOM（−17 节点 / −1.3%，同表面 0.3.4 → 0.3.5）；真实原生窗（1800×1200@150%）：firstPaint **2,253 ms**、工作集 窗口 **46.9 MB** / 服务 **54.2 MB** / 6 个 WebView2 进程 **454.2 MB**、`SciDataFloatingWindow.exe` 27,136 B、SDK DLL 947,280 B、bundle 41,236 / 79,931 / 65,229 B；最终 tarball **37 文件、约 8.76 MB**（精确字节见 `bench/package-stats-0.3.5.json`；0.3.4 3.72 MB / 36 文件，增量来自必需视频 2.76 MB 与 4 张新真实截图 3.18 MB，移除 4 张旧 0.3.3 内嵌面板截图 0.88 MB，`client.js` 减少 151 KB）；运行时依赖仍只有 `yaml@2.9.1`。
+- **测试与验证**：TS **252/252**（7 个文件；client 33、floating 36）、Python **96/96**、三套 `tsc --noEmit` 全绿、`csc.exe` 编译原生窗通过、`audit --check` **15/15**、`sync-dashboard --check` 通过；`bench/video-0.3.5.json` 记录视频页 UAT 全量字段，`bench/results-0.3.5.json`、`results-load-0.3.5.json`、`interaction-0.3.5.json`、`floating-0.3.5.json`、`package-stats-0.3.5.json`、`audit-0.3.5.json` 全部为真实产物。Python 核心保持 1.0.4 与 demo 输出（填充缺失 1、截断异常 1、样本数 30）。合并 main 后立即发布 npm 0.3.5 并同步 awesome-dsh-plugin#25119 / PR #26505 口径。
+
+![0.3.5 系统级独立悬浮窗真实截图（Win32 原生窗 PrintWindow，1800×1200@150%）：首屏 6 个只读 KPI、环形图/树状图/圆圈图、双折线图与逐项详情浏览器，v0.3.5 / Python 1.0.4](assets/screenshot-13-floating-window.png)
+
+![0.3.5 悬浮窗浅色主题（同一真实 0.3.5 回环服务，headless Chrome 渲染）](assets/screenshot-14-floating-light.png)
+
+![0.3.5 数据面板标签页真实 DSH Web 截图（1440×900 视口渲染为 2160×1350 后等比缩至 1440×900）：用户视频 cover 铺满会话内容区、顶部标签栏可见、无任何按钮](assets/screenshot-15-dashboard-video.png)
+
+![0.3.5 浅色主题 DSH 数据面板视频页（真实 UI 切换外观→浅色，body rgb(255,255,255)）](assets/screenshot-16-dashboard-video-light.png)
+
+![0.3.5 移动端 390×844@2 数据面板视频页（经「更多会话视图」溢出菜单进入）](assets/screenshot-17-dashboard-video-mobile.png)
+
+![0.3.5 视频缺失时的纯 CSS 优雅降级背景（真实 DSH 页面，媒体文件临时移走 / 404，无 video 元素）](assets/screenshot-18-dashboard-video-fallback.png)
+
+## 0.3.4：系统级独立悬浮窗与 dsh-context 级多色数据面板（历史版本，已发布 npm 0.3.4）
 
 - **系统级独立悬浮窗**：`src/floating/` 新增 `types.ts`（`scidata-floating/v1` 快照校验/合并）、`template.ts`、`server.ts`（`/`、`/app.js`、`/app.css`、`/api/health|snapshot|refresh|reload|shutdown`、`/api/events` SSE，状态写 `server.json`，仅 127.0.0.1）、`host.ts`（`floatingPaths`、`ensureFloatingServer`、`ensureFloatingWindowExe`、`openFloatingWindow`、`closeFloatingWindow`、`refreshFloatingWindow`、`getFloatingStatus`、`parseFloatingCommand`，零顶层 Node 内建 import，宿主侧动态 import 不增加普通启动开销）、`command.ts`（`scidata-floating open|status|refresh|close`，`recordInput:false`，结果前缀 `SCIDATA_FLOATING_RESULT`）、`app.ts` + `app.css`（独立前端）。原生窗 `floating/window/SciDataFloatingWindow.cs`（C# 5）+ `floating/sdk/` 三枚 WebView2 DLL（1.0.4443.33，附 LICENSE/NOTICE）：无边框、Dwm 圆角、`GetDpiForWindow` 每屏 DPI（实测 dpr 1.5）、`WS_EX_TOPMOST` 置顶、`WM_NCHITTEST` 边缘缩放、标题栏拖拽、停靠（左/右/上/下半屏、铺满、居中）、最大化/还原、折叠为标题栏、最小化、关闭；`window-state.json` 无 BOM 记忆位置/尺寸/置顶/折叠/主题与 `firstPaintMs`。
 - **与 DSH 标签联动**：`client.js` 的 `DashboardWindow` 在会话态新增「系统浮窗」按钮（`data-act="system-float"`，`aria-label="系统浮窗"`），点击调用会话命令 `/scidata-floating open` 并在头部显示成功/失败状态胶囊（4.2s 自动清除）；未连接会话时不渲染该按钮，保持原 DOM 预算。标签内仍是只读面板，浮窗共享同一 `scidata-audit/v1` 快照与离线基准数据。
-- **外观对标并超越 dsh-context**：12 卡 12 列响应式网格（`span-12/6/4`），首屏顺序为 6 个紧凑只读审计 KPI（保留行数 30/30、真实缺失填充 1 格 / 3.33%、异常截断 1 处、质量门禁 PASS 3/3、漂移校验 4/4、运行指纹 `7b69cf34…`）→ 单元格构成环形图（120 格：正常 118 / 填充 1 / 截断 1 + 图例 + 堆叠条）→ 列×质量树状图（4 组 120 格，按列类型着色）→ 数值列分布圆圈图（均值±σ 气泡 + min–max 须线）→ 样本序列双折线（`value`：渐变面积 + 缺失/异常标记 + 极值标签；`cost_ms`：均值±σ 阴影带 + 均值阈值线带底衬 + 末值/极值标签）→ 行保留与缺失修复（环形图 + 填充/截断分段条）→ 列画像（4 列）→ 质量门禁与漂移校验 → 运行时间轴 · 清洗阶段（只读阶段，非耗时）→ 性能与包体 → 对比 · 基线与版本（6 行真实对比）→ 审计溯源 · Provenance（13/13）→ 离线合成基准（默认折叠，展开后有 PSI 与准确率折线图，独立徽标与免责声明）。逐项详情浏览器 58 项，支持悬停预览、点击固定（首屏自动固定「行保留 / 丢弃」）、Esc 取消、类型筛选（全部/清洗/门禁/列画像/漂移/性能/指纹/审计文件/离线基准）、排序（类型/名称/状态）、搜索「/」、↑↓ 选择、Enter 固定；标题栏支持置顶、停靠菜单、折叠、最小化、最大化/还原、深/浅色主题切换；SSE 事件驱动，隐藏或折叠时暂停；深色 13 色 hue 提亮 + 三阶文本对比强化，浅色主题同构。
+- **外观对标并超越 dsh-context**：12 卡 12 列响应式网格（`span-12/6/4`），首屏顺序为 6 个紧凑只读审计 KPI（保留行数 30/30、真实缺失填充 1 格 / 3.33%、异常截断 1 处、质量门禁 PASS 3/3、漂移校验 4/4、运行指纹 `7b69cf34…`）→ 单元格构成环形图（120 格：正常 118 / 填充 1 / 截断 1 + 图例 + 堆叠条）→ 列×质量树状图（4 组 120 格，按列类型着色）→ 数值列分布圆圈图（均值±σ 气泡 + min–max 须线）→ 样本序列双折线（`value`：渐变面积 + 缺失/异常标记 + 极值标签；`cost_ms`：均值±σ 阴影带 + 均值阈值线带底衬 + 末值/极值标签）→ 行保留与缺失修复（环形图 + 填充/截断分段条）→ 列画像（4 列）→ 质量门禁与漂移校验 → 运行时间轴 · 清洗阶段（只读阶段，非耗时）→ 性能与包体 → 对比 · 基线与版本（6 行真实对比）→ 审计溯源 · Provenance（13/13）→ 离线合成基准（默认折叠，展开后有 PSI 与准确率折线图，独立徽标与免责声明）。逐项详情浏览器 60 项，支持悬停预览、点击固定（首屏自动固定「行保留 / 丢弃」）、Esc 取消、类型筛选（全部/清洗/门禁/列画像/漂移/性能/指纹/审计文件/离线基准）、排序（类型/名称/状态）、搜索「/」、↑↓ 选择、Enter 固定；标题栏支持置顶、停靠菜单、折叠、最小化、最大化/还原、深/浅色主题切换；SSE 事件驱动，隐藏或折叠时暂停；深色 13 色 hue 提亮 + 三阶文本对比强化，浅色主题同构。
 - **指标语义不变**：实时首屏只显示当前数据只读审计指标，不出现离线基准准确率；清洗恢复准确率 58.1% / 异常 F1 0.938 / 漂移 F1 1.0 只在折叠的「离线合成基准评测 · Benchmark（注入错误 · synthetic/offline）」中展示并标注口径。
 - **架构与数据流**：Python 核心保持 `1.0.4`（不改默认清洗语义，demo 输出仍为填充缺失 1、截断异常 1、样本数 30）；`scripts/build-floating.mjs` 产出 `lib/floating-server.js`、`lib/floating-app.js`、`lib/floating-app.css`；`scripts/sample-series.mjs` 从真实只读输入 `examples/sample_raw.csv` 解析逐行原始值写入 `bench/dashboard-data-0.3.4.json` 的 `series`（缺失保留 `null`、异常保留原值，截断阈值只来自实时审计快照，前端不改数），`scripts/sync-dashboard.mjs` 新增该序列、`performance.floating`（原生窗/进程/包体实测）与跨表面对比（标签页 vs 浮窗不计算误导性百分比，标「新表面」）；`scripts/audit.mjs` 13 个真实文件 SHA-256 核对；`bench/floating-0.3.4.json` 记录原生窗实测。
 - **真实性能 / 包体 / 内存（0.3.4 实测，全部为真实运行，无合成）**：插件 vs 直接 Python CLI **9/9 一致**，热调用均值 **622.87 ms vs 609.05 ms**（+13.82 ms，+2.27%），冷启动均值 **987.49 ms**；加载/内存对照 0.3.3 包（7 runs 中位）：import **52.31 → 50.94 ms**（−1.37 ms），create **3.36 → 3.44 ms**（+0.08 ms），import 堆增量 **2.893 → 3.037 MB**（+0.144 MB，**如实记录为小幅回退**），RSS 增量 **5.547 → 5.844 MB**（+0.297 MB）；浮窗实测（Chrome headless/CDP 5 轮，1200×800@1.5 对真实回环服务）：冷导航 → 12 卡绘制 **185 ms**（暖启动页面内交互均 <1 ms），**1342 DOM 节点 / 12 卡 / 58 项 / 6 KPI**，筛选、固定、排序、主题切换均在 0 ms 量级（`performance.now()` 亚毫秒），搜索 0.3 ms，`POST /api/refresh` 回环往返 **27.6 ms**，0 控制台错误；与 0.3.3 标签页（16.5 ms / 316 节点）属**不同表面**，面板对比卡标「新表面」而不伪造百分比。真实 WebView2 原生窗（Win32 1800×1200 @150%）：导航 → 页面就绪 **2,338 ms**（`navToReadyMs` 2,339.09，`window.log` 三次启动均 2,292–2,338 ms），工作集 窗口 47 MB / detached Node 服务 54.1 MB / 6 个 WebView2 进程合计 455.2 MB，`SciDataFloatingWindow.exe` 23,040 B，WebView2 SDK DLL 947,280 B，浮窗 bundle `floating-server.js` 36,745 B / `floating-app.js` 79,947 B / `floating-app.css` 64,853 B。
 - **真实 UAT 结论**：独立窗在真实桌面可见、无边框 + 圆角、可在整屏任意位置移动/缩放/停靠/最大化/折叠/最小化、关闭重开后恢复 `window-state.json` 记录的位置与尺寸；DSH 主窗最小化后仍显示运行；关闭标签/DSH 面板后由 detached server + 原生窗继续运行。**如实说明环境限制**：本机工具派生窗口在 DSH 前台无法获得 `WS_EX_TOPMOST` 覆盖（`exStyle=0x50000`、`SetWindowPos(HWND_TOPMOST)` 返回 True 但被宿主/Harness 窗口管理层压制），属该机窗口管理约束、非代码缺陷；按 `restore`/前台后可见。
 - **测试与打包**：TS **257/257**（client 40、floating 34 等 7 个文件）、Python **96/96**、`tsc -p tsconfig.json` / `tsconfig.floating.json` / `tsconfig.test.json` 全部通过，`node scripts/audit.mjs --check`（13/13）与 `node scripts/sync-dashboard.mjs --check` 通过；tarball 约 **3.72 MB / 36 文件**（`bench/package-stats-0.3.4.json`；0.3.3 为 2,012,198 B / 24 文件，增量来自 3 枚 WebView2 DLL 947 KB + 浮窗 bundle ~181 KB + 2 张新截图 1.38 MB（其余为 lib/index.js 与 client.js 增长））；运行时依赖仍只有 `yaml@2.9.1`。npm 0.3.4 与 awesome-dsh-plugin 条目（PR #26062）在合并 main 后立即发布/更新。
-
-![0.3.4 系统级独立悬浮窗真实截图（Win32 原生窗 PrintWindow，1800×1200@150%）：首屏 6 个只读 KPI、环形图/树状图/圆圈图、双折线图与逐项详情浏览器](assets/screenshot-13-floating-window.png)
-
-![0.3.4 悬浮窗浅色主题（同一真实回环服务）](assets/screenshot-14-floating-light.png)
-
-（完整底部屏：质量门禁与漂移校验、运行时间轴、性能与包体、版本对比与审计溯源，见发布回执与 `tmp/float-uat/out/v6-bottom.png`。）
 
 ## 0.3.3：实时只读数据面板外观重做与架构升级（历史版本）
 
@@ -33,13 +52,7 @@ SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**
 - **包体**：`0.3.2 → 0.3.3` tarball **1,841,818 B → 约 2.01 MB**（约 +9%），仍为 24 个文件；最终精确字节以 `bench/package-stats-0.3.3.json` 为准；增量来自 `client.js` **165,168 → 206,173 B**（+41,005 B，新面板 UI/样式/适配层）与核心 `lib/index.js` **92,202 → 104,014 B**（+11,812 B，审计/校验模块），PNG 12 张 **1,784,863 → 1,935,924 B**（重制 4 张 0.3.3 截图）。运行时依赖仍只有 `yaml@2.9.1`。
 - **原始证据与发布状态**：见 `BENCHMARKS.md`、`bench/results-0.3.3.json`、`results-load-0.3.3.json`、`interaction-0.3.3.json`、`audit-parity-0.3.3.json`、`audit-0.3.3.json`、`package-stats-0.3.3.json` 与最终真实 UAT 截图。npm/社区本轮不发布，tarball 仅作隔离安装与后续交接。
 
-![0.3.3 实时数据面板首屏：完整只读审计界面与离线合成基准独立卡](assets/screenshot-9-dashboard.png)
-
-![0.3.3 插件详情：数据面板与对话/轨迹同一原生标签行，详情显示 plugin v0.3.3 / core v1.0.4](assets/screenshot-10-plugin-033.png)
-
-![0.3.3 真实交互：停靠提示、左侧停靠、最大化、底部停靠、tooltip 与折叠](assets/screenshot-11-dashboard-interactions.png)
-
-![0.3.3 390×844 移动端与浅色主题真实 UAT](assets/screenshot-12-dashboard-mobile-light.png)
+> 0.3.3 历史面板截图（旧内嵌面板、旧 `screenshot-9`–`12`）已随 0.3.5 清理旧内嵌面板一并移除；当前界面见上方 0.3.5 真实截图。
 
 ## 0.3.2：原生标签入口与轻量渐进披露（历史版本）
 
@@ -81,7 +94,7 @@ SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**
 
 ![sample_raw.csv 与 cleaned.csv 并排对比，空值被补、9999.0 被截断](assets/screenshot-4-diff.png)
 
-> 图 2–4 的界面与数字来自本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、Python `3.13.16`、pandas `3.1.2`；`0.2.4` 时重新实测：`scidata_demo` 521 ms、`scidata_run` 517 ms、`scidata_validate` 389 ms、`scidata_feedback` 3 ms，图里的数字都能在当次 `summary.json` / 收件箱记录里对上）。`0.2.8` 重新生成了图 1（耗时改为 0.2.8 基准实测的 432 / 411 / 352 ms，feedback 为本地渠道 3 ms）与图 8，把图 2–4 的窗口徽章统一重绘为 `v0.2.8`（界面与数据未改动），并重拍了图 5–7。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与“反馈意见 / Feedback”按钮；`0.2.5` 把该按钮从页面右下角的浮窗挪到**插件详情页的启用开关旁边**（见下文）；`0.2.6` 是依赖与工程维护版本，界面与行为不变；`0.2.7` 把反馈的**默认提交渠道改为 GitHub**——点提交后生成预填好类型、标题、详情与插件版本的 GitHub Issue 并在新标签页打开 `github.com`，无需任何令牌（`local` / `webhook` 仍可配置）；`0.2.8` 是**框架化与占用优化版本**——模块边界清晰、工具/命令/服务/反馈渠道可插拔注册，构建改为 esbuild 单文件产物，并用真实基准评测了插件 vs 直接调 Python CLI 的一致性与开销（见下文 [0.2.8：可扩展框架与占用优化](#028可扩展框架与占用优化) 与 [`BENCHMARKS.md`](BENCHMARKS.md)）；`0.3.0` 是 **P0 数据质量与数据面板版本**——接入 `profile` 数据契约、`validate --baseline` 漂移门禁与 `quality-bench` 真实评测，并新增插件详情页内联摘要与完整卡片式数据面板（见图 9–10 与上文 0.3.0 章节）。
+> 图 2–4 的界面与数字来自本机 2026-12-21 的真实运行结果（DSH `0.3.0-rc.4`、Python `3.13.16`、pandas `3.1.2`；`0.2.4` 时重新实测：`scidata_demo` 521 ms、`scidata_run` 517 ms、`scidata_validate` 389 ms、`scidata_feedback` 3 ms，图里的数字都能在当次 `summary.json` / 收件箱记录里对上）。`0.2.8` 重新生成了图 1（耗时改为 0.2.8 基准实测的 432 / 411 / 352 ms，feedback 为本地渠道 3 ms）与图 8，把图 2–4 的窗口徽章统一重绘为 `v0.2.8`（界面与数据未改动），并重拍了图 5–7。`0.2.4` 在此基础上新增了 `scidata_feedback` 工具与“反馈意见 / Feedback”按钮；`0.2.5` 把该按钮从页面右下角的浮窗挪到**插件详情页的启用开关旁边**（见下文）；`0.2.6` 是依赖与工程维护版本，界面与行为不变；`0.2.7` 把反馈的**默认提交渠道改为 GitHub**——点提交后生成预填好类型、标题、详情与插件版本的 GitHub Issue 并在新标签页打开 `github.com`，无需任何令牌（`local` / `webhook` 仍可配置）；`0.2.8` 是**框架化与占用优化版本**——模块边界清晰、工具/命令/服务/反馈渠道可插拔注册，构建改为 esbuild 单文件产物，并用真实基准评测了插件 vs 直接调 Python CLI 的一致性与开销（见下文 [0.2.8：可扩展框架与占用优化](#028可扩展框架与占用优化) 与 [`BENCHMARKS.md`](BENCHMARKS.md)）；`0.3.0` 是 **P0 数据质量与数据面板版本**——接入 `profile` 数据契约、`validate --baseline` 漂移门禁与 `quality-bench` 真实评测，并新增插件详情页内联摘要与完整卡片式数据面板（对应 0.3.0–0.3.3 历史阶段；0.3.5 已清理旧内嵌面板并改为视频页 + 独立悬浮窗，见上方 0.3.5 章节）。
 
 **什么时候用得上**：仿真跑完想快速看一眼数据质量；清洗口径要跟同事对齐、需要有据可查的 summary；批量跑实验前先验配置。
 **不适合**：想要图形界面点点点，或者数据源不是 CSV + YAML 的场景。
@@ -302,7 +315,7 @@ dsh-plugin/
 │   └── zh.json
 ├── icon.svg                  # DSH 插件列表图标（36×36，原创 SVG）
 ├── assets/                   # 12 张白底截图（256 色量化 PNG；9–12 为 0.3.1 交互面板/入口/移动端/浅色）
-├── screenshots.json          # 插件市场截图清单（0.3.1 追加 screenshot-10/11/12，更新 9）
+├── screenshots.json          # 插件市场截图清单（0.3.5 更新为 1–8 + 13–18：浮窗/浅色/视频页/浅色视频页/移动端/降级）
 ├── CHANGELOG.md
 ├── BENCHMARKS.md             # 0.3.0 质量评测 + 0.3.1 插件 vs CLI / 加载 / 交互 / 包体口径与数据
 ├── LICENSE

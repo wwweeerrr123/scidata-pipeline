@@ -1,5 +1,5 @@
 /**
- * Shared, read-only snapshot shapes for the 0.3.4 system-level floating window.
+ * Shared, read-only snapshot shapes for the 0.3.5 system-level floating window.
  *
  * The floating window runs in its own process (WebView2 host + detached Node
  * server), outside the DSH window lifetime. It never mutates data: every
@@ -32,6 +32,8 @@ export interface FloatingWindowState {
   readonly topmost?: boolean
   readonly collapsed?: boolean
   readonly maximized?: boolean
+  /** True while the native window is hidden in the system tray (0.3.5). */
+  readonly hidden?: boolean
   readonly dpr?: number
   readonly screenWidth?: number
   readonly screenHeight?: number
@@ -110,6 +112,7 @@ export interface FloatingStatusPayload {
   readonly version: string
   readonly running: boolean
   readonly windowRunning: boolean
+  readonly hidden?: boolean
   readonly alreadyRunning?: boolean
   readonly url: string | null
   readonly port: number | null

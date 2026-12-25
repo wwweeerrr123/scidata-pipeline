@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /**
- * 0.3.4 — system-level floating data panel tests.
+ * 0.3.4+ — system-level floating data panel tests (0.3.5: tray restore,
+ * show-request flag, loopback /media/dashboard.mp4 route).
  *
  * Covers: command parsing/formatting, detached loopback server routes
  * (snapshot / reload / refresh / SSE / shutdown), host helper paths, and the
@@ -61,7 +62,7 @@ import {
 import type { FloatingSnapshot } from '../src/floating/types.ts'
 
 const here = process.cwd()
-const dataPath = join(here, 'bench', 'dashboard-data-0.3.4.json')
+const dataPath = join(here, 'bench', 'dashboard-data-0.3.5.json')
 const realData = JSON.parse(readFileSync(dataPath, 'utf8')) as Record<string, any>
 const auditDir = join(here, '..', 'bench', 'quality')
 
@@ -204,9 +205,10 @@ describe('floating server (detached loopback)', () => {
   })
 
   it('parses CLI args and shuts down cleanly (server.json removed)', async () => {
-    const parsed = parseFloatingServerArgs(['--state-dir', 'C:\\x', '--audit-dir', 'a', '--project-root', 'p', '--port', '1234', '--seed', 's', '--assets-dir', 'd'])
-    expect(parsed).toEqual({ stateDir: 'C:\\x', auditDir: 'a', projectRoot: 'p', port: 1234, seedFile: 's', assetsDir: 'd' })
+    const parsed = parseFloatingServerArgs(['--state-dir', 'C:\\x', '--audit-dir', 'a', '--project-root', 'p', '--port', '1234', '--seed', 's', '--assets-dir', 'd', '--media', 'm.mp4'])
+    expect(parsed).toEqual({ stateDir: 'C:\\x', auditDir: 'a', projectRoot: 'p', port: 1234, seedFile: 's', assetsDir: 'd', mediaFile: 'm.mp4' })
     expect(parseFloatingServerArgs(['--port', 'oops']).port).toBe(0)
+    expect(parseFloatingServerArgs(['--port', 'oops']).mediaFile).toBeNull()
     const dir3 = await mkdtemp(join(tmpdir(), 'scidata-floating-close-'))
     const s = await createFloatingServer({ stateDir: dir3, embedded: realData, assets: { js: '', css: '' }, version: '0.3.4' })
     expect(existsSync(join(dir3, 'server.json'))).toBe(true)
@@ -214,6 +216,73 @@ describe('floating server (detached loopback)', () => {
     for (let i = 0; i < 40 && existsSync(join(dir3, 'server.json')); i += 1) await new Promise((r) => setTimeout(r, 50))
     expect(existsSync(join(dir3, 'server.json'))).toBe(false)
     await rm(dir3, { recursive: true, force: true })
+  })
+
+  it('serves the loop video at /media/dashboard.mp4 with range, head, CORS and 416 support', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'scidata-floating-media-'))
+    const mediaPath = join(dir, 'dashboard-loop.mp4')
+    const bytes = Buffer.from('00000018ftypmp42-VIDEO-PAYLOAD-0123456789', 'utf8')
+    await writeFile(mediaPath, bytes)
+    const withMedia = await createFloatingServer({
+      stateDir: dir,
+      embedded: realData,
+      assets: { js: '', css: '' },
+      mediaFile: mediaPath,
+      version: '0.3.5',
+    })
+    try {
+      const health = await (await fetch(`${withMedia.url}api/health`)).json() as Record<string, any>
+      expect(health.mediaAvailable).toBe(true)
+
+      const full = await fetch(`${withMedia.url}media/dashboard.mp4`)
+      expect(full.status).toBe(200)
+      expect(full.headers.get('content-type')).toBe('video/mp4')
+      expect(full.headers.get('accept-ranges')).toBe('bytes')
+      expect(full.headers.get('access-control-allow-origin')).toBe('*')
+      expect(full.headers.get('content-length')).toBe(String(bytes.length))
+      expect(Buffer.from(await full.arrayBuffer()).equals(bytes)).toBe(true)
+
+      const head = await fetch(`${withMedia.url}media/dashboard.mp4`, { method: 'HEAD' })
+      expect(head.status).toBe(200)
+      expect(head.headers.get('content-length')).toBe(String(bytes.length))
+
+      const partial = await fetch(`${withMedia.url}media/dashboard.mp4`, { headers: { range: 'bytes=4-11' } })
+      expect(partial.status).toBe(206)
+      expect(partial.headers.get('content-range')).toBe(`bytes 4-11/${bytes.length}`)
+      expect(partial.headers.get('content-length')).toBe('8')
+      expect(Buffer.from(await partial.arrayBuffer()).toString('utf8')).toBe(bytes.subarray(4, 12).toString('utf8'))
+
+      const suffix = await fetch(`${withMedia.url}media/dashboard.mp4`, { headers: { range: 'bytes=-4' } })
+      expect(suffix.status).toBe(206)
+      expect((await suffix.arrayBuffer()).byteLength).toBe(4)
+
+      const invalid = await fetch(`${withMedia.url}media/dashboard.mp4`, { headers: { range: 'bytes=9999-10000' } })
+      expect(invalid.status).toBe(416)
+      expect(invalid.headers.get('content-range')).toBe(`bytes */${bytes.length}`)
+
+      const preflight = await fetch(`${withMedia.url}media/dashboard.mp4`, { method: 'OPTIONS' })
+      expect(preflight.status).toBe(204)
+      expect(preflight.headers.get('access-control-allow-methods')).toContain('GET')
+    } finally {
+      await withMedia.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('returns 404 for the video route when no media is configured or the file is missing', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'scidata-floating-nomedia-'))
+    const noMedia = await createFloatingServer({ stateDir: dir, embedded: realData, assets: { js: '', css: '' }, version: '0.3.5' })
+    const missing = await createFloatingServer({ stateDir: dir, embedded: realData, assets: { js: '', css: '' }, mediaFile: join(dir, 'missing.mp4'), version: '0.3.5' })
+    try {
+      expect((await fetch(`${noMedia.url}media/dashboard.mp4`)).status).toBe(404)
+      expect((await fetch(`${missing.url}media/dashboard.mp4`)).status).toBe(404)
+      const health = await (await fetch(`${missing.url}api/health`)).json() as Record<string, any>
+      expect(health.mediaAvailable).toBe(false)
+    } finally {
+      await noMedia.close()
+      await missing.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -238,6 +307,8 @@ describe('floating host helpers', () => {
     expect(paths.serverScript).toContain('floating-server.js')
     expect(paths.windowExe).toContain('SciDataFloatingWindow.exe')
     expect(paths.webviewData).toContain('webview2')
+    expect(paths.showRequest).toContain('show.request')
+    expect(paths.mediaFile.replace(/\\/g, '/')).toMatch(/\/floating\/media\/dashboard-loop\.mp4$/)
   })
 
   it('pidAlive reflects real process liveness', () => {
@@ -265,7 +336,14 @@ describe('floating host helpers', () => {
     expect(cs).toContain('WM_NCLBUTTONDOWN')
     expect(cs).toContain('DwmSetWindowAttribute')
     expect(cs).toContain('IsVisibleOnSomeScreen')
+    expect(cs).toContain('NotifyIcon')
+    expect(cs).toContain('HideToTray')
+    expect(cs).toContain('RestoreFromHidden')
+    expect(cs).toContain('--showflag')
+    expect(cs).toContain('ShowBalloonTip')
     expect(cs).not.toContain('$"') // must stay C# 5 compatible for in-box csc.exe
+    expect(existsSync(join(root, 'floating/media/dashboard-loop.mp4'))).toBe(true)
+    expect(readFileSync(join(root, 'floating/media/dashboard-loop.mp4')).byteLength).toBeGreaterThan(1000000)
   })
 
   it('open → status → refresh → close drives a real detached loopback server (non-Windows preview path)', async () => {
@@ -526,10 +604,11 @@ describe('floating app (pure model)', () => {
     expect(latency.deltaText).toMatch(/^[+-]\d+\.\d%$/)
     expect(latency.good).toBe(perf.latency.pluginWarmMean <= perf.latency.baselineMean)
     const dom = rows.find((r) => r.key === 'domNodes')!
-    // v0.3.3 (in-tab) vs v0.3.4 (floating window) are different surfaces: no misleading %,
-    // the real values stay visible and the row is flagged neutral.
-    expect(dom.neutral).toBe(true)
-    expect(dom.deltaText).toBe('新表面')
+    // 0.3.4 and 0.3.5 are both the system floating window (same surface), so the row shows
+    // a real percentage against the 0.3.4 baseline instead of the cross-surface neutral flag.
+    expect(dom.neutral).toBeFalsy()
+    expect(dom.deltaText).toMatch(/^[+-]\d+\.\d%$/)
+    expect(dom.good).toBe(perf.interaction.after.domNodes <= perf.interaction.before.domNodes)
     expect(dom.before).toBe(perf.interaction.before.domNodes)
     expect(dom.after).toBe(perf.interaction.after.domNodes)
     const tarball = rows.find((r) => r.key === 'tarball')!

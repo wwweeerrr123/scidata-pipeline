@@ -1,0 +1,257 @@
+{
+  "schema": "scidata-video-panel-uat/v1",
+  "generatedAt": "2026-12-25T11:30:59Z",
+  "pluginVersion": "0.3.5",
+  "note": "真实 DSH Web UAT（隔离 DSH_HOME，DSH 0.3.0-rc.5 web 模式，Chrome headless CDP；最终 0.3.5 tarball 重装后复测）。所有数值来自实际 DOM/媒体/文件/进程测量，未合成或手改。",
+  "environment": {
+    "dsh": "0.3.0-rc.5 (dsh web --no-open --port 3080, isolated DSH_HOME)",
+    "browser": "Chrome headless CDP",
+    "os": "Windows 11 x64 (win32-x64)"
+  },
+  "media": {
+    "file": "floating/media/dashboard-loop.mp4",
+    "bytes": 2764407,
+    "sha256": "ac8dd813ec2ee73359c9099e58134ecec85a3d90a4a68ae3895f57ff29858361",
+    "container": "MP4 (video-only track; no audio track)",
+    "codec": "H.264 (avc1)",
+    "width": 1920,
+    "height": 1080,
+    "durationSec": 11.233,
+    "route": "/media/dashboard.mp4 (alias /media/dashboard-loop.mp4)",
+    "headers": {
+      "content-type": "video/mp4",
+      "accept-ranges": "bytes",
+      "cache-control": "public,max-age=3600",
+      "access-control-allow-origin": "*",
+      "rangeStatus": 206,
+      "rangeSample": "bytes=0-1023/2764407"
+    }
+  },
+  "desktop": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "dpr": 1.5
+    },
+    "tabs": [
+      "对话",
+      "轨迹",
+      "数据面板"
+    ],
+    "tabBox": {
+      "x": 450,
+      "y": 57.5
+    },
+    "pageRect": {
+      "x": 280,
+      "y": 76,
+      "w": 1153,
+      "h": 652
+    },
+    "videoRect": {
+      "x": 280,
+      "y": 76,
+      "w": 1153,
+      "h": 652
+    },
+    "mountMs": 71,
+    "videoReadyMs": 235,
+    "videoState": "playing",
+    "video": {
+      "paused": false,
+      "muted": true,
+      "loop": true,
+      "autoplay": true,
+      "controls": false,
+      "playsInline": true,
+      "preload": "auto",
+      "tabIndex": -1,
+      "videoWidth": 1920,
+      "videoHeight": 1080,
+      "readyState": 4,
+      "duration": 11.233
+    },
+    "playbackAdvance": {
+      "from": 2.16,
+      "to": 2.87,
+      "advanced": true
+    },
+    "objectFit": "cover",
+    "buttons": 0,
+    "legacyDom": {
+      "layer": 0,
+      "dialog": 0,
+      "section": 0,
+      "kpi": 0,
+      "openBtn": 0
+    },
+    "floatingLaunched": {
+      "firstOpen": true,
+      "windowPid": 24316,
+      "hwnd": 1901966,
+      "width": 1800,
+      "height": 1200,
+      "dpr": 1.5,
+      "firstPaintMs": 2278,
+      "url": "http://127.0.0.1:55719/",
+      "mediaRangeStatus": 206,
+      "healthVersion": "0.3.5",
+      "mediaAvailable": true
+    },
+    "reclickWhenVisible": {
+      "hidden": false,
+      "samePid": 24316
+    },
+    "errors": []
+  },
+  "lightTheme": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "dpr": 1.5
+    },
+    "dshSetting": "账号菜单 → 设置 → 外观 → 浅色 (via real UI clicks)",
+    "bodyBackground": "rgb(255, 255, 255)",
+    "pageRect": {
+      "x": 280,
+      "y": 76,
+      "w": 1153,
+      "h": 652
+    },
+    "videoRect": {
+      "x": 280,
+      "y": 76,
+      "w": 1153,
+      "h": 652
+    },
+    "mountMs": 8,
+    "videoReadyMs": 173,
+    "videoState": "playing",
+    "objectFit": "cover",
+    "buttons": 0,
+    "legacyDom": {
+      "layer": 0,
+      "dialog": 0,
+      "section": 0,
+      "kpi": 0,
+      "openBtn": 0
+    },
+    "errors": []
+  },
+  "mobile": {
+    "viewport": {
+      "width": 390,
+      "height": 844,
+      "dpr": 2
+    },
+    "entry": "narrow viewport collapses extra conversation tabs under 更多会话视图 overflow menu; selecting 数据面板 mounts the same video view",
+    "overflowLabel": "更多会话视图",
+    "pageRect": {
+      "x": 0,
+      "y": 76,
+      "w": 383,
+      "h": 596
+    },
+    "videoRect": {
+      "x": 0,
+      "y": 76,
+      "w": 383,
+      "h": 596
+    },
+    "videoState": "playing",
+    "video": {
+      "paused": false,
+      "muted": true,
+      "loop": true,
+      "controls": false,
+      "playsInline": true,
+      "videoWidth": 1920,
+      "videoHeight": 1080,
+      "readyState": 4,
+      "duration": 11.233
+    },
+    "objectFit": "cover",
+    "documentScroll": {
+      "w": 390,
+      "h": 844
+    },
+    "buttons": 0,
+    "legacyDom": {
+      "layer": 0,
+      "dialog": 0,
+      "section": 0,
+      "kpi": 0,
+      "openBtn": 0
+    },
+    "errors": [],
+    "mountMs": 1,
+    "videoReadyMs": 2
+  },
+  "fallback": {
+    "trigger": "installed plugin media file temporarily renamed away; loopback /media returns 404 (health.mediaAvailable=false)",
+    "mediaStatus": 404,
+    "mediaAvailable": false,
+    "videoState": "fallback",
+    "videoSrcAttr": "none",
+    "statusText": "视频不可用 · 优雅降级背景",
+    "hasVideoEl": false,
+    "orbs": 3,
+    "grid": true,
+    "buttons": 0,
+    "pageRect": {
+      "x": 280,
+      "y": 76,
+      "w": 1153,
+      "h": 652
+    }
+  },
+  "restore": {
+    "trigger": "WM_CLOSE sent to real floating window pid 21192 (same path as app × close)",
+    "hide": {
+      "pid": 24316,
+      "windowLog": [
+        "WM_CLOSE -> hide to tray",
+        "hide-to-tray"
+      ],
+      "before": {
+        "hidden": false,
+        "visible": true
+      },
+      "after": {
+        "hidden": true,
+        "visible": false,
+        "processAlive": true
+      }
+    },
+    "statusWhileHidden": {
+      "hidden": true,
+      "message": "系统浮窗已收起到系统托盘（点击托盘图标或再次点击「数据面板」标签可恢复）"
+    },
+    "restoreByTabReclick": {
+      "mechanism": "show.request token written by host; native show flag watcher (220 ms) -> restore-from-tray reason=show-request",
+      "showRequestChanged": true,
+      "hiddenBefore": true,
+      "hiddenAfter": false,
+      "samePid": 24316,
+      "windowLog": [
+        "show flag changed token=1798198241531",
+        "restore-from-tray reason=show-request"
+      ],
+      "token": "1798198241531"
+    },
+    "remountFlow": {
+      "switchToChatUnmountsVideo": true,
+      "switchBackDataPanelRemounts": true,
+      "videoStateAfterRemount": "playing",
+      "hiddenAfterRemount": false,
+      "samePid": 24316
+    },
+    "errors": []
+  },
+  "methodology": {
+    "mountMs": "click 数据面板 tab → .dsh-sd-video-page present",
+    "videoReadyMs": "click 数据面板 tab → data-video-state=playing and video.readyState>=2 and videoWidth>0",
+    "buttons": "count of button, a, input, [role=button], [role=slider] inside .dsh-sd-video-page",
+    "restore": "native window state read from window-state.json + window.log after real WM_CLOSE and after real tab click via CDP"
+  }
+}

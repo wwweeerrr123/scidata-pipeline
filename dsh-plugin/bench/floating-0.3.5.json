@@ -1,0 +1,61 @@
+{
+  "schema": "scidata-floating-bench/v1",
+  "generatedAt": "2026-12-25T11:12:52Z",
+  "note": "真实测量：本机 Windows 11 (10.0.26200) + WebView2 Runtime 159.0.4402.78 + csc 4.8.9221.0 编译的 C# 5 原生窗；窗口由真实 host open 路径（tmp/float-uat/drive-035.mjs，独立状态目录 state-035-bench）启动；内存取 Get-Process 实时值。",
+  "environment": {
+    "os": "Windows 11 x64 (win32-x64, 10.0.26200)",
+    "webview2": "159.0.4402.78",
+    "compiler": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe (C# 5; compiler 4.8.9221.0)",
+    "screen": "2560x1600 @150% (dpr 1.5)",
+    "windowSizePhysical": "1800x1200",
+    "windowSizeCss": "1200x800"
+  },
+  "window": {
+    "firstPaintMs": 2253,
+    "navToReadyMs": 2251.63,
+    "exeBytes": 27136,
+    "sdkBytes": 947280,
+    "sdkFiles": {
+      "Microsoft.Web.WebView2.Core.dll": 713072,
+      "Microsoft.Web.WebView2.WinForms.dll": 38768,
+      "WebView2Loader.dll": 195440
+    },
+    "singleInstance": true,
+    "topmostStyle": true,
+    "dpr": 1.5
+  },
+  "processes": {
+    "windowWorkingSetMB": 46.9,
+    "windowPrivateMB": 25.7,
+    "serverWorkingSetMB": 54.2,
+    "webview2Processes": 6,
+    "webview2WorkingSetMB": 454.2
+  },
+  "bundle": {
+    "serverBytes": 41236,
+    "appJsBytes": 79931,
+    "appCssBytes": 65229,
+    "note": "Final 0.3.5 build after DOM optimization (status dot painted via CSS li::before); sizes read from lib/ on disk."
+  },
+  "media": {
+    "file": "floating/media/dashboard-loop.mp4",
+    "bytes": 2764407,
+    "sha256": "ac8dd813ec2ee73359c9099e58134ecec85a3d90a4a68ae3895f57ff29858361",
+    "codec": "H.264",
+    "width": 1920,
+    "height": 1080,
+    "durationSec": 11.233,
+    "audio": "none",
+    "loop": true,
+    "muted": true
+  },
+  "uat": [
+    "0.3.5 独立窗口由 host open 路径真实拉起：pid 26352 / 1800x1200 / firstPaintMs 2253（首次 0.3.5 隔离 DSH 实测 firstPaintMs 2220-2248）",
+    "无边框 + Dwm 圆角 + 标题栏拖拽 + 缩放（WM_NCHITTEST）+ 最大化/还原 + 折叠为标题栏（0.3.4 实测，0.3.5 窗口代码仅增加托盘/恢复逻辑）",
+    "关闭按钮（应用内 × / 外部 WM_CLOSE / Alt+F4）→ 隐藏到系统托盘（hidden=true、进程存活、window.log 记录 WM_CLOSE -> hide to tray / hide-to-tray）",
+    "托盘图标「打开数据面板」或再次点击 DSH 顶部「数据面板」标签 → host 写 show.request → 原生窗 show flag changed token → restore-from-tray reason=show-request（hidden=false）",
+    "位置与尺寸持久化到 window-state.json（含 hidden 字段）；再次打开恢复上次位置与尺寸",
+    "置顶：SetWindowPos(HWND_TOPMOST) 生效（window-state.json topmost=true）",
+    "独立 node 回环服务 + WebView2 窗口运行于 DSH 主进程之外；0.3.4 实测关闭/最小化 DSH 主窗后仍显示运行，0.3.5 沿用同一独立进程架构"
+  ]
+}
