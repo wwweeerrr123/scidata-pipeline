@@ -7,30 +7,34 @@
 //   bench/quality/contract-demo.yaml      profile(demo) contract
 //   bench/quality/validation-demo.json    validate --baseline result
 //   bench/quality/demo-run-manifest.json  manifest with deterministic fingerprint
-//   bench/results-0.3.3.json              plugin vs CLI benchmark
-//   bench/results-load-0.3.3.json         0.3.2 vs 0.3.3 load/memory comparison
-//   bench/package-stats-0.3.3.json        pnpm pack tarball stats (passed via --stats or default)
-//   bench/package-stats-0.3.2.json        previous tarball stats (measured from 0.3.2 tarball)
-//   bench/interaction-0.3.3.json          0.3.0 vs 0.3.3 real browser interaction benchmark
-//   bench/audit-0.3.3.json                SHA-256 audit manifest (scripts/audit.mjs)
+//   bench/results-0.3.4.json              plugin vs CLI benchmark
+//   bench/results-load-0.3.4.json         0.3.3 vs 0.3.4 load/memory comparison
+//   bench/package-stats-0.3.4.json        pnpm pack tarball stats (passed via --stats or default)
+//   bench/package-stats-0.3.3.json        previous tarball stats (measured from 0.3.3 tarball)
+//   bench/interaction-0.3.4.json          0.3.4 floating panel real browser interaction benchmark
+//   bench/interaction-0.3.3.json          previous (0.3.3 in-tab) interaction benchmark, used as the "before" column
+//   bench/floating-0.3.4.json             native window / process / bundle measurements (real UAT)
+//   bench/audit-0.3.4.json                SHA-256 audit manifest (scripts/audit.mjs)
+//   examples/sample_raw.csv                read-only sample series (line/treemap/bubble charts)
 //
 // Usage:
-//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.3.3.json] [--check]
+//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.3.4.json] [--check]
 
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildSampleSeries, SAMPLE_CSV_PATH } from './sample-series.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const PLUGIN_DIR = resolve(SCRIPT_DIR, '..')
 const REPO_DIR = resolve(PLUGIN_DIR, '..')
-const PLUGIN_VERSION_FILE = '0.3.3'
+const PLUGIN_VERSION_FILE = '0.3.4'
 
 const args = process.argv.slice(2)
 const checkOnly = args.includes('--check')
 const statsIdx = args.indexOf('--stats')
-const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.3.3.json')
+const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.3.4.json')
 
 function readText(path) {
   return readFileSync(path, 'utf8')
@@ -60,12 +64,15 @@ const quality = readJson(resolve(REPO_DIR, 'bench/quality/results-0.3.0.json'))
 const validation = readJson(resolve(REPO_DIR, 'bench/quality/validation-demo.json'))
 const manifest = readJson(resolve(REPO_DIR, 'bench/quality/demo-run-manifest.json'))
 const demoAudit = readJson(resolve(REPO_DIR, 'bench/quality/demo-audit.json'))
-const bench = readJson(resolve(PLUGIN_DIR, 'bench/results-0.3.3.json'))
-const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.3.3.json'))
-const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.3.json'))
-const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.3.3.json'))
+const bench = readJson(resolve(PLUGIN_DIR, 'bench/results-0.3.4.json'))
+const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.3.4.json'))
+const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.4.json'))
+const prevInteraction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.3.json'))
+const floating = readJson(resolve(PLUGIN_DIR, 'bench/floating-0.3.4.json'))
+const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.3.4.json'))
 const stats = readJson(statsPath)
-const prevStats = readJson(resolve(PLUGIN_DIR, 'bench/package-stats-0.3.2.json'))
+const prevStats = readJson(resolve(PLUGIN_DIR, 'bench/package-stats-0.3.3.json'))
+const prevInteractionAfter = prevInteraction.after || {}
 const contractSha = sha256File(resolve(REPO_DIR, 'bench/quality/contract-demo.yaml'))
 const sampleSha = sha256File(resolve(REPO_DIR, 'examples/sample_raw.csv'))
 
@@ -79,6 +86,12 @@ if (demoAudit.contract?.sha256 !== `sha256:${contractSha}`) {
 }
 if (demoAudit.input?.sha256 !== sampleSha) {
   throw new Error('bench/quality/demo-audit.json input digest does not match examples/sample_raw.csv; regenerate it')
+}
+const sampleText = readFileSync(SAMPLE_CSV_PATH, 'utf8')
+const series = buildSampleSeries(sampleText)
+const auditInputSha = String(demoAudit.input?.sha256 ?? '').replace(/^sha256:/, '')
+if (!auditInputSha || series.sha256 !== auditInputSha) {
+  throw new Error('examples/sample_raw.csv digest does not match bench/quality/demo-audit.json input; refusing to embed a mismatched series')
 }
 
 const s = quality.summary || {}
@@ -127,7 +140,7 @@ const overheadPct = baselineWarm > 0 ? (overheadMs / baselineWarm) * 100 : 0
 const loadPrev = load.a || {}
 const loadCur = load.b || {}
 
-const timestamps = [quality.meta?.generated_at, bench.meta?.generatedAt, load.generatedAt, interaction.generatedAt, demoAudit.generatedAt].map((value) => Date.parse(value || ''))
+const timestamps = [quality.meta?.generated_at, bench.meta?.generatedAt, load.generatedAt, interaction.generatedAt, floating.generatedAt, demoAudit.generatedAt].map((value) => Date.parse(value || ''))
   .filter(Number.isFinite)
 const generatedAt = new Date(timestamps.length ? Math.max(...timestamps) : 0).toISOString().replace(/\.\d{3}Z$/, 'Z')
 const coreVersion = manifest.version || '1.0.4'
@@ -144,6 +157,7 @@ const generated = {
   generatedAt,
   mode: 'read-only',
   live,
+  series,
   benchmark: {
     kind: 'synthetic-offline',
     overall: round(s.overall_accuracy || 0, 6),
@@ -280,7 +294,7 @@ const generated = {
       rssImportMB: round((loadCur.rssDeltaImportMedian || 0) / 1048576, 3),
     },
     loadPrevious: {
-      version: loadPrev.version || '0.3.2',
+      version: loadPrev.version || '0.3.3',
       importMs: round(loadPrev.importMsMedian || 0, 2),
       heapImportMB: round((loadPrev.heapDeltaImportMedian || 0) / 1048576, 3),
       rssImportMB: round((loadPrev.rssDeltaImportMedian || 0) / 1048576, 3),
@@ -290,7 +304,7 @@ const generated = {
       // client does not oscillate by a few gzip bytes; the dashboard formats it as MB.
       tarballBytes: Math.round(Number(stats.tarball_bytes || 0) / 1024) * 1024,
       previousTarballBytes: Number(prevStats.tarball_bytes || 0),
-      previousVersion: '0.3.2',
+      previousVersion: '0.3.3',
       libBytes: Number(stats.lib_bytes || 0),
       clientBytes: Number(stats.client_bytes || 0),
       files: Number(stats.files || 0),
@@ -303,18 +317,50 @@ const generated = {
       environment: interaction.environment?.browser || 'Chrome headless CDP',
       runs: interaction.runs || 5,
       before: {
-        version: interaction.before?.version || '0.3.2',
-        openMs: round(interaction.before?.openMs || 0, 2),
-        domNodes: Number(interaction.before?.domNodes || 0),
+        version: prevInteractionAfter.version || '0.3.3',
+        surface: prevInteractionAfter.surface || 'dsh-in-tab',
+        openMs: round(prevInteractionAfter.openMs || 0, 2),
+        domNodes: Number(prevInteractionAfter.domNodes || 0),
+        filterSwitchMs: round(prevInteractionAfter.filterSwitchMs || 0, 2),
+        dragMoveMs: round(prevInteractionAfter.dragMoveMs || 0, 2),
+        resizeMoveMs: round(prevInteractionAfter.resizeMoveMs || 0, 2),
       },
       after: {
         version: interaction.after?.version || pkg.version,
+        surface: interaction.after?.surface || 'floating-system-window',
+        kind: interaction.after?.kind || 'floating-system-window',
         openMs: round(interaction.after?.openMs || 0, 2),
         domNodes: Number(interaction.after?.domNodes || 0),
+        cards: Number(interaction.after?.cards || 0),
+        items: Number(interaction.after?.items || 0),
         filterSwitchMs: round(interaction.after?.filterSwitchMs || 0, 2),
+        pinMs: round(interaction.after?.pinMs ?? 0, 2),
+        searchMs: round(interaction.after?.searchMs ?? 0, 2),
+        sortMs: round(interaction.after?.sortMs ?? 0, 2),
+        themeMs: round(interaction.after?.themeMs ?? 0, 2),
+        benchToggleMs: round(interaction.after?.benchToggleMs ?? 0, 2),
+        keyboardMs: round(interaction.after?.keyboardMs ?? 0, 2),
+        refreshRoundtripMs: round(interaction.after?.refreshRoundtripMs ?? 0, 2),
         dragMoveMs: round(interaction.after?.dragMoveMs || 0, 2),
         resizeMoveMs: round(interaction.after?.resizeMoveMs || 0, 2),
       },
+      methodology: interaction.methodology || null,
+    },
+    floating: {
+      firstPaintMs: Number(floating.window?.firstPaintMs || 0),
+      navToReadyMs: round(floating.window?.navToReadyMs || 0, 2),
+      exeBytes: Number(floating.window?.exeBytes || 0),
+      sdkBytes: Number(floating.window?.sdkBytes || 0),
+      serverBytes: Number(floating.bundle?.serverBytes || 0),
+      appJsBytes: Number(floating.bundle?.appJsBytes || 0),
+      appCssBytes: Number(floating.bundle?.appCssBytes || 0),
+      windowWorkingSetMB: round(floating.processes?.windowWorkingSetMB || 0, 1),
+      serverWorkingSetMB: round(floating.processes?.serverWorkingSetMB || 0, 1),
+      webview2Processes: Number(floating.processes?.webview2Processes || 0),
+      webview2WorkingSetMB: round(floating.processes?.webview2WorkingSetMB || 0, 1),
+      singleInstance: Boolean(floating.window?.singleInstance),
+      topmostStyle: Boolean(floating.window?.topmostStyle),
+      dpr: Number(floating.window?.dpr || 0),
     },
   },
   audit: {
@@ -331,7 +377,7 @@ const generated = {
       verified: file.verified !== false,
     })),
   },
-  provenance: '真实执行：bench/quality/demo-audit.json（scidata_pipeline audit）· bench/quality/results-0.3.0.json · bench/results-0.3.3.json · bench/results-load-0.3.3.json · bench/interaction-0.3.3.json · bench/audit-0.3.3.json',
+  provenance: '真实执行：bench/quality/demo-audit.json（scidata_pipeline audit）· bench/quality/results-0.3.0.json · bench/results-0.3.4.json · bench/results-load-0.3.4.json · bench/interaction-0.3.4.json · bench/floating-0.3.4.json · bench/audit-0.3.4.json · examples/sample_raw.csv（只读序列）',
 }
 
 const clientPath = resolve(PLUGIN_DIR, 'client.js')
@@ -356,14 +402,14 @@ if (checkOnly) {
   writeFileSync(clientPath, updated)
   console.log(`synced dashboard data into client.js (${updated.length} chars)`)
 }
-const dashboardPath = resolve(PLUGIN_DIR, 'bench/dashboard-data-0.3.3.json')
+const dashboardPath = resolve(PLUGIN_DIR, 'bench/dashboard-data-0.3.4.json')
 const dashboardJson = `${JSON.stringify(generated, null, 2)}\n`
 if (checkOnly) {
   if (readText(dashboardPath) !== dashboardJson) {
-    console.error('bench/dashboard-data-0.3.3.json is out of date; run node scripts/sync-dashboard.mjs')
+    console.error('bench/dashboard-data-0.3.4.json is out of date; run node scripts/sync-dashboard.mjs')
     process.exit(1)
   }
 } else {
   writeFileSync(dashboardPath, dashboardJson)
-  console.log(`wrote bench/dashboard-data-0.3.3.json (live gates=${generated.live.gates.overall} rows=${generated.live.rows} filled=${generated.live.cleaning.filled} clipped=${generated.live.cleaning.clipped} benchmark overall=${generated.benchmark.overall})`)
+  console.log(`wrote bench/dashboard-data-0.3.4.json (live gates=${generated.live.gates.overall} rows=${generated.live.rows} filled=${generated.live.cleaning.filled} clipped=${generated.live.cleaning.clipped} benchmark overall=${generated.benchmark.overall})`)
 }

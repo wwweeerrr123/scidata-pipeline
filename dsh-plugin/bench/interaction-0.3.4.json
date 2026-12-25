@@ -1,0 +1,215 @@
+{
+  "schema": "scidata-interaction-bench/v1",
+  "generatedAt": "2026-12-25T08:21:29.756Z",
+  "environment": {
+    "browser": "Chrome headless CDP (--headless=new)",
+    "viewport": "1200x800@1.5",
+    "server": "http://127.0.0.1:57511",
+    "os": "win32"
+  },
+  "methodology": {
+    "openMs": "cold navigation → 12 cards painted (HTTP cache cleared; 5 ms polling via CDP)",
+    "domNodes": "document.querySelectorAll(\"*\").length right after first paint",
+    "interactions": "in-page performance.now() around a real DOM click/input/keydown (median of 5 repeats)",
+    "refreshRoundtripMs": "POST /api/refresh on the loopback server (read-only audit recompute)",
+    "note": "Real UAT against the loopback floating server; nothing is synthesized or edited."
+  },
+  "runs": 5,
+  "after": {
+    "version": "0.3.4",
+    "kind": "floating-system-window",
+    "openMs": 185,
+    "domNodes": 1315,
+    "cards": 12,
+    "items": 55,
+    "kpis": 6,
+    "charts": {
+      "donut": 3,
+      "treemap": 4,
+      "line": 4,
+      "bubble": 2,
+      "cmp": 6
+    },
+    "filterSwitchMs": 0,
+    "pinMs": 0,
+    "searchMs": 0.30000000074505806,
+    "sortMs": 0,
+    "themeMs": 0,
+    "collapseMs": null,
+    "benchToggleMs": 0,
+    "keyboardMs": 0,
+    "refreshRoundtripMs": 27.6
+  },
+  "samples": [
+    {
+      "run": 0,
+      "openMs": 185,
+      "ready": true,
+      "cards": 12,
+      "items": 55,
+      "dom": 1315,
+      "kpis": 6,
+      "charts": {
+        "donut": 3,
+        "treemap": 4,
+        "line": 4,
+        "bubble": 2,
+        "cmp": 6
+      },
+      "filterSwitchMs": 0,
+      "filterItems": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "pinMs": 0,
+      "searchMs": 0.3999999985098839,
+      "sortMs": 0,
+      "themeMs": 0,
+      "benchToggleMs": 0,
+      "keyboardMs": 0,
+      "keyMovedFrom": null,
+      "keyMovedTo": null,
+      "refreshRoundtripMs": 24.2,
+      "errors": 0
+    },
+    {
+      "run": 1,
+      "openMs": 185,
+      "ready": true,
+      "cards": 12,
+      "items": 55,
+      "dom": 1315,
+      "kpis": 6,
+      "charts": {
+        "donut": 3,
+        "treemap": 4,
+        "line": 4,
+        "bubble": 2,
+        "cmp": 6
+      },
+      "filterSwitchMs": 0,
+      "filterItems": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "pinMs": 0,
+      "searchMs": 0.2999999988824129,
+      "sortMs": 0,
+      "themeMs": 0,
+      "benchToggleMs": 0,
+      "keyboardMs": 0,
+      "keyMovedFrom": null,
+      "keyMovedTo": null,
+      "refreshRoundtripMs": 27.6,
+      "errors": 0
+    },
+    {
+      "run": 2,
+      "openMs": 191,
+      "ready": true,
+      "cards": 12,
+      "items": 55,
+      "dom": 1315,
+      "kpis": 6,
+      "charts": {
+        "donut": 3,
+        "treemap": 4,
+        "line": 4,
+        "bubble": 2,
+        "cmp": 6
+      },
+      "filterSwitchMs": 0,
+      "filterItems": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "pinMs": 0,
+      "searchMs": 0.40000000037252903,
+      "sortMs": 0,
+      "themeMs": 0,
+      "benchToggleMs": 0,
+      "keyboardMs": 0,
+      "keyMovedFrom": null,
+      "keyMovedTo": null,
+      "refreshRoundtripMs": 26,
+      "errors": 0
+    },
+    {
+      "run": 3,
+      "openMs": 204,
+      "ready": true,
+      "cards": 12,
+      "items": 55,
+      "dom": 1315,
+      "kpis": 6,
+      "charts": {
+        "donut": 3,
+        "treemap": 4,
+        "line": 4,
+        "bubble": 2,
+        "cmp": 6
+      },
+      "filterSwitchMs": 0,
+      "filterItems": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "pinMs": 0,
+      "searchMs": 0.2999999988824129,
+      "sortMs": 0,
+      "themeMs": 0,
+      "benchToggleMs": 0,
+      "keyboardMs": 0,
+      "keyMovedFrom": null,
+      "keyMovedTo": null,
+      "refreshRoundtripMs": 28.7,
+      "errors": 0
+    },
+    {
+      "run": 4,
+      "openMs": 179,
+      "ready": true,
+      "cards": 12,
+      "items": 55,
+      "dom": 1315,
+      "kpis": 6,
+      "charts": {
+        "donut": 3,
+        "treemap": 4,
+        "line": 4,
+        "bubble": 2,
+        "cmp": 6
+      },
+      "filterSwitchMs": 0,
+      "filterItems": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "pinMs": 0,
+      "searchMs": 0.30000000074505806,
+      "sortMs": 0,
+      "themeMs": 0,
+      "benchToggleMs": 0,
+      "keyboardMs": 0,
+      "keyMovedFrom": null,
+      "keyMovedTo": null,
+      "refreshRoundtripMs": 30,
+      "errors": 0
+    }
+  ]
+}

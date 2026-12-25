@@ -1182,15 +1182,15 @@ describe('plugin entry lifecycle', () => {
         'scidata_validate',
         'scidata_feedback',
       ])
-      expect(registeredCommands.map(command => command.name)).toEqual(['scidata-audit', 'scidata-feedback'])
+      expect(registeredCommands.map(command => command.name)).toEqual(['scidata-audit', 'scidata-floating', 'scidata-feedback'])
       expect(injectContext).toHaveBeenCalledTimes(1)
       expect(register).toHaveBeenCalledTimes(4)
-      expect(commands.register).toHaveBeenCalledTimes(2)
-      expect(effect).toHaveBeenCalledTimes(7)
+      expect(commands.register).toHaveBeenCalledTimes(3)
+      expect(effect).toHaveBeenCalledTimes(8)
       expect(cleanups.every(cleanup => typeof cleanup === 'function')).toBe(true)
       expect(disposeSpy).not.toHaveBeenCalled()
       for (const cleanup of [...cleanups].reverse()) cleanup()
-      expect(unregisteredCommands).toEqual(['scidata-feedback', 'scidata-audit'])
+      expect(unregisteredCommands).toEqual(['scidata-feedback', 'scidata-floating', 'scidata-audit'])
       expect(unregistered).toEqual(['scidata_feedback', 'scidata_validate', 'scidata_run', 'scidata_demo'])
       expect(disposeSpy).toHaveBeenCalledTimes(1)
     } finally {

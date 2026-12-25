@@ -96,3 +96,31 @@
 
 - `bench/results-0.2.7.json` / `bench/results-0.2.8.json` / `bench/results-load.json`：0.2.8 框架化与占用优化对比（插件 vs CLI 9/9 一致；热调用 403.7 vs 391.7 ms，+12.0 ms 约 +3.1%；import 中位数 74.12 → 38.07 ms；import 堆增量 5.16 → 2.96 MB；tarball 2.87 MB → 1.08 MB）。
 - 0.3.0 的 9/9 一致性、`client.js` 面板与 P0 能力为增量改动；旧结论（框架注册式装配、旧工具与反馈三渠道行为）保持有效。
+## 0.3.4 — 2026-12-25（系统级独立悬浮窗）
+
+全部为真实本机实测（Windows 11 x64，2560×1600 @150%，Node v22.23.2，Python 3.12.14 / pandas 2.3.3 / numpy 2.3.5 / PyYAML 6.0.5，WebView2 Runtime 159.0.4402.78）；原始数据见 `bench/*-0.3.4.json`。
+
+| 维度 | 0.3.3 | 0.3.4（浮窗） | 说明 |
+| --- | --- | --- | --- |
+| 插件 vs CLI 一致 | 9/9 | 9/9 | `results-0.3.4.json` |
+| 热调用均值 | 630.75 ms | 622.87 ms | CLI 基线 609.05 ms（0.3.3 轮为 618.21 ms） |
+| 调用开销 | +12.54 ms (+2.03%) | +13.82 ms (+2.27%) | 插件均值 − CLI 均值 |
+| 冷启动均值 | 993.88 ms | 987.49 ms | |
+| import 中位 | 52.31 ms | 50.94 ms | 7 runs，对照冻结 0.3.3 包 |
+| create 中位 | 3.36 ms | 3.44 ms | +0.08 ms |
+| import 堆增量 | 2.893 MB | 3.037 MB | +0.144 MB（+5.0%，如实记录的小幅回退） |
+| import RSS 增量 | 5.547 MB | 5.844 MB | +0.297 MB |
+| 冷导航 → 12 卡 | — | 185 ms | Chrome headless/CDP 5 runs 中位，真实回环服务，HTTP 缓存清空 |
+| DOM / 卡 / 项 / KPI | 316（标签页） | 1342 / 12 / 58 / 6 | 不同表面，对比卡标「新表面」不计算误导百分比 |
+| 筛选 / 固定 / 排序 / 主题 | 31.0 ms 筛选 | 均 <1 ms（量化 0） | 页面内 `performance.now()`，5 次中位 |
+| 搜索 / 刷新往返 | — | 0.3 ms / 27.6 ms | `POST /api/refresh` |
+| 控制台错误 | 0 | 0 | 5 轮均 0 |
+| 真实 WebView2 就绪 | — | 2,338 ms（navToReady 2,339.09） | 1800×1200@150%，`window.log` 三次启动 2,292–2,338 ms |
+| 工作集 | — | 窗口 47 MB / Node 服务 54.1 MB / 6×WebView2 455.2 MB | `Get-Process` 实时 |
+| 原生窗 exe / SDK DLL | — | 23,040 B / 947,280 B | csc 4.0.30319（C# 5），WebView2 1.0.4443.33 |
+| 浮窗 bundle | — | server 36,745 B / app.js 79,947 B / app.css 64,853 B | `lib/floating-*` |
+| tarball | 2,012,198 B / 24 文件 | 约 3.72 MB / 36 文件（png 3,315,093 B，DLL 947,280 B） | 精确值见 `package-stats-0.3.4.json`；增量=3 枚 WebView2 DLL + 浮窗 bundle + 4 张新截图 |
+
+**真实 UAT**：`tmp/float-uat/drive.mjs` 启停 detached server 与原生窗；DPA-aware `PrintWindow(PW_RENDERFULLCONTENT)` 抓到 1800×1200 真实窗口首屏（`shots/17-top.png` → `assets/screenshot-13-floating-window.png`）；浅色主题与底部屏由 headless Chrome 对同一真实回环服务抓取（`out/v6-light-top.png`、`out/v6-bottom.png`）；DSH 主窗最小化后窗口仍显示运行（`shots/11-now.png` → `assets/screenshot-17-floating-desktop.png`）。**环境约束**：本机工具派生的前景窗口无法获得 `WS_EX_TOPMOST` 覆盖（`SetWindowPos(HWND_TOPMOST)` 返回 True，`exStyle=0x50000`，但被宿主/豆包工作窗口层压制）；`ShowWindow(SW_RESTORE)` 可恢复显示。不作为已通过项宣称。
+
+**测试**：TS 257/257（7 文件），Python 96/96，`tsc`（3 配置）0 错误，`audit --check` 13/13，`sync-dashboard --check` 通过。

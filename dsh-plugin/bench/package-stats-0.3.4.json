@@ -1,0 +1,61 @@
+{
+ "tarball": "C:\\Users\\admin\\Desktop\\Deepseek_2\\tmp\\dsh-scidata-plugin-0.3.4.tgz",
+ "tarball_bytes": 3719868,
+ "files": 36,
+ "uncompressed_bytes": 5037868,
+ "largest": [
+  {
+   "path": "package/floating/sdk/Microsoft.Web.WebView2.Core.dll",
+   "bytes": 713072
+  },
+  {
+   "path": "package/assets/screenshot-13-floating-window.png",
+   "bytes": 690429
+  },
+  {
+   "path": "package/assets/screenshot-14-floating-light.png",
+   "bytes": 688740
+  },
+  {
+   "path": "package/assets/screenshot-9-dashboard.png",
+   "bytes": 254602
+  },
+  {
+   "path": "package/assets/screenshot-10-plugin-033.png",
+   "bytes": 248798
+  },
+  {
+   "path": "package/assets/screenshot-7-feedback-receipt.png",
+   "bytes": 244850
+  },
+  {
+   "path": "package/client.js",
+   "bytes": 217067
+  },
+  {
+   "path": "package/assets/screenshot-11-dashboard-interactions.png",
+   "bytes": 197589
+  },
+  {
+   "path": "package/floating/sdk/WebView2Loader.dll",
+   "bytes": 195440
+  },
+  {
+   "path": "package/assets/screenshot-12-dashboard-mobile-light.png",
+   "bytes": 181364
+  },
+  {
+   "path": "package/assets/screenshot-5-feedback-button.png",
+   "bytes": 178249
+  },
+  {
+   "path": "package/lib/index.js",
+   "bytes": 146361
+  }
+ ],
+ "png_bytes": 3315093,
+ "js_bytes": 480120,
+ "lib_bytes": 263053,
+ "client_bytes": 217067,
+ "docs_bytes": 191299
+}

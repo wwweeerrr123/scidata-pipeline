@@ -9,6 +9,7 @@ import {
 import { defineFeature, type PluginFeature } from '../core/feature.ts'
 import { PythonRunner, type PythonRunResult } from '../runtime/pythonRunner.ts'
 import { createAuditCommand } from './audit.ts'
+import { createFloatingCommand } from '../floating/command.ts'
 import { SciDataCli, type DemoArgs, type RunArgs, type ValidateArgs } from './cli.ts'
 import {
   OUTLIER_METHODS,
@@ -282,7 +283,7 @@ export const scidataFeature: PluginFeature<ScidataToolRuntimeOptions, ScidataCon
     const cli = new SciDataCli({ runner, projectRoot, pythonPath: rawPythonPath.trim(), timeoutMs, env })
     return {
       tools: createScidataTools(cli),
-      commands: [createAuditCommand({ projectRoot, env })],
+      commands: [createAuditCommand({ projectRoot, env }), createFloatingCommand({ projectRoot, env })],
       services: { runner, cli },
       disposers: [() => runner.dispose()],
     }

@@ -955,7 +955,7 @@ function liveAuditSnapshot(overrides: Record<string, unknown> = {}) {
     })
     const openButton = find<HTMLButtonElement>('button.dsh-sd-open')
     expect(container.querySelectorAll('.dsh-sd-mini')).toHaveLength(4)
-    expect(find('.dsh-sd-section').textContent).toContain('0.3.3')
+    expect(find('.dsh-sd-section').textContent).toContain('0.3.4')
     expect(find('.dsh-sd-section').textContent).toContain('1.0.4')
     expect(container.querySelector('section#dsh-scidata-dashboard-panel')).toBeNull()
     click(openButton)
@@ -1249,6 +1249,52 @@ function liveAuditSnapshot(overrides: Record<string, unknown> = {}) {
     click(find('button.dsh-sd-close'))
   }, 15000)
 
+  it('links the in-tab dashboard to the system-level floating window via /scidata-floating open', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: '✓ SciData 系统浮窗 · open · 插件 0.3.4' } } })
+    const mounted = mountDock(execute)
+    const view = mounted.registrations.get('conversation.view')!
+    const injected = (view.meta.inject as unknown as (sessionId?: string) => {
+      sessionId: string
+      loadLiveAudit: (sessionId: string) => Promise<unknown>
+      openFloating: (sessionId: string) => Promise<{ ok: boolean; text: string }>
+    })('session-9')
+    expect(typeof injected.openFloating).toBe('function')
+    // Unattached view (no session) keeps its DOM budget: the bridge button is session-scoped.
+    await resetRoot()
+    React.act(() => {
+      root.render(React.createElement(view.component, { t: mounted.t }))
+    })
+    expect(container.querySelector('button[data-act="system-float"]')).toBeNull()
+
+    await resetRoot()
+    React.act(() => {
+      root.render(React.createElement(view.component, { t: mounted.t, ...injected }))
+    })
+    const button = find<HTMLButtonElement>('button[data-act="system-float"]')
+    expect(button.getAttribute('aria-label')).toBe('系统浮窗')
+    expect(button.getAttribute('data-tip')).toContain('/scidata-floating open')
+    await React.act(async () => {
+      click(button)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    })
+    expect(execute).toHaveBeenCalledWith('session-9', '/scidata-floating open', [])
+    const note = find('.dsh-sd-float-note')
+    expect(note.getAttribute('role')).toBe('status')
+    expect(note.textContent).toContain('系统浮窗已就绪')
+    expect(note.className).toContain('is-ok')
+
+    // Host-side failure (e.g. WebView2 missing) is surfaced without leaving the panel.
+    execute.mockResolvedValueOnce({ ok: true, value: { result: { kind: 'error', text: 'native window unavailable' } } })
+    await React.act(async () => {
+      click(button)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    })
+    const failed = find('.dsh-sd-float-note')
+    expect(failed.className).toContain('is-fail')
+    expect(failed.textContent).toContain('native window unavailable')
+    click(find('button.dsh-sd-close'))
+  }, 15000)
+
   it('keeps the embedded snapshot and reports refresh errors when the live audit command fails', async () => {
     const execute = vi.fn().mockRejectedValue(new Error('offline'))
     const mounted = mountDock(execute)
@@ -1274,7 +1320,7 @@ function liveAuditSnapshot(overrides: Record<string, unknown> = {}) {
   it('embeds synced live audit and benchmark data and styles the dashboard exclusively with host theme tokens', () => {
     const source = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
     expect(source).toContain('BEGIN GENERATED DASHBOARD DATA')
-    expect(source).toContain('bench/results-0.3.3.json')
+    expect(source).toContain('bench/results-0.3.4.json')
     expect(source).toContain('bench/quality/results-0.3.0.json')
     expect(source).toContain('bench/quality/demo-audit.json')
     expect(source).toContain('--dsw-alias-state-success-primary')
