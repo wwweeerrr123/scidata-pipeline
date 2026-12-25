@@ -1,5 +1,10 @@
 #!/usr/bin/env node
-// Sync the generated DASHBOARD_DATA block in client.js from real artifacts.
+// Sync bench/dashboard-data-<version>.json from real artifacts (0.3.5+).
+//
+// 0.3.5 removed the in-tab dashboard entirely (the 「数据面板」 tab is now the
+// full-page looping video page). client.js no longer embeds dashboard data;
+// this script only writes the JSON that scripts/build-floating.mjs seeds into
+// the detached loopback server (lib/floating-server.js), read-only.
 //
 // Inputs (all checked into the repo / produced by local real runs):
 //   bench/quality/demo-audit.json         read-only live audit snapshot (scidata_pipeline audit)
@@ -7,18 +12,18 @@
 //   bench/quality/contract-demo.yaml      profile(demo) contract
 //   bench/quality/validation-demo.json    validate --baseline result
 //   bench/quality/demo-run-manifest.json  manifest with deterministic fingerprint
-//   bench/results-0.3.4.json              plugin vs CLI benchmark
-//   bench/results-load-0.3.4.json         0.3.3 vs 0.3.4 load/memory comparison
-//   bench/package-stats-0.3.4.json        pnpm pack tarball stats (passed via --stats or default)
-//   bench/package-stats-0.3.3.json        previous tarball stats (measured from 0.3.3 tarball)
-//   bench/interaction-0.3.4.json          0.3.4 floating panel real browser interaction benchmark
-//   bench/interaction-0.3.3.json          previous (0.3.3 in-tab) interaction benchmark, used as the "before" column
-//   bench/floating-0.3.4.json             native window / process / bundle measurements (real UAT)
-//   bench/audit-0.3.4.json                SHA-256 audit manifest (scripts/audit.mjs)
+//   bench/results-0.3.5.json              plugin vs CLI benchmark
+//   bench/results-load-0.3.5.json         0.3.4 vs 0.3.5 load/memory comparison
+//   bench/package-stats-0.3.5.json        pnpm pack tarball stats (passed via --stats or default)
+//   bench/package-stats-0.3.4.json        previous tarball stats (measured from 0.3.4 tarball)
+//   bench/interaction-0.3.5.json          0.3.5 floating + video tab interaction benchmark
+//   bench/interaction-0.3.4.json          previous (0.3.4 floating) interaction benchmark, "before" column
+//   bench/floating-0.3.5.json             native window / process / bundle measurements (real UAT)
+//   bench/audit-0.3.5.json                SHA-256 audit manifest (scripts/audit.mjs)
 //   examples/sample_raw.csv                read-only sample series (line/treemap/bubble charts)
 //
 // Usage:
-//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.3.4.json] [--check]
+//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.3.5.json] [--check]
 
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -29,12 +34,12 @@ import { buildSampleSeries, SAMPLE_CSV_PATH } from './sample-series.mjs'
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const PLUGIN_DIR = resolve(SCRIPT_DIR, '..')
 const REPO_DIR = resolve(PLUGIN_DIR, '..')
-const PLUGIN_VERSION_FILE = '0.3.4'
+const PLUGIN_VERSION_FILE = '0.3.5'
 
 const args = process.argv.slice(2)
 const checkOnly = args.includes('--check')
 const statsIdx = args.indexOf('--stats')
-const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.3.4.json')
+const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.3.5.json')
 
 function readText(path) {
   return readFileSync(path, 'utf8')
@@ -64,14 +69,14 @@ const quality = readJson(resolve(REPO_DIR, 'bench/quality/results-0.3.0.json'))
 const validation = readJson(resolve(REPO_DIR, 'bench/quality/validation-demo.json'))
 const manifest = readJson(resolve(REPO_DIR, 'bench/quality/demo-run-manifest.json'))
 const demoAudit = readJson(resolve(REPO_DIR, 'bench/quality/demo-audit.json'))
-const bench = readJson(resolve(PLUGIN_DIR, 'bench/results-0.3.4.json'))
-const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.3.4.json'))
-const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.4.json'))
-const prevInteraction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.3.json'))
-const floating = readJson(resolve(PLUGIN_DIR, 'bench/floating-0.3.4.json'))
-const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.3.4.json'))
+const bench = readJson(resolve(PLUGIN_DIR, 'bench/results-0.3.5.json'))
+const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.3.5.json'))
+const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.5.json'))
+const prevInteraction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.4.json'))
+const floating = readJson(resolve(PLUGIN_DIR, 'bench/floating-0.3.5.json'))
+const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.3.5.json'))
 const stats = readJson(statsPath)
-const prevStats = readJson(resolve(PLUGIN_DIR, 'bench/package-stats-0.3.3.json'))
+const prevStats = readJson(resolve(PLUGIN_DIR, 'bench/package-stats-0.3.4.json'))
 const prevInteractionAfter = prevInteraction.after || {}
 const contractSha = sha256File(resolve(REPO_DIR, 'bench/quality/contract-demo.yaml'))
 const sampleSha = sha256File(resolve(REPO_DIR, 'examples/sample_raw.csv'))
@@ -148,7 +153,7 @@ const pythonVersion = manifest.runtime?.python || quality.meta?.runtime?.python 
 
 const live = {
   ...demoAudit,
-  sourceNote: 'scidata_pipeline audit → bench/quality/demo-audit.json（只读快照，构建期嵌入；运行时可由 /scidata-audit 刷新）',
+  sourceNote: 'scidata_pipeline audit → bench/quality/demo-audit.json（只读快照；0.3.5 起由独立回环服务按需读取/刷新，运行时可由 /scidata-audit 刷新）',
 }
 
 const generated = {
@@ -294,7 +299,7 @@ const generated = {
       rssImportMB: round((loadCur.rssDeltaImportMedian || 0) / 1048576, 3),
     },
     loadPrevious: {
-      version: loadPrev.version || '0.3.3',
+      version: loadPrev.version || '0.3.4',
       importMs: round(loadPrev.importMsMedian || 0, 2),
       heapImportMB: round((loadPrev.heapDeltaImportMedian || 0) / 1048576, 3),
       rssImportMB: round((loadPrev.rssDeltaImportMedian || 0) / 1048576, 3),
@@ -304,7 +309,7 @@ const generated = {
       // client does not oscillate by a few gzip bytes; the dashboard formats it as MB.
       tarballBytes: Math.round(Number(stats.tarball_bytes || 0) / 1024) * 1024,
       previousTarballBytes: Number(prevStats.tarball_bytes || 0),
-      previousVersion: '0.3.3',
+      previousVersion: '0.3.4',
       libBytes: Number(stats.lib_bytes || 0),
       clientBytes: Number(stats.client_bytes || 0),
       files: Number(stats.files || 0),
@@ -317,8 +322,8 @@ const generated = {
       environment: interaction.environment?.browser || 'Chrome headless CDP',
       runs: interaction.runs || 5,
       before: {
-        version: prevInteractionAfter.version || '0.3.3',
-        surface: prevInteractionAfter.surface || 'dsh-in-tab',
+        version: prevInteractionAfter.version || '0.3.4',
+        surface: prevInteractionAfter.surface || 'floating-system-window',
         openMs: round(prevInteractionAfter.openMs || 0, 2),
         domNodes: Number(prevInteractionAfter.domNodes || 0),
         filterSwitchMs: round(prevInteractionAfter.filterSwitchMs || 0, 2),
@@ -377,39 +382,21 @@ const generated = {
       verified: file.verified !== false,
     })),
   },
-  provenance: '真实执行：bench/quality/demo-audit.json（scidata_pipeline audit）· bench/quality/results-0.3.0.json · bench/results-0.3.4.json · bench/results-load-0.3.4.json · bench/interaction-0.3.4.json · bench/floating-0.3.4.json · bench/audit-0.3.4.json · examples/sample_raw.csv（只读序列）',
+  provenance: '真实执行：bench/quality/demo-audit.json（scidata_pipeline audit）· bench/quality/results-0.3.0.json · bench/results-0.3.5.json · bench/results-load-0.3.5.json · bench/interaction-0.3.5.json · bench/floating-0.3.5.json · bench/audit-0.3.5.json · examples/sample_raw.csv（只读序列）',
 }
 
-const clientPath = resolve(PLUGIN_DIR, 'client.js')
-const source = readText(clientPath)
-const begin = '// BEGIN GENERATED DASHBOARD DATA'
-const end = '// END GENERATED DASHBOARD DATA'
-const startIdx = source.indexOf(begin)
-const endIdx = source.indexOf(end)
-if (startIdx < 0 || endIdx < 0 || endIdx <= startIdx) throw new Error('generated dashboard markers not found in client.js')
-const block = `${begin}\n    // Regenerated by scripts/sync-dashboard.mjs from real artifacts (read-only live audit + offline benchmark).\n    const DASHBOARD_DATA = ${JSON.stringify(generated, null, 2).replace(/\n/g, '\n    ')};\n    ${end}`
-const updated = source.slice(0, startIdx) + block + source.slice(endIdx + end.length)
+const dashboardPath = resolve(PLUGIN_DIR, 'bench/dashboard-data-0.3.5.json')
+const dashboardJson = `${JSON.stringify(generated, null, 2)}\n`
 if (/#[0-9a-fA-F]{3,8}\b/.test(JSON.stringify(generated))) {
   throw new Error('generated dashboard data contains a literal hex color-like token')
 }
 if (checkOnly) {
-  if (updated !== source) {
-    console.error('client.js dashboard data is out of date; run node scripts/sync-dashboard.mjs')
-    process.exit(1)
-  }
-  console.log('dashboard data is up to date')
-} else {
-  writeFileSync(clientPath, updated)
-  console.log(`synced dashboard data into client.js (${updated.length} chars)`)
-}
-const dashboardPath = resolve(PLUGIN_DIR, 'bench/dashboard-data-0.3.4.json')
-const dashboardJson = `${JSON.stringify(generated, null, 2)}\n`
-if (checkOnly) {
   if (readText(dashboardPath) !== dashboardJson) {
-    console.error('bench/dashboard-data-0.3.4.json is out of date; run node scripts/sync-dashboard.mjs')
+    console.error('bench/dashboard-data-0.3.5.json is out of date; run node scripts/sync-dashboard.mjs')
     process.exit(1)
   }
+  console.log('dashboard data is up to date (bench/dashboard-data-0.3.5.json)')
 } else {
   writeFileSync(dashboardPath, dashboardJson)
-  console.log(`wrote bench/dashboard-data-0.3.4.json (live gates=${generated.live.gates.overall} rows=${generated.live.rows} filled=${generated.live.cleaning.filled} clipped=${generated.live.cleaning.clipped} benchmark overall=${generated.benchmark.overall})`)
+  console.log(`wrote bench/dashboard-data-0.3.5.json (live gates=${generated.live.gates.overall} rows=${generated.live.rows} filled=${generated.live.cleaning.filled} clipped=${generated.live.cleaning.clipped} benchmark overall=${generated.benchmark.overall})`)
 }

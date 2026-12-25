@@ -9,7 +9,8 @@
  * benchmark numbers. It never writes data files and never calls an LLM.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadAuditSnapshot } from '../scidata/audit.ts'
@@ -43,6 +44,8 @@ export interface FloatingServerOptions {
   readonly seedFile?: string | null
   readonly assets?: FloatingAssets
   readonly assetsDir?: string
+  /** Bundled loop video for the DSH 「数据面板」 tab (0.3.5): `<plugin>/floating/media/dashboard-loop.mp4`. */
+  readonly mediaFile?: string | null
   readonly version?: string
   readonly host?: string
   readonly port?: number
@@ -181,6 +184,91 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   }
 
   const sseClients = new Set<ServerResponse>()
+  const mediaFile = options.mediaFile ?? null
+
+  /**
+   * Serve the bundled loop video for the DSH data-panel tab. Supports byte
+   * ranges (Chromium loops/seeks via Range), HEAD and CORS so the DSH page on
+   * another loopback origin can use it as a plain <video src>. Read-only: the
+   * file is only ever opened for reading.
+   */
+  async function serveMedia(req: IncomingMessage, res: ServerResponse, headOnly: boolean): Promise<void> {
+    const mediaHeaders = {
+      'content-type': 'video/mp4',
+      'accept-ranges': 'bytes',
+      'cache-control': 'public, max-age=3600',
+      'access-control-allow-origin': '*',
+      'access-control-expose-headers': 'content-range, accept-ranges, content-length',
+      'cross-origin-resource-policy': 'cross-origin',
+    }
+    if (!mediaFile) {
+      sendJson(res, 404, { ok: false, error: 'media not configured' })
+      return
+    }
+    let info: Awaited<ReturnType<typeof stat>>
+    try {
+      info = await stat(mediaFile)
+    } catch {
+      sendJson(res, 404, { ok: false, error: 'media unavailable' })
+      return
+    }
+    const size = info.isFile() ? Number(info.size) : 0
+    if (size <= 0) {
+      sendJson(res, 404, { ok: false, error: 'media unavailable' })
+      return
+    }
+    let start = 0
+    let end = size - 1
+    let partial = false
+    const range = typeof req.headers.range === 'string' ? req.headers.range.trim() : ''
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range)
+      if (!match || (match[1] === '' && match[2] === '')) {
+        res.writeHead(416, { ...mediaHeaders, 'content-range': `bytes */${size}` })
+        res.end()
+        return
+      }
+      if (match[1] === '') {
+        const suffix = Number(match[2])
+        if (!Number.isFinite(suffix) || suffix <= 0) {
+          res.writeHead(416, { ...mediaHeaders, 'content-range': `bytes */${size}` })
+          res.end()
+          return
+        }
+        start = Math.max(0, size - Math.trunc(suffix))
+        end = size - 1
+      } else {
+        start = Number(match[1])
+        end = match[2] === '' ? size - 1 : Number(match[2])
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) {
+        res.writeHead(416, { ...mediaHeaders, 'content-range': `bytes */${size}` })
+        res.end()
+        return
+      }
+      start = Math.trunc(start)
+      end = Math.min(size - 1, Math.trunc(end))
+      partial = true
+    }
+    const length = end - start + 1
+    res.writeHead(partial ? 206 : 200, {
+      ...mediaHeaders,
+      'content-length': String(length),
+      ...(partial ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),
+    })
+    if (headOnly) { res.end(); return }
+    await new Promise<void>((resolve) => {
+      const stream = createReadStream(mediaFile, { start, end })
+      stream.on('error', () => {
+        try { res.destroy() } catch { /* socket gone */ }
+        resolve()
+      })
+      stream.on('end', () => resolve())
+      res.on('close', () => { try { stream.destroy() } catch { /* ignore */ }; resolve() })
+      stream.pipe(res)
+    })
+  }
+
   const broadcast = (event: string, payload: unknown): void => {
     const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`
     for (const client of sseClients) {
@@ -248,6 +336,20 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         'x-content-type-options': 'nosniff',
         'referrer-policy': 'no-referrer',
       }
+      if (method === 'OPTIONS') {
+        res.writeHead(204, {
+          'access-control-allow-origin': '*',
+          'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+          'access-control-allow-headers': 'Range',
+          'access-control-max-age': '600',
+        })
+        res.end()
+        return
+      }
+      if ((method === 'GET' || method === 'HEAD') && (path === '/media/dashboard.mp4' || path === '/media/dashboard-loop.mp4')) {
+        await serveMedia(req, res, method === 'HEAD')
+        return
+      }
       if (method === 'GET' && (path === '/' || path === '/index.html')) {
         res.writeHead(200, {
           ...common,
@@ -261,6 +363,13 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       if (method === 'GET' && path === '/app.js') { sendText(res, 200, 'text/javascript; charset=utf-8', assets.js); return }
       if (method === 'GET' && path === '/app.css') { sendText(res, 200, 'text/css; charset=utf-8', assets.css); return }
       if (method === 'GET' && path === '/api/health') {
+        let mediaAvailable = false
+        if (mediaFile) {
+          try {
+            const mediaInfo = await stat(mediaFile)
+            mediaAvailable = mediaInfo.isFile() && mediaInfo.size > 0
+          } catch { mediaAvailable = false }
+        }
         sendJson(res, 200, {
           ok: true,
           pid: process.pid,
@@ -271,6 +380,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           liveCheckedAt: cached.floating.liveCheckedAt,
           liveRefreshError,
           auditDir: options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null,
+          mediaAvailable,
         })
         return
       }
@@ -366,10 +476,11 @@ interface CliArgs {
   port: number
   seedFile: string | null
   assetsDir: string | null
+  mediaFile: string | null
 }
 
 export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
-  const out: CliArgs = { stateDir: null, auditDir: null, projectRoot: null, port: 0, seedFile: null, assetsDir: null }
+  const out: CliArgs = { stateDir: null, auditDir: null, projectRoot: null, port: 0, seedFile: null, assetsDir: null, mediaFile: null }
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]
     const next = (): string | null => (i + 1 < argv.length ? argv[i + 1] ?? null : null)
@@ -379,6 +490,7 @@ export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
     else if (flag === '--port') { const parsed = Number(next()); out.port = Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0; i += 1 }
     else if (flag === '--seed') { out.seedFile = next(); i += 1 }
     else if (flag === '--assets-dir') { out.assetsDir = next(); i += 1 }
+    else if (flag === '--media') { out.mediaFile = next(); i += 1 }
   }
   return out
 }
@@ -396,6 +508,7 @@ export async function runFloatingServerMain(argv: readonly string[]): Promise<Fl
     projectRoot: parsed.projectRoot,
     seedFile: parsed.seedFile,
     assetsDir: parsed.assetsDir ?? undefined,
+    mediaFile: parsed.mediaFile,
     port: parsed.port,
   })
   process.stdout.write(`floating-server listening on ${handle.url}\n`)

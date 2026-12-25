@@ -1,7 +1,7 @@
 {
   "name": "dsh-scidata-plugin",
-  "version": "0.3.4",
-  "description": "Run SciData-Pipeline from DSH with explicit-config cleaning, profile contracts, schema/quality/drift gates, real feedback, a read-only live dashboard tab, and a system-level floating data panel (native borderless always-on-top WebView2 window with its own detached loopback server): dsh-context-grade dark/light multi-card grid, compact real-time audit KPIs, rings/segmented bars/column profile, item-by-item detail browser (hover preview, click-to-pin, filter/sort/search/keyboard), separate offline synthetic benchmark, per-monitor-DPI drag/resize/dock/collapse/maximize with remembered bounds.",
+  "version": "0.3.5",
+  "description": "Run SciData-Pipeline from DSH with explicit-config cleaning, profile contracts, schema/quality/drift gates, real feedback, a read-only live dashboard tab, and a system-level floating data panel. 0.3.5: the 「数据面板」 tab is a full-bleed muted looping video page (no buttons, graceful fallback) that opens and restores the detached 0.3.4+ native borderless always-on-top WebView2 window with its own loopback server; closing the window with × hides it to the system tray and it can always be restored from the tray, the DSH tab, or by a host show-request. dsh-context-grade dark/light multi-card grid, compact real-time audit KPIs, rings/segmented bars/column profile, item-by-item detail browser (hover preview, click-to-pin, filter/sort/search/keyboard), separate offline synthetic benchmark, per-monitor-DPI drag/resize/dock/collapse/maximize with remembered bounds.",
   "license": "MIT",
   "author": {
     "name": "Fei Qingfeng",
@@ -35,6 +35,8 @@
     "system-window",
     "webview2",
     "always-on-top",
+    "video",
+    "system-tray",
     "audit"
   ],
   "type": "module",
