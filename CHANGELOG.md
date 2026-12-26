@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.11（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
+
+- **只收窄「数据面板」视频边缘羽化范围**：0.3.10 的单层清晰 16:9 视频 + 四边 linear-gradient 渐隐方向正确，但羽化宽度 `42px` / `clamp(20px, 6.5cqmin, 64px)`（1440×900 实测 42.38px、移动端 24.895px）过宽，形成黑/白/灰晕边并挤小清晰画面。0.3.11 仅将 `--dsh-sd-video-feather` 改为 `18px` / `clamp(10px, 2.6cqmin, 24px)`（实测 16.952px / 移动端 10px）；其余视频 CSS/逻辑（主题 token 背景、单层 `<video>`、两条 linear-gradient + `mask-composite:intersect`、无 ambient/暗角/光斑/硬框/按钮、仅视频缺失时 fallback、0.3.7 layout-lock）与全部浮窗/详情功能均未动。
+- **真机与 UAT**：真实桌面 DeepSeek Harness（Electron 44.11.5）部署 0.3.11 最终构建重启后点「数据面板」→ 0.3.11 服务 pid 22712/port 54319 + 原生窗 pid 31556（1800×1200@150%，firstPaintMs 192 / navToReadyMs 187.87）；真实深色 1941×1243 截图为单层清晰视频、仅最外缘窄羽化融入纯深色底（无宽黑边/暗角/灰白晕边/放大光斑/双层框、无按钮）；真实浮窗 v0.3.11 6 KPI / 12 卡 / 60 项详情并固定，snapshot 含完整 sample series；最小化主窗浮窗仍可见存活。隔离 DSH Web 视频 UAT 桌面 **25/25**（`mountMs=64`/`videoReadyMs=858`、page=stage `280,76 1153×652`、fit/video `338,110 1038×584`、pageBg=bodyBg=token、`fallbackPresent=false/orbs=0/grid=false`、羽化 **16.952px**），深色 16/16（`rgb(21,21,23)`）、浅色 16/16、移动端 16/16（羽化 **10px**），任务面板展开 viewArea 652→512 而视频四矩形不变并叠加命中任务面板；媒体 404 → fallback（3 orbs+grid、无 video/stage、无按钮）；WebView2 详情浏览器 12/12、浅色 6/6。
+- **真实对比与验证**：浮窗交互 7 轮中位 45→44 ms、DOM 1298 不变、12 卡/60 项/6 KPI/charts 不变、筛选 1.1 / 固定 2.5 / 搜索 0.3 / 排序 0.6 / 主题 0.0 / 键盘 9.5 / 恢复详情 4.1 / refresh 6.4 ms（±1 ms 级波动）、0 错误；加载 A/B 15 进程中位（0.3.10 最终包 vs 0.3.11 包）import 45.05→45.25 ms、create 3.66→3.64 ms、堆增量 3,243,944→3,228,760 B、RSS 6,225,920→6,283,264 B；包体 40 文件约 11.1 MB（精确字节见 `dsh-plugin/bench/package-stats-0.3.11.json`，无新增依赖）；TS 255/255、Python 96/96、三套 tsc、`audit --check` 15/15、`sync-dashboard --check` 通过。只读审计、不自动改数；Python 核心 1.0.4、旧入口/旧 tag/demo 输出（填充缺失 1、截断异常 1、样本数 30）不变。合并 main 后立即发布 npm 0.3.11 并同步 awesome-dsh-plugin 条目。
+
 ### DSH Plugin 0.3.10（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
 
 - **只修「数据面板」视频外观：单层清晰视频 + 四边线性渐隐到面板背景色**：0.3.9 的深色页底（浅色主题下也呈深炭色宽黑框）+ 同源放大模糊 `video.dsh-sd-video-ambient` + 舞台 `::after` 暗角 + 径向前景羽化 + 37.8px 圆角框，并且始终渲染的 `.dsh-sd-video-fallback`（3 orbs + 网格）垫在真实视频后面透过羽化边缘显现，造成黑边、暗角、放大光斑与双层框。0.3.10 将 `.dsh-sd-video-page` 背景改为主题 token `var(--dsw-alias-bg-base, Canvas)`，删除 ambient CSS/节点、stage `::after`、radial mask、blur 滤镜和圆角框；单层 16:9 `<video>` 居中 `object-fit:contain`，四条边使用两条 `linear-gradient` 遮罩（`mask-composite:intersect`，`feather` 默认 42px / `clamp(20px, 6.5cqmin, 64px)`）平滑渐隐到面板背景；`.dsh-sd-video-fallback` 仅在 `videoSrc` 为空时渲染（404 降级保留）；0.3.7 layout-lock 不变。其余功能代码未动。
