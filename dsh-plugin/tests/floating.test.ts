@@ -27,6 +27,7 @@ import {
   pidAlive,
   resolveFloatingStateDir,
   resolvePluginRoot,
+  serverVersionMatches,
 } from '../src/floating/host.ts'
 import { createFloatingCommand, formatFloatingStatus, FLOATING_RESULT_PREFIX } from '../src/floating/command.ts'
 import {
@@ -295,6 +296,17 @@ describe('floating host helpers', () => {
     expect(host.parseFloatingCommand('status')?.mode).toBe('status')
     expect(host.parseFloatingCommand('refresh')?.mode).toBe('refresh')
     expect(host.parseFloatingCommand('bogus')).toBeNull()
+  })
+
+  it('only reuses a detached server whose reported version matches the current plugin (0.3.7 stale-server fix)', () => {
+    expect(serverVersionMatches('0.3.7', '0.3.7')).toBe(true)
+    expect(serverVersionMatches('0.3.6', '0.3.7')).toBe(false)
+    expect(serverVersionMatches('0.3.5', '0.3.7')).toBe(false)
+    expect(serverVersionMatches(undefined, '0.3.7')).toBe(false)
+    const source = readFileSync(join(resolvePluginRoot(), 'src/floating/host.ts'), 'utf8')
+    expect(source).toContain('stopStaleFloatingRuntime')
+    expect(source).toContain('/api/shutdown')
+    expect(source).toContain('paths.windowState')
   })
 
   it('resolves state dir, plugin root and path layout', () => {
@@ -666,11 +678,17 @@ describe('floating app (jsdom DOM behaviour)', () => {
   })
 
   it('renders the full first-screen panel: 6 KPIs, cards, collapsed offline benchmark, inspector list', async () => {
+    // 0.3.7: a stale persisted inspectorOpen:false (e.g. from 0.3.5 where the
+    // close button had no recovery path) must never hide the inspector on boot.
+    localStorage.setItem('scidata.floating.ui.v1', JSON.stringify({ inspectorOpen: false, theme: 'dark' }))
     container = document.createElement('div')
     document.body.appendChild(container)
     bootFloatingApp(container)
     await new Promise((r) => setTimeout(r, 30))
     FakeEventSource.instances[0]?.onopen?.()
+    expect(container.querySelector('.win')?.classList.contains('is-inspector-closed')).toBe(false)
+    expect(container.querySelector('#sd-inspector')?.getAttribute('aria-hidden')).toBe('false')
+    expect(container.querySelector('.insp-reopen')).toBeNull()
     const kpis = container.querySelectorAll('.kpi')
     expect(kpis.length).toBe(6)
     const text = container.textContent ?? ''

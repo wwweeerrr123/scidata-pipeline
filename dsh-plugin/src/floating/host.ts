@@ -330,6 +330,44 @@ function serverHealthUrl(info: FloatingServerInfo): string {
   return `http://127.0.0.1:${info.port}/api/health`
 }
 
+/** A detached server can only be reused when it serves the current plugin version. */
+export function serverVersionMatches(servedVersion: unknown, currentVersion: string): boolean {
+  return typeof servedVersion === 'string' && servedVersion.length > 0 && servedVersion === currentVersion
+}
+
+/**
+ * Stop a detached server + native window that were started by an older plugin
+ * version. The old window must go first so it does not hold the single-instance
+ * mutex while the new version launches, and so no WebView keeps showing the old
+ * bundle. Read-only data is untouched.
+ */
+async function stopStaleFloatingRuntime(
+  ctx: ResolvedContext,
+  paths: FloatingPaths,
+  info: FloatingServerInfo,
+): Promise<void> {
+  const windowState = await readJsonFile<FloatingWindowState>(paths.windowState)
+  if (windowState?.pid && pidAlive(windowState.pid)) {
+    await killPidTree(ctx, windowState.pid)
+    const windowDeadline = ctx.now() + 1200
+    while (ctx.now() < windowDeadline && pidAlive(windowState.pid)) await ctx.sleep(60)
+  }
+  if (pidAlive(info.pid)) {
+    const shutdown = await httpJson(ctx, `http://127.0.0.1:${info.port}/api/shutdown`, { method: 'POST', timeoutMs: 900 })
+    if (!shutdown.ok) await killPidTree(ctx, info.pid)
+  }
+  const deadline = ctx.now() + 2200
+  while (ctx.now() < deadline && pidAlive(info.pid)) await ctx.sleep(80)
+  if (pidAlive(info.pid)) await killPidTree(ctx, info.pid)
+  while (ctx.now() < deadline + 600 && pidAlive(info.pid)) await ctx.sleep(60)
+  try {
+    const { unlink } = await import('node:fs/promises')
+    if (!pidAlive(info.pid)) await unlink(paths.serverJson).catch(() => {})
+    if (windowState?.pid && !pidAlive(windowState.pid)) await unlink(paths.windowState).catch(() => {})
+    await unlink(paths.showRequest).catch(() => {})
+  } catch { /* stale markers are harmless; the next spawn overwrites them */ }
+}
+
 /** Start (or reuse) the detached loopback server that serves the floating panel. */
 export async function ensureFloatingServer(
   ctx: ResolvedContext,
@@ -341,7 +379,14 @@ export async function ensureFloatingServer(
   const existing = await readJsonFile<FloatingServerInfo>(paths.serverJson)
   if (existing && existing.port > 0 && pidAlive(existing.pid)) {
     const health = await httpJson(ctx, serverHealthUrl(existing), { timeoutMs: 900 })
-    if (health.ok && health.json?.ok === true) return { info: existing, reused: true, spawnedPid: null }
+    if (health.ok && health.json?.ok === true) {
+      if (serverVersionMatches(health.json.version, ctx.version)) return { info: existing, reused: true, spawnedPid: null }
+      // A detached server left over from an older plugin version would keep
+      // serving the old panel bundle (for example 0.3.6 without the inspector
+      // recovery / video fixes) even after the plugin was upgraded. Stop both
+      // the stale native window and server, then start the current version.
+      await stopStaleFloatingRuntime(ctx, paths, existing)
+    }
   }
   if (!(await pathExists(paths.serverScript))) {
     throw new Error(`floating server bundle missing: ${paths.serverScript} (run node scripts/build-floating.mjs)`)
