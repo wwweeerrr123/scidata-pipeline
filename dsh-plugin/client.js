@@ -407,7 +407,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       return undefined;
     }
 
-    // ---------------- 0.3.5/0.3.8 immersive video tab + floating window bridge ----------------
+    // ---------------- 0.3.5/0.3.9 immersive video tab + floating window bridge ----------------
     //
     // The DSH 「数据面板」 tab is an auto-playing, looping, muted video page
     // with no buttons. Since 0.3.8 the video panel is a full-bleed seamless
@@ -415,6 +415,11 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // whole backdrop, while the clear contain-sized foreground video sits
     // rounded and centered with a radial feather mask melting its edges into
     // that backdrop (no hard border, no dark double frame, no grey bars).
+    // 0.3.9: the clear foreground video stays on screen whenever the loopback
+    // server reports its URL, even if the native window launch timed out or
+    // reported ok:false (for example another profile's window held the old
+    // session-wide mutex). The window host is now scoped per profile state
+    // file, so both layers recover without degrading to the blurred fallback.
     // Opening the tab (or clicking the tab again after the floating
     // panel was closed) calls the read-only host command /scidata-floating
     // open, which starts/reuses the detached loopback server + native WebView2
@@ -491,9 +496,13 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
         try { pending = Promise.resolve(open(sid)) } catch (error) { pending = Promise.reject(error) }
         pending.then((result) => {
           if (!mountedRef.current || seq !== seqRef.current) return
-          const ok = Boolean(result && result.ok)
           const status = parseFloatingStatusText(result && result.text)
-          if (ok && status.url) {
+          // 0.3.9: the detached loopback URL is enough to paint the clear
+          // foreground video. Do not drop to the blurred CSS fallback just
+          // because the native window state was not confirmed (ok:false):
+          // the host still reports its server URL, and the window can be
+          // restored on the next tab click without blanking this page.
+          if (status.url) {
             const next = dashboardVideoSource(status.url)
             setVideoSrc((prev) => (prev === next ? prev : next))
             setVideoState('loading')

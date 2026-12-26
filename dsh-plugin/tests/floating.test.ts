@@ -298,11 +298,11 @@ describe('floating host helpers', () => {
     expect(host.parseFloatingCommand('bogus')).toBeNull()
   })
 
-  it('only reuses a detached server whose reported version matches the current plugin (0.3.8 stale-server fix)', () => {
-    expect(serverVersionMatches('0.3.8', '0.3.8')).toBe(true)
-    expect(serverVersionMatches('0.3.6', '0.3.8')).toBe(false)
-    expect(serverVersionMatches('0.3.5', '0.3.8')).toBe(false)
-    expect(serverVersionMatches(undefined, '0.3.8')).toBe(false)
+  it('only reuses a detached server whose reported version matches the current plugin (0.3.9 stale-server guard)', () => {
+    expect(serverVersionMatches('0.3.9', '0.3.9')).toBe(true)
+    expect(serverVersionMatches('0.3.8', '0.3.9')).toBe(false)
+    expect(serverVersionMatches('0.3.6', '0.3.9')).toBe(false)
+    expect(serverVersionMatches(undefined, '0.3.9')).toBe(false)
     const source = readFileSync(join(resolvePluginRoot(), 'src/floating/host.ts'), 'utf8')
     expect(source).toContain('stopStaleFloatingRuntime')
     expect(source).toContain('/api/shutdown')
@@ -353,6 +353,12 @@ describe('floating host helpers', () => {
     expect(cs).toContain('RestoreFromHidden')
     expect(cs).toContain('--showflag')
     expect(cs).toContain('ShowBalloonTip')
+    // 0.3.9: the single-instance mutex is keyed by the profile's state path,
+    // not a session-wide constant that a second DSH profile / stray test
+    // window could hold while the DSH video tab degrades to the blurred fallback.
+    expect(cs).toContain('InstanceKey(parsed.StatePath)')
+    expect(cs).toContain('uint hash = 2166136261u')
+    expect(cs).not.toContain('SciDataFloatingWindowHost_SingleInstance')
     expect(cs).not.toContain('$"') // must stay C# 5 compatible for in-box csc.exe
     expect(existsSync(join(root, 'floating/media/dashboard-loop.mp4'))).toBe(true)
     expect(readFileSync(join(root, 'floating/media/dashboard-loop.mp4')).byteLength).toBeGreaterThan(1000000)

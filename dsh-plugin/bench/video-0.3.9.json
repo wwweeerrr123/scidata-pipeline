@@ -1,0 +1,557 @@
+{
+  "schema": "scidata-video-uat/v1",
+  "generatedAt": "2026-12-26T05:43:42.608774Z",
+  "pluginVersion": "0.3.9",
+  "note": "Real 0.3.9 UAT: DSH web video tab (Chrome CDP), native WebView2 floating window (CDP 9333), and the real DSH desktop Electron 44.11.5 app on Windows. Nothing synthesized.",
+  "rootCause": {
+    "summary": "The clear foreground video disappeared into a blurred blob because the DSH tab fell back to the pure-CSS 3-orbs background. The native window host used a session-wide single-instance mutex (Local\\SciDataFloatingWindowHost_SingleInstance); when another DSH profile (the isolated 0.3.8 test window pid 13372, left running in the same Windows session) held that mutex, the real desktop window process exited silently with code 0, the host timed out and returned ok:false, and the client refused to paint the video even though the loopback URL was healthy.",
+    "reproducedInRealDesktop": true,
+    "beforeEvidence": "tmp/uat-039/rootcause-before-fallback.png (real DSH desktop: fallback orbs + grid, no video element)",
+    "fixes": [
+      "0.3.9 scopes the native window mutex by the profile state path (FNV-1a hash), so desktop / isolated web profiles never collide; the new exe compiled in 0.54 s in the isolated profile and in the real profile.",
+      "0.3.9 client.js keeps the foreground+ambient video whenever the host reports a loopback URL, even when ok:false (window launch not confirmed), instead of degrading to the blurred fallback."
+    ]
+  },
+  "environment": {
+    "dshWeb": "DSH 0.3.0-rc.5 web :3082, DSH_HOME=tmp/dsh-home-036, plugin 0.3.9 (boot pack)",
+    "chrome": "Chrome 159 headless CDP (--disable-gpu)",
+    "realDesktop": "DeepSeek Harness desktop (Electron 44.11.5, app 0.3.0-rc.5), real profile C:\\Users\\admin\\.dsh\\profiles\\desktop, 1941x1243 @150%"
+  },
+  "media": {
+    "file": "floating/media/dashboard-loop.mp4",
+    "bytes": 2764407,
+    "sha256": "ac8dd813ec2ee73359c9099e58134ecec85a3d90a4a68ae3895f57ff29858361"
+  },
+  "desktop": {
+    "generatedAt": "2026-12-26T05:37:25.787Z",
+    "mountMs": 61,
+    "videoReadyMs": 1147,
+    "media": {
+      "mounted": true,
+      "state": "playing",
+      "src": "ready",
+      "status": "视频已就绪",
+      "layoutLock": "1153x652",
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "video": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "ambient": {
+        "x": 65,
+        "y": -46,
+        "w": 1583,
+        "h": 895
+      },
+      "playing": true,
+      "currentTime": 0.9639,
+      "readyState": 4,
+      "videoCount": 2,
+      "objectFit": "contain",
+      "ambientFit": "cover",
+      "videoMask": "radial-gradient(50% 50%, rgb(0, 0, 0) 0%, rgb(0, 0, 0) 58%, color(srgb 0 0 0 / 0.86) 72%, color(srgb 0 0 0 / 0.42) 88%, rgba(0, 0, 0, 0) 100%)",
+      "fitRadius": "37.8px",
+      "stageRadius": "0px",
+      "ambientFilter": "blur(52px) saturate(1.22) contrast(1.06) brightness(0.58)",
+      "ambientOpacity": "1",
+      "stageBg": "none",
+      "stageShadow": "none",
+      "fitBg": "none",
+      "fitShadow": "none",
+      "fitOverflow": "visible",
+      "videoFilter": "none",
+      "pagePad": "0px",
+      "pageBg": "none",
+      "pagePosition": "fixed",
+      "pageZ": "0",
+      "buttons": 0,
+      "w": 1440,
+      "h": 900
+    },
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "pageIsFixed": true,
+      "hasLayoutLock": true,
+      "containFit": true,
+      "objectFitContain": true,
+      "ambientCover": true,
+      "ambientBlurred": true,
+      "ambientCoversPage": true,
+      "foregroundFeatherMask": true,
+      "noHardFitBorder": true,
+      "noStageFrame": true,
+      "fullBleedStage": true,
+      "zeroButtons": true,
+      "twoVideos": true,
+      "taskExpanded": true,
+      "pageFixedOnTask": true,
+      "stageFixedOnTask": true,
+      "fitFixedOnTask": true,
+      "videoFixedOnTask": true,
+      "taskOverlayPointer": true
+    },
+    "task": {
+      "before": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "fit": {
+          "x": 338,
+          "y": 110,
+          "w": 1038,
+          "h": 584
+        },
+        "video": {
+          "x": 338,
+          "y": 110,
+          "w": 1038,
+          "h": 584
+        },
+        "viewArea": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "composerSeat": {
+          "x": 280,
+          "y": 728,
+          "w": 1153,
+          "h": 172
+        },
+        "taskPanel": {
+          "x": 485,
+          "y": 728,
+          "w": 742,
+          "h": 36
+        },
+        "hitTask": {
+          "tag": "DIV",
+          "cls": "dsh-sd-video-fit"
+        }
+      },
+      "expanded": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "fit": {
+          "x": 338,
+          "y": 110,
+          "w": 1038,
+          "h": 584
+        },
+        "video": {
+          "x": 338,
+          "y": 110,
+          "w": 1038,
+          "h": 584
+        },
+        "viewArea": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 512
+        },
+        "composerSeat": {
+          "x": 280,
+          "y": 588,
+          "w": 1153,
+          "h": 312
+        },
+        "taskPanel": {
+          "x": 485,
+          "y": 588,
+          "w": 742,
+          "h": 176
+        },
+        "hitTask": {
+          "tag": "SPAN",
+          "cls": "DXuOLW_progress"
+        }
+      },
+      "taskInfo": {
+        "x": 597.296875,
+        "y": 746,
+        "rect": {
+          "x": 497,
+          "y": 734,
+          "w": 718,
+          "h": 24
+        }
+      }
+    },
+    "consoleErrors": []
+  },
+  "taskOverlay": {
+    "before": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "video": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "viewArea": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "composerSeat": {
+        "x": 280,
+        "y": 728,
+        "w": 1153,
+        "h": 172
+      },
+      "taskPanel": {
+        "x": 485,
+        "y": 728,
+        "w": 742,
+        "h": 36
+      },
+      "hitTask": {
+        "tag": "DIV",
+        "cls": "dsh-sd-video-fit"
+      }
+    },
+    "expanded": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "video": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "viewArea": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 512
+      },
+      "composerSeat": {
+        "x": 280,
+        "y": 588,
+        "w": 1153,
+        "h": 312
+      },
+      "taskPanel": {
+        "x": 485,
+        "y": 588,
+        "w": 742,
+        "h": 176
+      },
+      "hitTask": {
+        "tag": "SPAN",
+        "cls": "DXuOLW_progress"
+      }
+    },
+    "taskInfo": {
+      "x": 597.296875,
+      "y": 746,
+      "rect": {
+        "x": 497,
+        "y": 734,
+        "w": 718,
+        "h": 24
+      }
+    }
+  },
+  "lightTheme": {
+    "themeBg": "rgb(255, 255, 255)",
+    "mountMs": 8,
+    "videoReadyMs": 178,
+    "videoPlaying": true,
+    "visual": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "video": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "viewport": {
+        "w": 1440,
+        "h": 900,
+        "dpr": 1.5
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "1153x652",
+      "pageMinHeight": "0px",
+      "stageRadius": "0px",
+      "fitRadius": "37.8px",
+      "videoObjectFit": "contain",
+      "videoMask": "radial-gradient(50% 50%, rgb(0, 0, 0) 0%, rgb(0, 0, 0) 58%, color(srgb 0 0 0 / 0.86) 72%, color(srgb 0 0 0 / 0.42) 88%, rgba(0, 0, 0, 0) 100%)",
+      "ambientPresent": true,
+      "ambientObjectFit": "cover",
+      "ambientFilter": "blur(52px) saturate(1.22) contrast(1.06) brightness(0.58)",
+      "buttons": 0,
+      "videos": 2,
+      "videoInsideStage": true,
+      "fitInsideStage": true,
+      "stageInsideViewport": true,
+      "scroll": {
+        "w": 1440,
+        "h": 900
+      }
+    }
+  },
+  "mobile": {
+    "mountMs": 2,
+    "videoReadyMs": 3,
+    "videoPlaying": true,
+    "visual": {
+      "page": {
+        "x": 0,
+        "y": 76,
+        "w": 383,
+        "h": 596
+      },
+      "stage": {
+        "x": 0,
+        "y": 76,
+        "w": 383,
+        "h": 596
+      },
+      "fit": {
+        "x": 19,
+        "y": 277,
+        "w": 345,
+        "h": 194
+      },
+      "video": {
+        "x": 19,
+        "y": 277,
+        "w": 345,
+        "h": 194
+      },
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 2
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "383x596",
+      "pageMinHeight": "0px",
+      "stageRadius": "0px",
+      "fitRadius": "24px",
+      "videoObjectFit": "contain",
+      "videoMask": "radial-gradient(50% 50%, rgb(0, 0, 0) 0%, rgb(0, 0, 0) 58%, color(srgb 0 0 0 / 0.86) 72%, color(srgb 0 0 0 / 0.42) 88%, rgba(0, 0, 0, 0) 100%)",
+      "ambientPresent": true,
+      "ambientObjectFit": "cover",
+      "ambientFilter": "blur(52px) saturate(1.22) contrast(1.06) brightness(0.58)",
+      "buttons": 0,
+      "videos": 2,
+      "videoInsideStage": true,
+      "fitInsideStage": true,
+      "stageInsideViewport": true,
+      "scroll": {
+        "w": 390,
+        "h": 844
+      }
+    }
+  },
+  "fallback": {
+    "label": "desktop-fallback",
+    "steps": {
+      "tabsReady": true,
+      "tabClick": true,
+      "mounted": true,
+      "fallback": true,
+      "page": {
+        "pageRect": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "position": "fixed",
+        "layoutLock": "1153x652",
+        "state": "fallback",
+        "src": "none",
+        "status": "视频不可用 · 优雅降级背景",
+        "hasVideo": false,
+        "ambient": false,
+        "orbs": 3,
+        "grid": true,
+        "buttons": 0
+      },
+      "health": {
+        "version": "0.3.9",
+        "mediaAvailable": false,
+        "mediaStatus": 404
+      }
+    },
+    "media": [],
+    "errors": []
+  },
+  "nativeWebView2": {
+    "inspectorChecks": {
+      "initialInspectorVisible": true,
+      "initialCards12": true,
+      "closeBtnSemantics": true,
+      "pinnedChanged": true,
+      "closedHidesInspector": true,
+      "closedShowsReopenCapsule": true,
+      "reopensFullPanel": true,
+      "reopenPreservesPinnedAndDetail": true,
+      "reopenFast": true,
+      "keyboardToggles": true,
+      "stalePrefsStillOpen": true,
+      "reopenDidNotAddDomPermanently": true
+    },
+    "inspectorChecksPassed": 12,
+    "inspectorChecksTotal": 12,
+    "lightChecks": {
+      "lightThemeApplied": true,
+      "lightInspectorVisible": true,
+      "lightCloseCapsule": true,
+      "lightReopenRestores": true,
+      "lightPinnedPreserved": true,
+      "darkRestored": true
+    },
+    "lightChecksPassed": 6,
+    "lightChecksTotal": 6
+  },
+  "realDesktopElectron": {
+    "electron": "44.11.5",
+    "appVersion": "0.3.0-rc.5",
+    "before": {
+      "symptom": "fallback orbs + grid only (blurred color blob), no clear foreground video",
+      "cause": "session-wide single-instance mutex held by isolated 0.3.8 floating window pid 13372",
+      "screenshot": "tmp/uat-039/rootcause-before-fallback.png"
+    },
+    "after": {
+      "pluginVersion": "0.3.9",
+      "clearForegroundVisible": true,
+      "ambientForegroundVideo": true,
+      "screenshot": "dsh-plugin/assets/screenshot-15-dashboard-video.png",
+      "mainWindowPid": 15284,
+      "floatingWindowPid": 28712,
+      "floatingServerPid": 16804,
+      "floatingServerVersion": "0.3.9",
+      "floatingServerPort": 64844,
+      "firstPaintMs": 265,
+      "navToReadyMs": 260.54,
+      "staleServerReplaced": {
+        "oldPid": 10984,
+        "oldVersion": "0.3.8",
+        "newPid": 16804,
+        "newVersion": "0.3.9"
+      },
+      "coexistingIsolatedWindow": {
+        "pid": 29988,
+        "stateDir": "tmp/dsh-home-036/scidata-floating",
+        "version": "0.3.9",
+        "hwnd": 72090880
+      },
+      "bothWindowsRunning": true,
+      "windowExe": {
+        "realProfileSha256": "dd4d15b4edfe14d191684303ec3b75a9d760d9f7a8ed0683db09306ab94941e2",
+        "isolatedProfileSha256": "229ed191f320377dc6f4a2bb926313770452b10b56b486b1e5b8bee1ecb5ce21",
+        "sameBinary": false,
+        "sourceHash": "9de9488c546f4c81cae8d87fca42ec528c16b0eb16786dbe6ad91ae3ed10e60f"
+      }
+    }
+  },
+  "assets": [
+    "screenshot-13-floating-window.png",
+    "screenshot-14-floating-light.png",
+    "screenshot-15-dashboard-video.png",
+    "screenshot-16-dashboard-video-light.png",
+    "screenshot-17-dashboard-video-mobile.png",
+    "screenshot-18-dashboard-video-fallback.png",
+    "screenshot-19-inspector-closed.png",
+    "screenshot-20-inspector-reopened.png",
+    "screenshot-21-task-overlay.png"
+  ],
+  "methodology": "Actual real-app and real-browser captures and measurements; checks are programmatic DOM/computed-style/process assertions. No generated or staged screenshots."
+}
