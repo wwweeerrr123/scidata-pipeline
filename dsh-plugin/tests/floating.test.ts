@@ -10,7 +10,7 @@
  * pause, light theme toggle, native bridge messages).
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -206,10 +206,11 @@ describe('floating server (detached loopback)', () => {
   })
 
   it('parses CLI args and shuts down cleanly (server.json removed)', async () => {
-    const parsed = parseFloatingServerArgs(['--state-dir', 'C:\\x', '--audit-dir', 'a', '--project-root', 'p', '--port', '1234', '--seed', 's', '--assets-dir', 'd', '--media', 'm.mp4'])
-    expect(parsed).toEqual({ stateDir: 'C:\\x', auditDir: 'a', projectRoot: 'p', port: 1234, seedFile: 's', assetsDir: 'd', mediaFile: 'm.mp4' })
+    const parsed = parseFloatingServerArgs(['--state-dir', 'C:\\x', '--audit-dir', 'a', '--project-root', 'p', '--port', '1234', '--seed', 's', '--assets-dir', 'd', '--media-dir', 'media', '--media', 'm.mp4'])
+    expect(parsed).toEqual({ stateDir: 'C:\\x', auditDir: 'a', projectRoot: 'p', port: 1234, seedFile: 's', assetsDir: 'd', mediaDir: 'media', mediaFile: 'm.mp4' })
     expect(parseFloatingServerArgs(['--port', 'oops']).port).toBe(0)
     expect(parseFloatingServerArgs(['--port', 'oops']).mediaFile).toBeNull()
+    expect(parseFloatingServerArgs(['--port', 'oops']).mediaDir).toBeNull()
     const dir3 = await mkdtemp(join(tmpdir(), 'scidata-floating-close-'))
     const s = await createFloatingServer({ stateDir: dir3, embedded: realData, assets: { js: '', css: '' }, version: '0.3.4' })
     expect(existsSync(join(dir3, 'server.json'))).toBe(true)
@@ -219,69 +220,115 @@ describe('floating server (detached loopback)', () => {
     await rm(dir3, { recursive: true, force: true })
   })
 
-  it('serves the loop video at /media/dashboard.mp4 with range, head, CORS and 416 support', async () => {
+  it('serves the bundled playlist: /api/media list, per-file routes, legacy alias, range, head, CORS and 416 support', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'scidata-floating-media-'))
-    const mediaPath = join(dir, 'dashboard-loop.mp4')
-    const bytes = Buffer.from('00000018ftypmp42-VIDEO-PAYLOAD-0123456789', 'utf8')
-    await writeFile(mediaPath, bytes)
+    const mediaDir = join(dir, 'media')
+    await mkdir(mediaDir)
+    const bytesA = Buffer.from('00000018ftypmp42-CLIP-A-0123456789', 'utf8')
+    const bytesB = Buffer.from('00000018ftypmp42-CLIP-B-abcdefghijklmnopqrstuvwxyz', 'utf8')
+    await writeFile(join(mediaDir, 'dashboard-01.mp4'), bytesA)
+    await writeFile(join(mediaDir, 'dashboard-02.mp4'), bytesB)
+    await writeFile(join(mediaDir, 'notes.txt'), 'not a video')
     const withMedia = await createFloatingServer({
       stateDir: dir,
       embedded: realData,
       assets: { js: '', css: '' },
-      mediaFile: mediaPath,
-      version: '0.3.5',
+      mediaDir,
+      version: '0.3.13',
     })
     try {
       const health = await (await fetch(`${withMedia.url}api/health`)).json() as Record<string, any>
       expect(health.mediaAvailable).toBe(true)
+      expect(health.mediaCount).toBe(2)
 
-      const full = await fetch(`${withMedia.url}media/dashboard.mp4`)
+      const listResp = await fetch(`${withMedia.url}api/media`)
+      expect(listResp.status).toBe(200)
+      expect(listResp.headers.get('access-control-allow-origin')).toBe('*')
+      const list = await listResp.json() as { ok: boolean; count: number; media: Array<{ name: string; url: string; bytes: number }> }
+      expect(list.ok).toBe(true)
+      expect(list.count).toBe(2)
+      expect(list.media.map((item) => item.name)).toEqual(['dashboard-01.mp4', 'dashboard-02.mp4'])
+      expect(list.media.map((item) => item.url)).toEqual(['/media/dashboard-01.mp4', '/media/dashboard-02.mp4'])
+      expect(list.media[0].bytes).toBe(bytesA.length)
+      expect(list.media[1].bytes).toBe(bytesB.length)
+
+      const full = await fetch(`${withMedia.url}media/dashboard-01.mp4`)
       expect(full.status).toBe(200)
       expect(full.headers.get('content-type')).toBe('video/mp4')
       expect(full.headers.get('accept-ranges')).toBe('bytes')
       expect(full.headers.get('access-control-allow-origin')).toBe('*')
-      expect(full.headers.get('content-length')).toBe(String(bytes.length))
-      expect(Buffer.from(await full.arrayBuffer()).equals(bytes)).toBe(true)
+      expect(full.headers.get('content-length')).toBe(String(bytesA.length))
+      expect(Buffer.from(await full.arrayBuffer()).equals(bytesA)).toBe(true)
 
-      const head = await fetch(`${withMedia.url}media/dashboard.mp4`, { method: 'HEAD' })
+      // Legacy alias points at the first bundled clip; the second clip is served directly.
+      const alias = await fetch(`${withMedia.url}media/dashboard.mp4`)
+      expect(alias.status).toBe(200)
+      expect(Buffer.from(await alias.arrayBuffer()).equals(bytesA)).toBe(true)
+      const second = await fetch(`${withMedia.url}media/dashboard-02.mp4`)
+      expect(second.status).toBe(200)
+      expect(Buffer.from(await second.arrayBuffer()).equals(bytesB)).toBe(true)
+
+      const head = await fetch(`${withMedia.url}media/dashboard-01.mp4`, { method: 'HEAD' })
       expect(head.status).toBe(200)
-      expect(head.headers.get('content-length')).toBe(String(bytes.length))
+      expect(head.headers.get('content-length')).toBe(String(bytesA.length))
 
-      const partial = await fetch(`${withMedia.url}media/dashboard.mp4`, { headers: { range: 'bytes=4-11' } })
+      const partial = await fetch(`${withMedia.url}media/dashboard-01.mp4`, { headers: { range: 'bytes=4-11' } })
       expect(partial.status).toBe(206)
-      expect(partial.headers.get('content-range')).toBe(`bytes 4-11/${bytes.length}`)
+      expect(partial.headers.get('content-range')).toBe(`bytes 4-11/${bytesA.length}`)
       expect(partial.headers.get('content-length')).toBe('8')
-      expect(Buffer.from(await partial.arrayBuffer()).toString('utf8')).toBe(bytes.subarray(4, 12).toString('utf8'))
+      expect(Buffer.from(await partial.arrayBuffer()).toString('utf8')).toBe(bytesA.subarray(4, 12).toString('utf8'))
 
-      const suffix = await fetch(`${withMedia.url}media/dashboard.mp4`, { headers: { range: 'bytes=-4' } })
+      const suffix = await fetch(`${withMedia.url}media/dashboard-01.mp4`, { headers: { range: 'bytes=-4' } })
       expect(suffix.status).toBe(206)
       expect((await suffix.arrayBuffer()).byteLength).toBe(4)
 
-      const invalid = await fetch(`${withMedia.url}media/dashboard.mp4`, { headers: { range: 'bytes=9999-10000' } })
+      const invalid = await fetch(`${withMedia.url}media/dashboard-01.mp4`, { headers: { range: 'bytes=9999-10000' } })
       expect(invalid.status).toBe(416)
-      expect(invalid.headers.get('content-range')).toBe(`bytes */${bytes.length}`)
+      expect(invalid.headers.get('content-range')).toBe(`bytes */${bytesA.length}`)
 
-      const preflight = await fetch(`${withMedia.url}media/dashboard.mp4`, { method: 'OPTIONS' })
+      const preflight = await fetch(`${withMedia.url}media/dashboard-01.mp4`, { method: 'OPTIONS' })
       expect(preflight.status).toBe(204)
       expect(preflight.headers.get('access-control-allow-methods')).toContain('GET')
+
+      // Only whitelisted .mp4 files are served; traversal and unknown files are 404.
+      expect((await fetch(`${withMedia.url}media/notes.txt`)).status).toBe(404)
+      expect((await fetch(`${withMedia.url}media/missing.mp4`)).status).toBe(404)
+      expect((await fetch(`${withMedia.url}media/..%2Fsecret.mp4`)).status).toBe(404)
     } finally {
       await withMedia.close()
       await rm(dir, { recursive: true, force: true })
     }
   })
 
-  it('returns 404 for the video route when no media is configured or the file is missing', async () => {
+  it('keeps the legacy mediaFile option working and returns 404 when no media is configured or the file is missing', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'scidata-floating-nomedia-'))
-    const noMedia = await createFloatingServer({ stateDir: dir, embedded: realData, assets: { js: '', css: '' }, version: '0.3.5' })
-    const missing = await createFloatingServer({ stateDir: dir, embedded: realData, assets: { js: '', css: '' }, mediaFile: join(dir, 'missing.mp4'), version: '0.3.5' })
+    const legacyPath = join(dir, 'dashboard-loop.mp4')
+    await writeFile(legacyPath, Buffer.from('-LEGACY-SINGLE-VIDEO-', 'utf8'))
+    const noMedia = await createFloatingServer({ stateDir: dir, embedded: realData, assets: { js: '', css: '' }, version: '0.3.13' })
+    const missing = await createFloatingServer({ stateDir: join(dir, 'state-missing'), embedded: realData, assets: { js: '', css: '' }, mediaDir: join(dir, 'missing-dir'), version: '0.3.13' })
+    const legacy = await createFloatingServer({ stateDir: join(dir, 'state-legacy'), embedded: realData, assets: { js: '', css: '' }, mediaFile: legacyPath, version: '0.3.13' })
     try {
       expect((await fetch(`${noMedia.url}media/dashboard.mp4`)).status).toBe(404)
       expect((await fetch(`${missing.url}media/dashboard.mp4`)).status).toBe(404)
-      const health = await (await fetch(`${missing.url}api/health`)).json() as Record<string, any>
-      expect(health.mediaAvailable).toBe(false)
+      const noMediaList = await (await fetch(`${noMedia.url}api/media`)).json() as { count: number; media: unknown[] }
+      expect(noMediaList.count).toBe(0)
+      expect(noMediaList.media).toEqual([])
+      const missingHealth = await (await fetch(`${missing.url}api/health`)).json() as Record<string, any>
+      expect(missingHealth.mediaAvailable).toBe(false)
+      expect(missingHealth.mediaCount).toBe(0)
+      // Legacy single-file option: alias and its basename both work.
+      expect((await fetch(`${legacy.url}media/dashboard.mp4`)).status).toBe(200)
+      expect((await fetch(`${legacy.url}media/dashboard-loop.mp4`)).status).toBe(200)
+      const legacyList = await (await fetch(`${legacy.url}api/media`)).json() as { count: number; media: Array<{ url: string }> }
+      expect(legacyList.count).toBe(1)
+      expect(legacyList.media[0].url).toBe('/media/dashboard-loop.mp4')
+      const legacyHealth = await (await fetch(`${legacy.url}api/health`)).json() as Record<string, any>
+      expect(legacyHealth.mediaAvailable).toBe(true)
+      expect(legacyHealth.mediaCount).toBe(1)
     } finally {
       await noMedia.close()
       await missing.close()
+      await legacy.close()
       await rm(dir, { recursive: true, force: true })
     }
   })
@@ -298,15 +345,17 @@ describe('floating host helpers', () => {
     expect(host.parseFloatingCommand('bogus')).toBeNull()
   })
 
-  it('only reuses a detached server whose reported version matches the current plugin (0.3.12 stale-server guard)', () => {
-    expect(serverVersionMatches('0.3.12', '0.3.12')).toBe(true)
-    expect(serverVersionMatches('0.3.8', '0.3.12')).toBe(false)
-    expect(serverVersionMatches('0.3.6', '0.3.12')).toBe(false)
-    expect(serverVersionMatches(undefined, '0.3.12')).toBe(false)
+  it('only reuses a detached server whose reported version matches the current plugin (0.3.13 stale-server guard)', () => {
+    expect(serverVersionMatches('0.3.13', '0.3.13')).toBe(true)
+    expect(serverVersionMatches('0.3.8', '0.3.13')).toBe(false)
+    expect(serverVersionMatches('0.3.6', '0.3.13')).toBe(false)
+    expect(serverVersionMatches(undefined, '0.3.13')).toBe(false)
     const source = readFileSync(join(resolvePluginRoot(), 'src/floating/host.ts'), 'utf8')
     expect(source).toContain('stopStaleFloatingRuntime')
     expect(source).toContain('/api/shutdown')
     expect(source).toContain('paths.windowState')
+    expect(source).toContain("'--media-dir'")
+    expect(source).not.toContain('dashboard-loop.mp4')
   })
 
   it('resolves state dir, plugin root and path layout', () => {
@@ -320,7 +369,7 @@ describe('floating host helpers', () => {
     expect(paths.windowExe).toContain('SciDataFloatingWindow.exe')
     expect(paths.webviewData).toContain('webview2')
     expect(paths.showRequest).toContain('show.request')
-    expect(paths.mediaFile.replace(/\\/g, '/')).toMatch(/\/floating\/media\/dashboard-loop\.mp4$/)
+    expect(paths.mediaDir.replace(/\\/g, '/')).toMatch(/\/floating\/media$/)
   })
 
   it('pidAlive reflects real process liveness', () => {
@@ -360,8 +409,13 @@ describe('floating host helpers', () => {
     expect(cs).toContain('uint hash = 2166136261u')
     expect(cs).not.toContain('SciDataFloatingWindowHost_SingleInstance')
     expect(cs).not.toContain('$"') // must stay C# 5 compatible for in-box csc.exe
-    expect(existsSync(join(root, 'floating/media/dashboard-loop.mp4'))).toBe(true)
-    expect(readFileSync(join(root, 'floating/media/dashboard-loop.mp4')).byteLength).toBeGreaterThan(1000000)
+    // 0.3.13: old loop clip removed; seven new playlist clips are bundled.
+    expect(existsSync(join(root, 'floating/media/dashboard-loop.mp4'))).toBe(false)
+    for (let index = 1; index <= 7; index += 1) {
+      const clip = join(root, `floating/media/dashboard-0${index}.mp4`)
+      expect(existsSync(clip), clip).toBe(true)
+      expect(readFileSync(clip).byteLength, clip).toBeGreaterThan(1000000)
+    }
   })
 
   it('open → status → refresh → close drives a real detached loopback server (non-Windows preview path)', async () => {

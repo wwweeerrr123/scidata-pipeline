@@ -1,0 +1,1439 @@
+{
+  "schema": "scidata-video-uat/v1",
+  "generatedAt": "2026-12-26T14:06:41.407817Z",
+  "pluginVersion": "0.3.13",
+  "note": "Real 0.3.13 UAT: data-panel playlist now uses 7 user-provided videos (old floating/media/dashboard-loop.mp4 removed). DSH web video tab (Chrome headless CDP 1440x900@1.5 dark/light + 390x844@2 mobile), media-missing fallback, native WebView2 inspector/light (CDP 9333), and real desktop DeepSeek Harness (Electron 44.11.5) PrintWindow captures. Playback keeps 0.3.11/0.3.12 visuals: single clear video layer, full-stage 16:9 fit, four-edge linear feather (18px / clamp(10px,2.6cqmin,24px)), theme-token flat background, no buttons, no fade/transition; only playback changed: loop removed, onEnded randomly switches to a different playlist clip instantly, onError skips failed clips, /api/media lists the 7 clips, legacy /media/dashboard.mp4 aliases the first built-in clip.",
+  "rootCause": {
+    "summary": "0.3.12 shipped a single bundled loop video (dashboard-loop.mp4) with <video loop>. 0.3.13 replaces it with the 7 new user clips and ends each clip by randomly choosing a different one from the surviving playlist; failures fall through the list and only a fully missing playlist falls back to the ambient background.",
+    "fixes": [
+      "Removed floating/media/dashboard-loop.mp4 from the repository/package and added floating/media/dashboard-01.mp4 … dashboard-07.mp4 (H.264 High 1920x1080, no audio, faststart).",
+      "Server: host passes --media-dir; /api/media returns the whitelisted playlist; /media/<name>.mp4 serves Range/HEAD/CORS with path-traversal protection; /media/dashboard.mp4 aliases the first clip; /api/health exposes mediaCount and mediaAvailable.",
+      "Client: removed loop, initial src dashboard-01.mp4 with static 7-clip fallback, async /api/media refresh, onEnded picks a random clip different from the current one (or replays when only one survives), onError marks the clip failed and advances, instant switch with no CSS fade/transition, single <video> element and unchanged rectangles.",
+      "Unchanged: single clear layer, 16:9 full-stage fit, narrow four-edge linear feather, theme-token flat background, no ambient/vignette/blur/frame/buttons, fallback only when media missing, 0.3.7 task-panel overlay geometry lock, read-only audit and Python core 1.0.4."
+    ]
+  },
+  "environment": {
+    "dshWeb": "DSH 0.3.0-rc.5 web :3082, DSH_HOME=tmp/dsh-home-036, plugin 0.3.13",
+    "chrome": "Chrome 159 headless CDP (--disable-gpu)",
+    "realDesktop": "DeepSeek Harness desktop (Electron 44.11.5), real profile C:\\Users\\admin\\.dsh\\profiles\\desktop, 1941x1243 @150%"
+  },
+  "media": [
+    {
+      "name": "dashboard-01.mp4",
+      "path": "floating/media/dashboard-01.mp4",
+      "bytes": 4421495,
+      "sha256": "02215a460173ed4831b8dd560acec91bf053245b5e88d5a5827f1f5a746616ff",
+      "durationSec": 20.0,
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "profile": "High",
+      "pixFmt": "yuv420p",
+      "fps": 30.0,
+      "audio": false
+    },
+    {
+      "name": "dashboard-02.mp4",
+      "path": "floating/media/dashboard-02.mp4",
+      "bytes": 28057621,
+      "sha256": "1b1f91a582079686d4577ab0652d438dbc0cd9b2ab459ee2689738267b33b203",
+      "durationSec": 56.917,
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "profile": "High",
+      "pixFmt": "yuv420p",
+      "fps": 24.0,
+      "audio": false
+    },
+    {
+      "name": "dashboard-03.mp4",
+      "path": "floating/media/dashboard-03.mp4",
+      "bytes": 5358867,
+      "sha256": "99885d16861f219d98ca5d630f03a8dd434f5ef8c13abdcfbbdfb7456695a9ea",
+      "durationSec": 18.067,
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "profile": "High",
+      "pixFmt": "yuv420p",
+      "fps": 30.0,
+      "audio": false
+    },
+    {
+      "name": "dashboard-04.mp4",
+      "path": "floating/media/dashboard-04.mp4",
+      "bytes": 3637358,
+      "sha256": "345045027e7f0ae748ea509f8f51e14d1b5fdea3b293c950677abcdd768c8f3b",
+      "durationSec": 20.033,
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "profile": "High",
+      "pixFmt": "yuv420p",
+      "fps": 30.0,
+      "audio": false
+    },
+    {
+      "name": "dashboard-05.mp4",
+      "path": "floating/media/dashboard-05.mp4",
+      "bytes": 9775622,
+      "sha256": "cd979e52ddadd61ff7d42ed70773b1058c22f8ecbcba5948888b720a3f98ed09",
+      "durationSec": 29.8,
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "profile": "High",
+      "pixFmt": "yuv420p",
+      "fps": 30.0,
+      "audio": false
+    },
+    {
+      "name": "dashboard-06.mp4",
+      "path": "floating/media/dashboard-06.mp4",
+      "bytes": 7952567,
+      "sha256": "56afe0f66e7b7dbbe8b3a4f9e3aa4a8155de6f306151724dc44e2f6343df70d0",
+      "durationSec": 19.8,
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "profile": "High",
+      "pixFmt": "yuv420p",
+      "fps": 30.0,
+      "audio": false
+    },
+    {
+      "name": "dashboard-07.mp4",
+      "path": "floating/media/dashboard-07.mp4",
+      "bytes": 13011613,
+      "sha256": "ffd1564f777424d750fa1919a74966d86e26f94662c536674ffd000b823fb764",
+      "durationSec": 35.5,
+      "width": 1920,
+      "height": 1080,
+      "codec": "h264",
+      "profile": "High",
+      "pixFmt": "yuv420p",
+      "fps": 30.0,
+      "audio": false
+    }
+  ],
+  "mediaTotalBytes": 72215143,
+  "removedLegacyMedia": {
+    "file": "floating/media/dashboard-loop.mp4",
+    "existsAfterChange": false
+  },
+  "desktop": {
+    "generatedAt": "2026-12-26T13:59:39.577Z",
+    "mountMs": 45,
+    "videoReadyMs": 1137,
+    "featherPx": 18.044,
+    "gaps": {
+      "x": 0,
+      "y": 23,
+      "fillXRatio": 1,
+      "fillYRatio": 0.9352
+    },
+    "passed": 38,
+    "total": 38,
+    "media": {
+      "mounted": true,
+      "state": "playing",
+      "src": "ready",
+      "status": "视频已就绪",
+      "layoutLock": "1153x694",
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 694
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 694
+      },
+      "fit": {
+        "x": 280,
+        "y": 99,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 99,
+        "w": 1153,
+        "h": 649
+      },
+      "playing": true,
+      "currentTime": 1.1959,
+      "readyState": 4,
+      "videoCount": 1,
+      "ambientPresent": false,
+      "ambientCssPresent": false,
+      "fallbackPresent": false,
+      "orbCount": 0,
+      "gridPresent": false,
+      "objectFit": "contain",
+      "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 18.044px, rgb(0, 0, 0) calc(100% - 18.044px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 18.044px, rgb(0, 0, 0) calc(100% - 18.044px), rgba(0, 0, 0, 0) 100%)",
+      "videoMaskComposite": "intersect, intersect",
+      "fitRadius": "0px",
+      "fitBg": "none",
+      "fitShadow": "none",
+      "stageRadius": "0px",
+      "stageBg": "none",
+      "stageShadow": "none",
+      "stageAfter": "none",
+      "videoFilter": "none",
+      "pageBg": "rgb(255, 255, 255)",
+      "bodyBg": "rgb(255, 255, 255)",
+      "tokenBg": "",
+      "resolvedTokenBg": "rgb(255, 255, 255)",
+      "pagePosition": "fixed",
+      "pageZ": "0",
+      "buttons": 0,
+      "videoCountAttr": "7",
+      "videoSrcUrl": "http://127.0.0.1:61071/media/dashboard-01.mp4",
+      "videoSrcAttr": "http://127.0.0.1:61071/media/dashboard-01.mp4",
+      "loop": false,
+      "transitionDuration": "0s",
+      "transitionProperty": "all",
+      "animationName": "none",
+      "videoPaused": false,
+      "duration": 20,
+      "w": 1440,
+      "h": 900,
+      "gaps": {
+        "x": 0,
+        "y": 23,
+        "fillXRatio": 1,
+        "fillYRatio": 0.9352
+      }
+    },
+    "switchInfo": {
+      "before": {
+        "src": "http://127.0.0.1:61071/media/dashboard-01.mp4",
+        "duration": 20,
+        "seekTo": 19.75,
+        "rect": {
+          "x": 280,
+          "y": 99,
+          "w": 1153,
+          "h": 649
+        },
+        "transitionDuration": "0s"
+      },
+      "after": {
+        "state": "playing",
+        "count": "7",
+        "src": "http://127.0.0.1:61071/media/dashboard-06.mp4",
+        "srcAttr": "http://127.0.0.1:61071/media/dashboard-06.mp4",
+        "loop": false,
+        "paused": false,
+        "readyState": 4,
+        "currentTime": 0.0643,
+        "duration": 19.8,
+        "rect": {
+          "x": 280,
+          "y": 99,
+          "w": 1153,
+          "h": 649
+        },
+        "transitionDuration": "0s",
+        "videos": 1
+      },
+      "switched": true,
+      "switchWaitMs": 630,
+      "changed": true,
+      "rectUnchanged": true,
+      "noFade": true
+    },
+    "serverInfo": {
+      "pid": 19668,
+      "port": 61071,
+      "url": "http://127.0.0.1:61071/",
+      "version": "0.3.13"
+    },
+    "mediaList": {
+      "ok": true,
+      "version": "0.3.13",
+      "count": 7,
+      "media": [
+        {
+          "name": "dashboard-01.mp4",
+          "url": "/media/dashboard-01.mp4",
+          "bytes": 4421495
+        },
+        {
+          "name": "dashboard-02.mp4",
+          "url": "/media/dashboard-02.mp4",
+          "bytes": 28057621
+        },
+        {
+          "name": "dashboard-03.mp4",
+          "url": "/media/dashboard-03.mp4",
+          "bytes": 5358867
+        },
+        {
+          "name": "dashboard-04.mp4",
+          "url": "/media/dashboard-04.mp4",
+          "bytes": 3637358
+        },
+        {
+          "name": "dashboard-05.mp4",
+          "url": "/media/dashboard-05.mp4",
+          "bytes": 9775622
+        },
+        {
+          "name": "dashboard-06.mp4",
+          "url": "/media/dashboard-06.mp4",
+          "bytes": 7952567
+        },
+        {
+          "name": "dashboard-07.mp4",
+          "url": "/media/dashboard-07.mp4",
+          "bytes": 13011613
+        }
+      ]
+    },
+    "mediaHealth": {
+      "ok": true,
+      "pid": 19668,
+      "version": "0.3.13",
+      "startedAt": "2026-12-26T13:59:33.277Z",
+      "revision": 1,
+      "source": "host",
+      "liveCheckedAt": "2026-12-24T05:54:23Z",
+      "liveRefreshError": null,
+      "auditDir": "C:\\Users\\admin\\Desktop\\Deepseek_2\\scidata-pipeline\\dsh-plugin\\bench\\quality",
+      "mediaAvailable": true,
+      "mediaCount": 7
+    },
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "pageIsFixed": true,
+      "hasLayoutLock": true,
+      "containFit": true,
+      "objectFitContain": true,
+      "singleVideo": true,
+      "singleCleanLayer": true,
+      "fourEdgeMask": true,
+      "maskIntersect": true,
+      "noRadialMask": true,
+      "pageBgMatchesPanel": true,
+      "noFilterOnVideo": true,
+      "noStageAfter": true,
+      "noHardFitBorder": true,
+      "noStageFrame": true,
+      "fullBleedStage": true,
+      "zeroButtons": true,
+      "narrowEdgeFeather": true,
+      "fullBleedFit": true,
+      "playlistCountSeven": true,
+      "initialClip01": true,
+      "noLoop": true,
+      "noCssTransition": true,
+      "endedSwitchToRandomDifferentClip": true,
+      "switchInstantNoFade": true,
+      "switchPlaying": true,
+      "switchRectUnchanged": true,
+      "switchSingleVideo": true,
+      "taskExpanded": true,
+      "pageFixedOnTask": true,
+      "stageFixedOnTask": true,
+      "fitFixedOnTask": true,
+      "videoFixedOnTask": true,
+      "taskOverlayPointer": true,
+      "apiMediaSeven": true,
+      "apiMediaFiles": true,
+      "apiHealthVersion013": true
+    },
+    "task": {
+      "before": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 694
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 694
+        },
+        "fit": {
+          "x": 280,
+          "y": 99,
+          "w": 1153,
+          "h": 649
+        },
+        "video": {
+          "x": 280,
+          "y": 99,
+          "w": 1153,
+          "h": 649
+        },
+        "viewArea": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "composerSeat": {
+          "x": 280,
+          "y": 728,
+          "w": 1153,
+          "h": 172
+        },
+        "taskPanel": {
+          "x": 485,
+          "y": 728,
+          "w": 742,
+          "h": 36
+        },
+        "hitTask": {
+          "tag": "DIV",
+          "cls": "dsh-sd-video-fit"
+        }
+      },
+      "expanded": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 694
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 694
+        },
+        "fit": {
+          "x": 280,
+          "y": 99,
+          "w": 1153,
+          "h": 649
+        },
+        "video": {
+          "x": 280,
+          "y": 99,
+          "w": 1153,
+          "h": 649
+        },
+        "viewArea": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 512
+        },
+        "composerSeat": {
+          "x": 280,
+          "y": 588,
+          "w": 1153,
+          "h": 312
+        },
+        "taskPanel": {
+          "x": 485,
+          "y": 588,
+          "w": 742,
+          "h": 176
+        },
+        "hitTask": {
+          "tag": "SPAN",
+          "cls": "DXuOLW_progress"
+        }
+      },
+      "taskInfo": {
+        "x": 597.296875,
+        "y": 746,
+        "rect": {
+          "x": 497,
+          "y": 734,
+          "w": 718,
+          "h": 24
+        }
+      }
+    },
+    "consoleErrors": []
+  },
+  "taskOverlay": {
+    "before": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 694
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 694
+      },
+      "fit": {
+        "x": 280,
+        "y": 99,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 99,
+        "w": 1153,
+        "h": 649
+      },
+      "viewArea": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "composerSeat": {
+        "x": 280,
+        "y": 728,
+        "w": 1153,
+        "h": 172
+      },
+      "taskPanel": {
+        "x": 485,
+        "y": 728,
+        "w": 742,
+        "h": 36
+      },
+      "hitTask": {
+        "tag": "DIV",
+        "cls": "dsh-sd-video-fit"
+      }
+    },
+    "expanded": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 694
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 694
+      },
+      "fit": {
+        "x": 280,
+        "y": 99,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 99,
+        "w": 1153,
+        "h": 649
+      },
+      "viewArea": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 512
+      },
+      "composerSeat": {
+        "x": 280,
+        "y": 588,
+        "w": 1153,
+        "h": 312
+      },
+      "taskPanel": {
+        "x": 485,
+        "y": 588,
+        "w": 742,
+        "h": 176
+      },
+      "hitTask": {
+        "tag": "SPAN",
+        "cls": "DXuOLW_progress"
+      }
+    },
+    "taskInfo": {
+      "x": 597.296875,
+      "y": 746,
+      "rect": {
+        "x": 497,
+        "y": 734,
+        "w": 718,
+        "h": 24
+      }
+    }
+  },
+  "themes": {
+    "dark": {
+      "checks": {
+        "mounted": true,
+        "playing": true,
+        "singleVideo": true,
+        "singleCleanLayer": true,
+        "fourEdgeLinearMask": true,
+        "noRadialOrBlur": true,
+        "pageBgMatchesPanel": true,
+        "darkThemeActuallyDark": true,
+        "lightThemeActuallyLight": true,
+        "noHardEdges": true,
+        "containFit": true,
+        "videoInsideStage": true,
+        "stageInsideViewport": true,
+        "noHorizontalOverflow": true,
+        "zeroButtons": true,
+        "narrowEdgeFeather": true,
+        "fillStage": true,
+        "playlistCountSeven": true,
+        "initialClip01": true,
+        "noLoop": true,
+        "noCssTransition": true
+      },
+      "checksPassed": 21,
+      "checksTotal": 21,
+      "visual": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "fit": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "video": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "viewport": {
+          "w": 1440,
+          "h": 900,
+          "dpr": 1.5
+        },
+        "pagePosition": "fixed",
+        "layoutLock": "1153x652",
+        "pageBg": "rgb(21, 21, 23)",
+        "bodyBg": "rgb(21, 21, 23)",
+        "tokenBg": "rgb(21, 21, 23)",
+        "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%)",
+        "videoMaskComposite": "intersect, intersect",
+        "videoFilter": "none",
+        "fitRadius": "0px",
+        "stageAfter": "none",
+        "videoCount": 1,
+        "ambientPresent": false,
+        "videoCountAttr": "7",
+        "videoSrcUrl": "http://127.0.0.1:61071/media/dashboard-01.mp4",
+        "loop": false,
+        "transitionDuration": "0s",
+        "state": "playing",
+        "fallbackPresent": false,
+        "orbCount": 0,
+        "gridPresent": false,
+        "buttons": 0,
+        "scroll": {
+          "w": 1440,
+          "h": 900
+        },
+        "objectFit": "contain",
+        "gaps": {
+          "x": 0,
+          "y": 2
+        }
+      },
+      "steps": {
+        "themeClick": true,
+        "themeDialog": true,
+        "themeBodyBg": "rgb(21, 21, 23)",
+        "openedRow": "clicked",
+        "tabsReady": true,
+        "tabClick": true,
+        "videoMounted": true,
+        "mountMs": 17,
+        "videoPlaying": true,
+        "videoReadyMs": 359,
+        "errors": []
+      },
+      "mountMs": 17,
+      "videoReadyMs": 359,
+      "videoPlaying": true,
+      "featherPx": 16.952,
+      "themeBodyBg": "rgb(21, 21, 23)",
+      "errors": []
+    },
+    "light": {
+      "checks": {
+        "mounted": true,
+        "playing": true,
+        "singleVideo": true,
+        "singleCleanLayer": true,
+        "fourEdgeLinearMask": true,
+        "noRadialOrBlur": true,
+        "pageBgMatchesPanel": true,
+        "darkThemeActuallyDark": true,
+        "lightThemeActuallyLight": true,
+        "noHardEdges": true,
+        "containFit": true,
+        "videoInsideStage": true,
+        "stageInsideViewport": true,
+        "noHorizontalOverflow": true,
+        "zeroButtons": true,
+        "narrowEdgeFeather": true,
+        "fillStage": true,
+        "playlistCountSeven": true,
+        "initialClip01": true,
+        "noLoop": true,
+        "noCssTransition": true
+      },
+      "checksPassed": 21,
+      "checksTotal": 21,
+      "visual": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "fit": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "video": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "viewport": {
+          "w": 1440,
+          "h": 900,
+          "dpr": 1.5
+        },
+        "pagePosition": "fixed",
+        "layoutLock": "1153x652",
+        "pageBg": "rgb(255, 255, 255)",
+        "bodyBg": "rgb(255, 255, 255)",
+        "tokenBg": "rgb(255, 255, 255)",
+        "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%)",
+        "videoMaskComposite": "intersect, intersect",
+        "videoFilter": "none",
+        "fitRadius": "0px",
+        "stageAfter": "none",
+        "videoCount": 1,
+        "ambientPresent": false,
+        "videoCountAttr": "7",
+        "videoSrcUrl": "http://127.0.0.1:61071/media/dashboard-01.mp4",
+        "loop": false,
+        "transitionDuration": "0s",
+        "state": "playing",
+        "fallbackPresent": false,
+        "orbCount": 0,
+        "gridPresent": false,
+        "buttons": 0,
+        "scroll": {
+          "w": 1440,
+          "h": 900
+        },
+        "objectFit": "contain",
+        "gaps": {
+          "x": 0,
+          "y": 2
+        }
+      },
+      "steps": {
+        "themeClick": true,
+        "themeDialog": true,
+        "themeBodyBg": "rgb(255, 255, 255)",
+        "openedRow": "clicked",
+        "tabsReady": true,
+        "tabClick": true,
+        "videoMounted": true,
+        "mountMs": 16,
+        "videoPlaying": true,
+        "videoReadyMs": 183,
+        "errors": []
+      },
+      "mountMs": 16,
+      "videoReadyMs": 183,
+      "videoPlaying": true,
+      "featherPx": 16.952,
+      "themeBodyBg": "rgb(255, 255, 255)",
+      "errors": []
+    },
+    "mobile": {
+      "checks": {
+        "mounted": true,
+        "playing": true,
+        "singleVideo": true,
+        "singleCleanLayer": true,
+        "fourEdgeLinearMask": true,
+        "noRadialOrBlur": true,
+        "pageBgMatchesPanel": true,
+        "darkThemeActuallyDark": true,
+        "lightThemeActuallyLight": true,
+        "noHardEdges": true,
+        "containFit": true,
+        "videoInsideStage": true,
+        "stageInsideViewport": true,
+        "noHorizontalOverflow": true,
+        "zeroButtons": true,
+        "narrowEdgeFeather": true,
+        "fillStage": true,
+        "playlistCountSeven": true,
+        "initialClip01": true,
+        "noLoop": true,
+        "noCssTransition": true
+      },
+      "checksPassed": 21,
+      "checksTotal": 21,
+      "visual": {
+        "page": {
+          "x": 0,
+          "y": 76,
+          "w": 383,
+          "h": 596
+        },
+        "stage": {
+          "x": 0,
+          "y": 76,
+          "w": 383,
+          "h": 596
+        },
+        "fit": {
+          "x": 0,
+          "y": 266,
+          "w": 383,
+          "h": 215
+        },
+        "video": {
+          "x": 0,
+          "y": 266,
+          "w": 383,
+          "h": 215
+        },
+        "viewport": {
+          "w": 390,
+          "h": 844,
+          "dpr": 2
+        },
+        "pagePosition": "fixed",
+        "layoutLock": "383x596",
+        "pageBg": "rgb(255, 255, 255)",
+        "bodyBg": "rgb(255, 255, 255)",
+        "tokenBg": "rgb(255, 255, 255)",
+        "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 10px, rgb(0, 0, 0) calc(100% - 10px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 10px, rgb(0, 0, 0) calc(100% - 10px), rgba(0, 0, 0, 0) 100%)",
+        "videoMaskComposite": "intersect, intersect",
+        "videoFilter": "none",
+        "fitRadius": "0px",
+        "stageAfter": "none",
+        "videoCount": 1,
+        "ambientPresent": false,
+        "videoCountAttr": "7",
+        "videoSrcUrl": "http://127.0.0.1:61071/media/dashboard-01.mp4",
+        "loop": false,
+        "transitionDuration": "0s",
+        "state": "playing",
+        "fallbackPresent": false,
+        "orbCount": 0,
+        "gridPresent": false,
+        "buttons": 0,
+        "scroll": {
+          "w": 390,
+          "h": 844
+        },
+        "objectFit": "contain",
+        "gaps": {
+          "x": 0,
+          "y": 191
+        }
+      },
+      "steps": {
+        "themeClick": false,
+        "themeDialog": false,
+        "themeBodyBg": "rgb(255, 255, 255)",
+        "sidebarToggle": true,
+        "openedRow": "clicked",
+        "tabsReady": true,
+        "tabClick": false,
+        "overflow": "clicked",
+        "overflowClick": true,
+        "videoMounted": true,
+        "mountMs": 2,
+        "videoPlaying": true,
+        "videoReadyMs": 3,
+        "errors": []
+      },
+      "mountMs": 2,
+      "videoReadyMs": 3,
+      "videoPlaying": true,
+      "featherPx": 10,
+      "themeBodyBg": "rgb(255, 255, 255)",
+      "errors": []
+    }
+  },
+  "lightTheme": {
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "singleVideo": true,
+      "singleCleanLayer": true,
+      "fourEdgeLinearMask": true,
+      "noRadialOrBlur": true,
+      "pageBgMatchesPanel": true,
+      "darkThemeActuallyDark": true,
+      "lightThemeActuallyLight": true,
+      "noHardEdges": true,
+      "containFit": true,
+      "videoInsideStage": true,
+      "stageInsideViewport": true,
+      "noHorizontalOverflow": true,
+      "zeroButtons": true,
+      "narrowEdgeFeather": true,
+      "fillStage": true,
+      "playlistCountSeven": true,
+      "initialClip01": true,
+      "noLoop": true,
+      "noCssTransition": true
+    },
+    "checksPassed": 21,
+    "checksTotal": 21,
+    "visual": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "viewport": {
+        "w": 1440,
+        "h": 900,
+        "dpr": 1.5
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "1153x652",
+      "pageBg": "rgb(255, 255, 255)",
+      "bodyBg": "rgb(255, 255, 255)",
+      "tokenBg": "rgb(255, 255, 255)",
+      "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%)",
+      "videoMaskComposite": "intersect, intersect",
+      "videoFilter": "none",
+      "fitRadius": "0px",
+      "stageAfter": "none",
+      "videoCount": 1,
+      "ambientPresent": false,
+      "videoCountAttr": "7",
+      "videoSrcUrl": "http://127.0.0.1:61071/media/dashboard-01.mp4",
+      "loop": false,
+      "transitionDuration": "0s",
+      "state": "playing",
+      "fallbackPresent": false,
+      "orbCount": 0,
+      "gridPresent": false,
+      "buttons": 0,
+      "scroll": {
+        "w": 1440,
+        "h": 900
+      },
+      "objectFit": "contain",
+      "gaps": {
+        "x": 0,
+        "y": 2
+      }
+    },
+    "steps": {
+      "themeClick": true,
+      "themeDialog": true,
+      "themeBodyBg": "rgb(255, 255, 255)",
+      "openedRow": "clicked",
+      "tabsReady": true,
+      "tabClick": true,
+      "videoMounted": true,
+      "mountMs": 16,
+      "videoPlaying": true,
+      "videoReadyMs": 183,
+      "errors": []
+    },
+    "mountMs": 16,
+    "videoReadyMs": 183,
+    "videoPlaying": true,
+    "featherPx": 16.952,
+    "themeBodyBg": "rgb(255, 255, 255)",
+    "errors": []
+  },
+  "darkTheme": {
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "singleVideo": true,
+      "singleCleanLayer": true,
+      "fourEdgeLinearMask": true,
+      "noRadialOrBlur": true,
+      "pageBgMatchesPanel": true,
+      "darkThemeActuallyDark": true,
+      "lightThemeActuallyLight": true,
+      "noHardEdges": true,
+      "containFit": true,
+      "videoInsideStage": true,
+      "stageInsideViewport": true,
+      "noHorizontalOverflow": true,
+      "zeroButtons": true,
+      "narrowEdgeFeather": true,
+      "fillStage": true,
+      "playlistCountSeven": true,
+      "initialClip01": true,
+      "noLoop": true,
+      "noCssTransition": true
+    },
+    "checksPassed": 21,
+    "checksTotal": 21,
+    "visual": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "viewport": {
+        "w": 1440,
+        "h": 900,
+        "dpr": 1.5
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "1153x652",
+      "pageBg": "rgb(21, 21, 23)",
+      "bodyBg": "rgb(21, 21, 23)",
+      "tokenBg": "rgb(21, 21, 23)",
+      "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%)",
+      "videoMaskComposite": "intersect, intersect",
+      "videoFilter": "none",
+      "fitRadius": "0px",
+      "stageAfter": "none",
+      "videoCount": 1,
+      "ambientPresent": false,
+      "videoCountAttr": "7",
+      "videoSrcUrl": "http://127.0.0.1:61071/media/dashboard-01.mp4",
+      "loop": false,
+      "transitionDuration": "0s",
+      "state": "playing",
+      "fallbackPresent": false,
+      "orbCount": 0,
+      "gridPresent": false,
+      "buttons": 0,
+      "scroll": {
+        "w": 1440,
+        "h": 900
+      },
+      "objectFit": "contain",
+      "gaps": {
+        "x": 0,
+        "y": 2
+      }
+    },
+    "steps": {
+      "themeClick": true,
+      "themeDialog": true,
+      "themeBodyBg": "rgb(21, 21, 23)",
+      "openedRow": "clicked",
+      "tabsReady": true,
+      "tabClick": true,
+      "videoMounted": true,
+      "mountMs": 17,
+      "videoPlaying": true,
+      "videoReadyMs": 359,
+      "errors": []
+    },
+    "mountMs": 17,
+    "videoReadyMs": 359,
+    "videoPlaying": true,
+    "featherPx": 16.952,
+    "themeBodyBg": "rgb(21, 21, 23)",
+    "errors": []
+  },
+  "mobile": {
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "singleVideo": true,
+      "singleCleanLayer": true,
+      "fourEdgeLinearMask": true,
+      "noRadialOrBlur": true,
+      "pageBgMatchesPanel": true,
+      "darkThemeActuallyDark": true,
+      "lightThemeActuallyLight": true,
+      "noHardEdges": true,
+      "containFit": true,
+      "videoInsideStage": true,
+      "stageInsideViewport": true,
+      "noHorizontalOverflow": true,
+      "zeroButtons": true,
+      "narrowEdgeFeather": true,
+      "fillStage": true,
+      "playlistCountSeven": true,
+      "initialClip01": true,
+      "noLoop": true,
+      "noCssTransition": true
+    },
+    "checksPassed": 21,
+    "checksTotal": 21,
+    "visual": {
+      "page": {
+        "x": 0,
+        "y": 76,
+        "w": 383,
+        "h": 596
+      },
+      "stage": {
+        "x": 0,
+        "y": 76,
+        "w": 383,
+        "h": 596
+      },
+      "fit": {
+        "x": 0,
+        "y": 266,
+        "w": 383,
+        "h": 215
+      },
+      "video": {
+        "x": 0,
+        "y": 266,
+        "w": 383,
+        "h": 215
+      },
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 2
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "383x596",
+      "pageBg": "rgb(255, 255, 255)",
+      "bodyBg": "rgb(255, 255, 255)",
+      "tokenBg": "rgb(255, 255, 255)",
+      "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 10px, rgb(0, 0, 0) calc(100% - 10px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 10px, rgb(0, 0, 0) calc(100% - 10px), rgba(0, 0, 0, 0) 100%)",
+      "videoMaskComposite": "intersect, intersect",
+      "videoFilter": "none",
+      "fitRadius": "0px",
+      "stageAfter": "none",
+      "videoCount": 1,
+      "ambientPresent": false,
+      "videoCountAttr": "7",
+      "videoSrcUrl": "http://127.0.0.1:61071/media/dashboard-01.mp4",
+      "loop": false,
+      "transitionDuration": "0s",
+      "state": "playing",
+      "fallbackPresent": false,
+      "orbCount": 0,
+      "gridPresent": false,
+      "buttons": 0,
+      "scroll": {
+        "w": 390,
+        "h": 844
+      },
+      "objectFit": "contain",
+      "gaps": {
+        "x": 0,
+        "y": 191
+      }
+    },
+    "steps": {
+      "themeClick": false,
+      "themeDialog": false,
+      "themeBodyBg": "rgb(255, 255, 255)",
+      "sidebarToggle": true,
+      "openedRow": "clicked",
+      "tabsReady": true,
+      "tabClick": false,
+      "overflow": "clicked",
+      "overflowClick": true,
+      "videoMounted": true,
+      "mountMs": 2,
+      "videoPlaying": true,
+      "videoReadyMs": 3,
+      "errors": []
+    },
+    "mountMs": 2,
+    "videoReadyMs": 3,
+    "videoPlaying": true,
+    "featherPx": 10,
+    "themeBodyBg": "rgb(255, 255, 255)",
+    "errors": []
+  },
+  "fallback": {
+    "label": "desktop-fallback",
+    "steps": {
+      "tabsReady": true,
+      "tabClick": true,
+      "mounted": true,
+      "fallback": true,
+      "page": {
+        "pageRect": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "position": "fixed",
+        "layoutLock": "1153x652",
+        "state": "fallback",
+        "src": "none",
+        "status": "视频不可用 · 优雅降级背景",
+        "hasVideo": false,
+        "ambient": false,
+        "orbs": 3,
+        "grid": true,
+        "fallbackPresent": true,
+        "stagePresent": false,
+        "pageBg": "rgb(255, 255, 255)",
+        "bodyBg": "rgb(255, 255, 255)",
+        "buttons": 0
+      },
+      "health": {
+        "version": "0.3.13",
+        "mediaAvailable": false,
+        "mediaCount": 0,
+        "mediaStatus": 404,
+        "apiMediaCount": 0,
+        "apiMediaStatus": 200
+      }
+    },
+    "media": [],
+    "errors": []
+  },
+  "nativeWebView2": {
+    "inspectorChecks": {
+      "initialInspectorVisible": true,
+      "initialCards12": true,
+      "closeBtnSemantics": true,
+      "pinnedChanged": true,
+      "closedHidesInspector": true,
+      "closedShowsReopenCapsule": true,
+      "reopensFullPanel": true,
+      "reopenPreservesPinnedAndDetail": true,
+      "reopenFast": true,
+      "keyboardToggles": true,
+      "stalePrefsStillOpen": true,
+      "reopenDidNotAddDomPermanently": true
+    },
+    "inspectorChecksPassed": 12,
+    "inspectorChecksTotal": 12,
+    "lightChecks": {
+      "lightThemeApplied": true,
+      "lightInspectorVisible": true,
+      "lightCloseCapsule": true,
+      "lightReopenRestores": true,
+      "lightPinnedPreserved": true,
+      "darkRestored": true
+    },
+    "lightChecksPassed": 6,
+    "lightChecksTotal": 6,
+    "errors": []
+  },
+  "realDesktopElectron": {
+    "schema": "scidata-real-desktop-uat/v1",
+    "generatedAt": "2026-12-26T14:06:41.407817Z",
+    "pluginVersion": "0.3.13",
+    "note": "Final 0.3.13 build (66 inspector items) deployed to the real desktop DSH profile C:\\Users\\admin\\.dsh\\profiles\\desktop and launched in DeepSeek Harness.exe (Electron 44.11.5) at 2560x1600 @150%. Screenshots captured with Win32 PrintWindow from the real window handles (main hwnd 1641640, floating window hwnd 855654). Reopen and minimize checks were executed on this final deployment; interactions were sent with direct window mouse messages because an unrelated fullscreen Unreal game window owned the foreground on this desktop (the game was not closed or modified).",
+    "app": {
+      "exe": "D:\\FeverApps\\DeepSeek\\DeepSeek Harness.exe",
+      "electron": "44.11.5",
+      "mainPid": 3844,
+      "mainHwnd": 1641640,
+      "mainWindowPhysical": {
+        "left": 309,
+        "top": 149,
+        "width": 1941,
+        "height": 1243
+      },
+      "dpr": 1.5
+    },
+    "pluginInstalled": {
+      "dir": "C:\\Users\\admin\\.dsh\\profiles\\desktop\\node_modules\\dsh-scidata-plugin",
+      "version": "0.3.13",
+      "clientBytes": 79119,
+      "clientSha256": "d138749228730c45647c489c65d5fefbd83139799cd3694abe0c2996a8916265",
+      "libIndexBytes": 152594,
+      "libIndexSha256": "dbe13060d9aa0d057685543f8d0b51450939b66ce36054e13eb7ec88abef3a32",
+      "mediaFiles": [
+        "dashboard-01.mp4",
+        "dashboard-02.mp4",
+        "dashboard-03.mp4",
+        "dashboard-04.mp4",
+        "dashboard-05.mp4",
+        "dashboard-06.mp4",
+        "dashboard-07.mp4"
+      ]
+    },
+    "serverAfterStart": {
+      "pid": 7796,
+      "port": 57951,
+      "url": "http://127.0.0.1:57951/",
+      "version": "0.3.13",
+      "startedAt": "2026-12-26T13:57:12.267Z",
+      "commandIncludesMediaDir": true
+    },
+    "videoTab": {
+      "clickedTab": "数据面板",
+      "screenshots": [
+        "tmp/uat-0313-real/final-main-initial.png",
+        "tmp/uat-0313-real/final-01-video-page.png"
+      ],
+      "screenshotBytes": 1770579,
+      "viewport": {
+        "physicalWidth": 1941,
+        "physicalHeight": 1243,
+        "dpr": 1.5
+      },
+      "observed": "Real desktop final 0.3.13 video page: new playlist clip (dashboard-01, purple background, blue-haired chibi girl) fills the stage on launch; after that clip ended it switched instantly to a different new clip (dark blue starry scene with blue-haired girl and whale) with the task panel collapsed. Existing 0.3.11/0.3.12 visuals preserved: clear 16:9 full-stage picture, narrow four-edge feather into the dark theme background, no large gap, no hard frame, no grey block/glow, no buttons."
+    },
+    "randomSwitch": {
+      "policy": "onEnded picks a random different clip from the 7-video playlist, instant switch, no fade/transition, loop=false",
+      "screenshots": [
+        {
+          "file": "tmp/uat-0313-real/final-main-initial.png",
+          "bytes": 2526241,
+          "observed": "initial clip dashboard-01 (purple background, blue-haired chibi girl) full-stage"
+        },
+        {
+          "file": "tmp/uat-0313-real/final-01-video-page.png",
+          "bytes": 1770579,
+          "observed": "after the first clip ended: a different clip (dark blue starry scene with blue-haired girl and whale) playing full-stage; same stage rectangle, no fade; captured with the floating window closed"
+        },
+        {
+          "file": "tmp/uat-0313-real/final-06-task-overlay.png",
+          "bytes": 1374459,
+          "observed": "same starry clip with the bottom task panel expanded over it: the task panel overlays the page and the video area keeps its position/size"
+        }
+      ]
+    },
+    "floatingWindow": {
+      "pid": 15688,
+      "hwnd": 855654,
+      "rect": {
+        "x": 380,
+        "y": 164,
+        "width": 1800,
+        "height": 1200
+      },
+      "topmost": true,
+      "collapsed": false,
+      "maximized": false,
+      "hidden": false,
+      "dpr": 1.5,
+      "screen": {
+        "width": 2560,
+        "height": 1600
+      },
+      "firstPaintMs": 788,
+      "navToReadyMs": 782.88,
+      "screenshot": "tmp/uat-0313-real/final-float-initial.png",
+      "screenshotBytes": 691268,
+      "observed": "Real native 1800x1200 floating window on final 0.3.13: header badge v0.3.13, 6 KPI tiles, 12 cards, 2 line charts, treemap/donut/bubble/comparison charts, 66/66 item inspector open on the right with a pinned item, footer Python 1.0.4 / plugin 0.3.13."
+    },
+    "closeAndReopen": {
+      "closeButtonMessageClick": {
+        "resultHidden": true,
+        "windowVisible": false,
+        "stateUpdatedAt": "2026-12-26T14:02:01Z"
+      },
+      "reopenByClickingDataPanelTab": {
+        "clickedTab": "数据面板",
+        "hidden": false,
+        "windowVisible": true,
+        "hwnd": 855654,
+        "stateUpdatedAt": "2026-12-26T14:02:02Z",
+        "screenshot": "tmp/uat-0313-real/final-04-reopened-float.png",
+        "screenshotBytes": 691626,
+        "observed": "Real desktop floating window (hwnd 855654) restored with full 1800x1200 dashboard, v0.3.13, 66/66 inspector items and pinned detail visible; no blank page or stuck state."
+      }
+    },
+    "mainMinimized": {
+      "mainIconic": true,
+      "floatingIconic": false,
+      "floatingWindowVisible": true,
+      "floatingProcessAlive": true,
+      "stateHidden": false,
+      "stateSize": "1800x1200",
+      "screenshot": "tmp/uat-0313-real/final-05-main-minimized-float.png",
+      "screenshotBytes": 710201,
+      "note": "Captured on the final 0.3.13 build immediately after minimizing the real main window in a controlled rapid sequence (mainIconic=True, floatingIconic=False, floatingVisible=True, real float hwnd 855654, PrintWindow 1800x1200, 66/66 inspector items); an unrelated fullscreen game window on this desktop re-minimized background windows a couple of seconds later, so the state was sampled right after the minimize action.",
+      "mainRestoredAfterTest": true
+    },
+    "snapshot": {
+      "hasSeries": true,
+      "interactionItems": 66,
+      "cards": 12,
+      "items": 66
+    }
+  },
+  "assets": [
+    "screenshot-13-floating-window.png",
+    "screenshot-14-floating-light.png",
+    "screenshot-15-dashboard-video.png",
+    "screenshot-16-dashboard-video-light.png",
+    "screenshot-17-dashboard-video-mobile.png",
+    "screenshot-18-dashboard-video-fallback.png",
+    "screenshot-19-inspector-closed.png",
+    "screenshot-20-inspector-reopened.png",
+    "screenshot-21-task-overlay.png"
+  ],
+  "methodology": "Actual real-app and real-browser captures and measurements; checks are programmatic DOM/computed-style asserts. No generated or staged screenshots. Final 0.3.13 build UAT: isolated DSH web desktop video 38/38 (server 0.3.13 pid 19668 port 61071, data-video-count=7, loop=false, transitionDuration 0s, buttons=0; real ended-switch observed dashboard-01.mp4 -> dashboard-06.mp4, switchWaitMs 630, unchanged video rect; /api/media count 7), dark/light 21/21 each and mobile 21/21, media-missing fallback true (state=fallback, orbs=3, grid=true, fallbackPresent=true, buttons=0, mediaCount=0, mediaAvailable=false, 404), native WebView2 inspector 12/12 (66/66 items, 12 cards, DOM 1360), native light 6/6, real desktop final deployment: video tab, 66-item floating window, close->reopen by clicking the 数据面板 tab, main-window-minimized floating survival, and task-panel overlay captures."
+}
