@@ -788,8 +788,8 @@ describe('client.js feedback UI', () => {
   })
 })
 
-describe('client.js video data panel (0.3.9)', () => {
-  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.9\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.9","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
+describe('client.js video data panel (0.3.10)', () => {
+  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.10\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.10","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
 
   async function resetRoot() {
     await React.act(async () => { root?.unmount() })
@@ -874,15 +874,14 @@ describe('client.js video data panel (0.3.9)', () => {
     expect(stage).not.toBeNull()
     expect(fit).not.toBeNull()
     expect(fit?.contains(video)).toBe(true)
-    const ambient = page.querySelector<HTMLVideoElement>('video.dsh-sd-video-ambient')
-    expect(ambient).not.toBeNull()
-    expect(stage?.contains(ambient)).toBe(true)
-    expect(ambient?.src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
-    expect(ambient?.muted).toBe(true)
-    expect(ambient?.loop).toBe(true)
-    expect(ambient?.getAttribute('aria-hidden')).toBe('true')
-    expect(ambient?.hasAttribute('controls')).toBe(false)
-    expect(page.querySelectorAll('video')).toHaveLength(2)
+    expect(page.querySelector('video.dsh-sd-video-ambient')).toBeNull()
+    expect(stage?.querySelectorAll('video')).toHaveLength(1)
+    expect(page.querySelectorAll('video')).toHaveLength(1)
+    // 0.3.10: no animated fallback backdrop behind the real video, so the
+    // feathered edges fade into the flat panel background only.
+    expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
+    expect(page.querySelector('.dsh-sd-video-orb')).toBeNull()
+    expect(page.querySelector('.dsh-sd-video-grid')).toBeNull()
     expect(video.loop).toBe(true)
     expect(video.muted).toBe(true)
     expect(video.autoplay).toBe(true)
@@ -900,6 +899,7 @@ describe('client.js video data panel (0.3.9)', () => {
     expect(page.getAttribute('data-video-src')).toBe('none')
     expect(page.querySelector('video')).toBeNull()
     expect(page.querySelector('.dsh-sd-video-stage')).toBeNull()
+    expect(page.querySelector('.dsh-sd-video-fallback')).not.toBeNull()
     expect(page.querySelectorAll('.dsh-sd-video-orb')).toHaveLength(3)
     expect(page.querySelector('.dsh-sd-video-grid')).not.toBeNull()
   })
@@ -942,7 +942,7 @@ describe('client.js video data panel (0.3.9)', () => {
     React.act(() => { inner.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     await flush()
     expect(execute).toHaveBeenCalledTimes(1)
-    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.9\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
+    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.10\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
     execute.mockResolvedValueOnce({ ok: true, value: { result: { kind: 'success', text: restored } } })
     React.act(() => { dashboard.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     await flush()
@@ -952,8 +952,8 @@ describe('client.js video data panel (0.3.9)', () => {
     tabs.remove()
   })
 
-  it('0.3.9: keeps the clear foreground video when the host reports its loopback URL with ok:false (native window launch not confirmed)', async () => {
-    const timedOut = '✗ SciData 系统浮窗 · open · 插件 0.3.9\n  原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）\n  地址：http://127.0.0.1:4321/\nSCIDATA_FLOATING_RESULT {"ok":false,"supported":true,"version":"0.3.9","running":true,"windowRunning":false,"url":"http://127.0.0.1:4321/","message":"原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）"}'
+  it('0.3.10: keeps the clear foreground video when the host reports its loopback URL with ok:false (native window launch not confirmed)', async () => {
+    const timedOut = '✗ SciData 系统浮窗 · open · 插件 0.3.10\n  原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）\n  地址：http://127.0.0.1:4321/\nSCIDATA_FLOATING_RESULT {"ok":false,"supported":true,"version":"0.3.10","running":true,"windowRunning":false,"url":"http://127.0.0.1:4321/","message":"原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）"}'
     const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'error', text: timedOut } } })
     const mounted = mountDock(execute)
     await resetRoot()
@@ -965,8 +965,8 @@ describe('client.js video data panel (0.3.9)', () => {
     const video = find<HTMLVideoElement>('video.dsh-sd-video')
     expect(video.src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
     expect(page.querySelector('.dsh-sd-video-stage')).not.toBeNull()
-    const ambient = page.querySelector<HTMLVideoElement>('video.dsh-sd-video-ambient')
-    expect(ambient?.src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
+    expect(page.querySelector('video.dsh-sd-video-ambient')).toBeNull()
+    expect(page.querySelectorAll('video')).toHaveLength(1)
     expect(page.querySelectorAll('button, a, input, [role="button"]')).toHaveLength(0)
     React.act(() => { video.dispatchEvent(new Event('playing')) })
     expect(page.getAttribute('data-video-state')).toBe('playing')
@@ -1017,13 +1017,23 @@ describe('client.js video data panel (0.3.9)', () => {
     expect(source).toContain('DashboardVideoView')
     expect(source).toContain('dsh-sd-video-page')
     expect(source).toContain('object-fit: contain')
-    // 0.3.8: same-source heavily blurred ambient covers the whole panel while
-    // the clear contain foreground video uses a radial feather mask to melt
-    // into it; no hard border, dark fit box or inset 1px outline.
-    expect(source).toMatch(/\.dsh-sd-video-ambient \{[^}]*object-fit: cover/)
+    // 0.3.10: single clear video layer; all four edges fade linearly into the
+    // panel background (no blurred ambient copy, vignette overlay, radial
+    // oval mask, hard frame or rounded double box).
+    expect(source).not.toContain('dsh-sd-video-ambient')
+    expect(source).not.toContain('dsh-sd-video-stage::after')
+    expect(source).toMatch(/\.dsh-sd-video-page \{[^}]*background: var\(--dsw-alias-bg-base, Canvas\)/)
     expect(source).toMatch(/\.dsh-sd-video \{[^}]*object-fit: contain/)
-    expect(source).toMatch(/\.dsh-sd-video \{[^}]*-webkit-mask-image: radial-gradient/)
-    expect(source).toMatch(/\.dsh-sd-video \{[^}]*[^-]mask-image: radial-gradient/)
+    expect(source).toMatch(/\.dsh-sd-video \{[^}]*-webkit-mask-image: linear-gradient\(to right, transparent 0, black var\(--dsh-sd-video-feather\)/)
+    expect(source).toMatch(/\.dsh-sd-video \{[^}]*[^-]mask-image: linear-gradient\(to right, transparent 0, black var\(--dsh-sd-video-feather\)/)
+    expect(source).toMatch(/\.dsh-sd-video \{[^}]*linear-gradient\(to bottom, transparent 0, black var\(--dsh-sd-video-feather\)/)
+    expect(source).toMatch(/\.dsh-sd-video \{[^}]*mask-composite: intersect/)
+    expect(source).toMatch(/\.dsh-sd-video \{[^}]*mask-repeat: no-repeat/)
+    expect(source).toContain('--dsh-sd-video-feather: clamp(20px, 6.5cqmin, 64px)')
+    expect(source).not.toMatch(/\.dsh-sd-video \{[^}]*mask-image: radial-gradient/)
+    expect(source).not.toMatch(/\.dsh-sd-video-stage::after/)
+    expect(source).not.toContain('color-mix(in srgb, black 88%')
+    expect(source).toMatch(/\.dsh-sd-video-fit \{[^}]*border-radius: 0/)
     expect(source).toMatch(/\.dsh-sd-video-fit \{[^}]*background: transparent/)
     expect(source).toMatch(/\.dsh-sd-video-fit \{[^}]*box-shadow: none/)
     expect(source).toMatch(/\.dsh-sd-video-stage \{[^}]*background: transparent/)
@@ -1031,16 +1041,17 @@ describe('client.js video data panel (0.3.9)', () => {
     expect(source).not.toMatch(/\.dsh-sd-video-fit \{[^}]*0 0 0 1px/)
     expect(source).toContain('dsh-sd-video-stage')
     expect(source).toContain('dsh-sd-video-fit')
-    expect(source).toContain('dsh-sd-video-ambient')
-    expect(source).toContain('border-radius: clamp(24px')
-    expect(source).toContain('filter: blur(52px)')
+    // 0.3.10: fallback backdrop only renders when videoSrc is missing.
+    expect(source).toContain("videoSrc ? null : h('div', { className: 'dsh-sd-video-fallback'")
+    expect(source).not.toContain('dsh-sd-video-ambient')
+    expect(source).not.toContain('filter: blur(52px) saturate(')
     expect(source).not.toContain('backdrop-filter: blur')
     expect(source).toContain('@supports not (width: 1cqw)')
     expect(source).toContain('position = \'fixed\'')
     expect(source).toContain('ResizeObserver')
     expect(source).toContain("page.style.minHeight = '0px'")
     expect(source).toContain('data-layout-lock')
-    // 0.3.9: paint the clear video whenever the loopback URL exists, even if
+    // 0.3.10: paint the clear video whenever the loopback URL exists, even if
     // the host reported ok:false (native window launch timed out / not confirmed).
     expect(source).toContain('if (status.url)')
     expect(source).not.toContain('if (ok && status.url)')
