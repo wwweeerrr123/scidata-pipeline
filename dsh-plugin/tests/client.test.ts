@@ -788,8 +788,8 @@ describe('client.js feedback UI', () => {
   })
 })
 
-describe('client.js video data panel (0.3.12)', () => {
-  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.12\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.12","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
+describe('client.js video data panel (0.3.13)', () => {
+  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.13\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.13","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
 
   async function resetRoot() {
     await React.act(async () => { root?.unmount() })
@@ -868,7 +868,7 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(page.getAttribute('role')).toBe('region')
     expect(page.getAttribute('aria-label')).toContain('数据面板')
     const video = find<HTMLVideoElement>('video.dsh-sd-video')
-    expect(video.src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
+    expect(video.src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
     const stage = page.querySelector('.dsh-sd-video-stage')
     const fit = page.querySelector('.dsh-sd-video-fit')
     expect(stage).not.toBeNull()
@@ -877,12 +877,12 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(page.querySelector('video.dsh-sd-video-ambient')).toBeNull()
     expect(stage?.querySelectorAll('video')).toHaveLength(1)
     expect(page.querySelectorAll('video')).toHaveLength(1)
-    // 0.3.12: no animated fallback backdrop behind the real video, so the
+    // 0.3.13: no animated fallback backdrop behind the real video, so the
     // feathered edges fade into the flat panel background only.
     expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
     expect(page.querySelector('.dsh-sd-video-orb')).toBeNull()
     expect(page.querySelector('.dsh-sd-video-grid')).toBeNull()
-    expect(video.loop).toBe(true)
+    expect(video.loop).toBe(false)
     expect(video.muted).toBe(true)
     expect(video.autoplay).toBe(true)
     expect(video.controls).toBe(false)
@@ -890,11 +890,17 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(video.getAttribute('playsinline')).not.toBeNull()
     expect(video.getAttribute('preload')).toBe('auto')
     expect(video.getAttribute('tabindex')).toBe('-1')
+    expect(page.getAttribute('data-video-count')).toBe('7')
     expect(page.querySelectorAll('button, a, input, [role="button"]')).toHaveLength(0)
     React.act(() => { video.dispatchEvent(new Event('playing')) })
     expect(page.getAttribute('data-video-state')).toBe('playing')
     expect(page.getAttribute('data-video-status')).toBe('视频已就绪')
-    React.act(() => { video.dispatchEvent(new Event('error')) })
+    // 0.3.13: a failed clip is skipped for the next playable clip; only when
+    // every bundled clip fails does the page degrade to the CSS fallback.
+    for (let index = 0; index < 7; index += 1) {
+      const current = find<HTMLVideoElement>('video.dsh-sd-video')
+      React.act(() => { current.dispatchEvent(new Event('error')) })
+    }
     expect(page.getAttribute('data-video-state')).toBe('fallback')
     expect(page.getAttribute('data-video-src')).toBe('none')
     expect(page.querySelector('video')).toBeNull()
@@ -902,6 +908,75 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(page.querySelector('.dsh-sd-video-fallback')).not.toBeNull()
     expect(page.querySelectorAll('.dsh-sd-video-orb')).toHaveLength(3)
     expect(page.querySelector('.dsh-sd-video-grid')).not.toBeNull()
+  })
+
+  it('0.3.13: switches instantly to a random different clip when the current clip ends (no loop, no fade)', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
+    const mounted = mountDock(execute)
+    await resetRoot()
+    renderVideoView(mounted)
+    await flush()
+    const page = find('.dsh-sd-video-page')
+    const first = find<HTMLVideoElement>('video.dsh-sd-video')
+    const firstSrc = first.src
+    expect(firstSrc).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
+    expect(first.loop).toBe(false)
+    const random = vi.spyOn(Math, 'random')
+    random.mockReturnValueOnce(0.99).mockReturnValueOnce(0.4)
+    const load = vi.fn()
+    const play = vi.fn(() => Promise.resolve())
+    Object.defineProperty(first, 'load', { configurable: true, value: load })
+    Object.defineProperty(first, 'play', { configurable: true, value: play })
+    React.act(() => { first.dispatchEvent(new Event('ended')) })
+    await flush(5)
+    const second = find<HTMLVideoElement>('video.dsh-sd-video')
+    const secondSrc = second.src
+    expect(secondSrc).not.toBe(firstSrc)
+    expect(secondSrc).toMatch(/^http:\/\/127\.0\.0\.1:4321\/media\/dashboard-0[2-7]\.mp4$/)
+    expect(page.getAttribute('data-video-src')).toBe('ready')
+    expect(page.getAttribute('data-video-count')).toBe('7')
+    expect(load).toHaveBeenCalled()
+    expect(play).toHaveBeenCalled()
+    React.act(() => { second.dispatchEvent(new Event('ended')) })
+    await flush(5)
+    const thirdSrc = find<HTMLVideoElement>('video.dsh-sd-video').src
+    expect(thirdSrc).not.toBe(secondSrc)
+    expect(thirdSrc).toMatch(/^http:\/\/127\.0\.0\.1:4321\/media\/dashboard-0[1-7]\.mp4$/)
+    expect(page.querySelectorAll('video')).toHaveLength(1)
+    expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
+    React.act(() => { find<HTMLVideoElement>('video.dsh-sd-video').dispatchEvent(new Event('playing')) })
+    expect(page.getAttribute('data-video-state')).toBe('playing')
+    random.mockRestore()
+    // No CSS fade/transition is attached to the video layer: switches are instant.
+    expect(readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')).not.toMatch(/\.dsh-sd-video \{[^}]*transition:/)
+  })
+
+  it('0.3.13: refreshes the authoritative playlist from /api/media when available', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
+    const list = ['dashboard-03.mp4', 'dashboard-05.mp4', 'dashboard-07.mp4']
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, count: list.length, media: list.map((name) => ({ name, url: `/media/${name}` })) }),
+    }))
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch
+    ;(globalThis as { fetch?: unknown }).fetch = fetchMock
+    try {
+      const mounted = mountDock(execute)
+      await resetRoot()
+      renderVideoView(mounted)
+      await flush(30)
+      expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:4321/api/media', expect.any(Object))
+      const page = find('.dsh-sd-video-page')
+      expect(page.getAttribute('data-video-count')).toBe('3')
+      const video = find<HTMLVideoElement>('video.dsh-sd-video')
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+      React.act(() => { video.dispatchEvent(new Event('ended')) })
+      await flush(5)
+      expect(find<HTMLVideoElement>('video.dsh-sd-video').src).toBe('http://127.0.0.1:4321/media/dashboard-03.mp4')
+      random.mockRestore()
+    } finally {
+      ;(globalThis as { fetch?: unknown }).fetch = originalFetch
+    }
   })
 
   it('degrades gracefully to the animated CSS backdrop when the command fails and retries on the next tab click', async () => {
@@ -925,7 +1000,7 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(execute).toHaveBeenCalledTimes(2)
     expect(find('.dsh-sd-video-page').getAttribute('data-video-state')).toBe('loading')
     expect(find('.dsh-sd-video-page').getAttribute('data-video-src')).toBe('ready')
-    expect(find<HTMLVideoElement>('video.dsh-sd-video').src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
+    expect(find<HTMLVideoElement>('video.dsh-sd-video').src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
     tabs.remove()
   })
 
@@ -942,7 +1017,7 @@ describe('client.js video data panel (0.3.12)', () => {
     React.act(() => { inner.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     await flush()
     expect(execute).toHaveBeenCalledTimes(1)
-    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.12\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
+    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.13\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
     execute.mockResolvedValueOnce({ ok: true, value: { result: { kind: 'success', text: restored } } })
     React.act(() => { dashboard.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     await flush()
@@ -952,8 +1027,8 @@ describe('client.js video data panel (0.3.12)', () => {
     tabs.remove()
   })
 
-  it('0.3.12: keeps the clear foreground video when the host reports its loopback URL with ok:false (native window launch not confirmed)', async () => {
-    const timedOut = '✗ SciData 系统浮窗 · open · 插件 0.3.12\n  原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）\n  地址：http://127.0.0.1:4321/\nSCIDATA_FLOATING_RESULT {"ok":false,"supported":true,"version":"0.3.12","running":true,"windowRunning":false,"url":"http://127.0.0.1:4321/","message":"原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）"}'
+  it('0.3.13: keeps the clear foreground video when the host reports its loopback URL with ok:false (native window launch not confirmed)', async () => {
+    const timedOut = '✗ SciData 系统浮窗 · open · 插件 0.3.13\n  原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）\n  地址：http://127.0.0.1:4321/\nSCIDATA_FLOATING_RESULT {"ok":false,"supported":true,"version":"0.3.13","running":true,"windowRunning":false,"url":"http://127.0.0.1:4321/","message":"原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）"}'
     const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'error', text: timedOut } } })
     const mounted = mountDock(execute)
     await resetRoot()
@@ -963,7 +1038,7 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(page.getAttribute('data-video-state')).toBe('loading')
     expect(page.getAttribute('data-video-src')).toBe('ready')
     const video = find<HTMLVideoElement>('video.dsh-sd-video')
-    expect(video.src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
+    expect(video.src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
     expect(page.querySelector('.dsh-sd-video-stage')).not.toBeNull()
     expect(page.querySelector('video.dsh-sd-video-ambient')).toBeNull()
     expect(page.querySelectorAll('video')).toHaveLength(1)
@@ -1017,7 +1092,7 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(source).toContain('DashboardVideoView')
     expect(source).toContain('dsh-sd-video-page')
     expect(source).toContain('object-fit: contain')
-    // 0.3.12: single clear video layer; all four edges fade linearly into the
+    // 0.3.13: single clear video layer; all four edges fade linearly into the
     // panel background (no blurred ambient copy, vignette overlay, radial
     // oval mask, hard frame or rounded double box).
     expect(source).not.toContain('dsh-sd-video-ambient')
@@ -1029,13 +1104,13 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(source).toMatch(/\.dsh-sd-video \{[^}]*linear-gradient\(to bottom, transparent 0, black var\(--dsh-sd-video-feather\)/)
     expect(source).toMatch(/\.dsh-sd-video \{[^}]*mask-composite: intersect/)
     expect(source).toMatch(/\.dsh-sd-video \{[^}]*mask-repeat: no-repeat/)
-    // 0.3.12: the edge feather is narrowed to the outermost rim only so the
+    // 0.3.13: the edge feather is narrowed to the outermost rim only so the
     // clear video stays full and natural with no wide halo.
     expect(source).toMatch(/\.dsh-sd-video-fit \{[^}]*--dsh-sd-video-feather: 18px/)
     expect(source).toContain('--dsh-sd-video-feather: clamp(10px, 2.6cqmin, 24px)')
     expect(source).not.toContain('clamp(20px, 6.5cqmin, 64px)')
     expect(source).not.toContain('--dsh-sd-video-feather: 42px')
-    // 0.3.12: remove the 90%/5% inset budget so the 16:9 fit box fills the
+    // 0.3.13: remove the 90%/5% inset budget so the 16:9 fit box fills the
     // entire stage (100cqw / 100cqh, aspect-ratio 16/9) and the clear picture
     // reaches the panel edges with only the outer feather fading out. The
     // no-container-query fallback also fills 100% instead of 90%.
@@ -1059,7 +1134,7 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(source).not.toMatch(/\.dsh-sd-video-fit \{[^}]*0 0 0 1px/)
     expect(source).toContain('dsh-sd-video-stage')
     expect(source).toContain('dsh-sd-video-fit')
-    // 0.3.12: fallback backdrop only renders when videoSrc is missing.
+    // 0.3.13: fallback backdrop only renders when videoSrc is missing.
     expect(source).toContain("videoSrc ? null : h('div', { className: 'dsh-sd-video-fallback'")
     expect(source).not.toContain('dsh-sd-video-ambient')
     expect(source).not.toContain('filter: blur(52px) saturate(')
@@ -1069,12 +1144,19 @@ describe('client.js video data panel (0.3.12)', () => {
     expect(source).toContain('ResizeObserver')
     expect(source).toContain("page.style.minHeight = '0px'")
     expect(source).toContain('data-layout-lock')
-    // 0.3.12: paint the clear video whenever the loopback URL exists, even if
+    // 0.3.13: paint the clear video whenever the loopback URL exists, even if
     // the host reported ok:false (native window launch timed out / not confirmed).
     expect(source).toContain('if (status.url)')
     expect(source).not.toContain('if (ok && status.url)')
     expect(source).toContain('/scidata-floating open')
-    expect(source).toContain('media/dashboard.mp4')
+    // 0.3.13: multi-clip playlist (static bundled list + /api/media refresh,
+    // random switch on ended, loop removed).
+    expect(source).toContain('dashboard-01.mp4')
+    expect(source).toContain('dashboard-07.mp4')
+    expect(source).toContain('api/media')
+    expect(source).toContain('onEnded: handleEnded')
+    expect(source).not.toMatch(/loop:\s*true/)
+    expect(source).toContain("'data-video-count'")
     expect(source).toContain('data-conversation-tabs')
     expect(source).toContain('--dsw-alias-bg-layer-1')
     expect(source).toContain('--dsw-alias-label-primary')

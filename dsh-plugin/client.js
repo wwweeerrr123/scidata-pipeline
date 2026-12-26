@@ -458,11 +458,75 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       }
     }
 
-    function dashboardVideoSource(baseUrl) {
+    function dashboardVideoSource(baseUrl, fileName) {
       if (!baseUrl) return ''
-      try { return new URL('media/dashboard.mp4', baseUrl).href } catch (error) {
-        return String(baseUrl).replace(/\/*$/, '/') + 'media/dashboard.mp4'
+      const name = fileName || 'dashboard-01.mp4'
+      try { return new URL('media/' + name, baseUrl).href } catch (error) {
+        return String(baseUrl).replace(/\/*$/, '/') + 'media/' + name
       }
+    }
+
+    // 0.3.13: bundled multi-clip playlist. The server also exposes the
+    // authoritative list at /api/media (CORS-enabled); if that fetch is blocked
+    // or unavailable the static bundled names still let every clip play and
+    // switch on end. The legacy /media/dashboard.mp4 alias is kept server-side
+    // for older clients.
+    const DASHBOARD_VIDEO_FILES = [
+      'dashboard-01.mp4',
+      'dashboard-02.mp4',
+      'dashboard-03.mp4',
+      'dashboard-04.mp4',
+      'dashboard-05.mp4',
+      'dashboard-06.mp4',
+      'dashboard-07.mp4',
+    ]
+
+    function dashboardVideoPlaylist(baseUrl) {
+      const out = []
+      for (const file of DASHBOARD_VIDEO_FILES) {
+        const url = dashboardVideoSource(baseUrl, file)
+        if (url && out.indexOf(url) < 0) out.push(url)
+      }
+      return out
+    }
+
+    function dashboardMediaListUrl(baseUrl) {
+      if (!baseUrl) return ''
+      try { return new URL('api/media', baseUrl).href } catch (error) {
+        return String(baseUrl).replace(/\/*$/, '/') + 'api/media'
+      }
+    }
+
+    function parseDashboardMediaList(payload, baseUrl) {
+      if (!payload || typeof payload !== 'object' || !Array.isArray(payload.media)) return []
+      let baseOrigin = ''
+      try { baseOrigin = new URL(baseUrl).origin } catch (error) { baseOrigin = '' }
+      const out = []
+      for (const item of payload.media) {
+        const raw = typeof item === 'string' ? item : (item && typeof item.url === 'string' ? item.url : '')
+        if (!raw) continue
+        let resolved = ''
+        let parsed = null
+        try { resolved = new URL(raw, baseUrl).href; parsed = new URL(resolved) } catch (error) { continue }
+        if (baseOrigin && parsed.origin !== baseOrigin) continue
+        if (parsed.pathname.indexOf('/media/') !== 0 || !/\.mp4$/i.test(parsed.pathname)) continue
+        if (out.indexOf(resolved) < 0) out.push(resolved)
+      }
+      return out
+    }
+
+    // Pick a random clip that is not the current one and not in the failed set.
+    // With only one candidate left, returns '' so the caller can replay it.
+    function pickDashboardNextVideo(playlist, current, blocked) {
+      const pool = []
+      for (const url of playlist || []) {
+        if (url === current) continue
+        if (blocked && typeof blocked.has === 'function' && blocked.has(url)) continue
+        if (pool.indexOf(url) < 0) pool.push(url)
+      }
+      if (pool.length === 0) return ''
+      const index = Math.floor(Math.random() * pool.length)
+      return pool[Math.min(pool.length - 1, Math.max(0, index))]
     }
 
     function DashboardVideoView(props) {
@@ -471,6 +535,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       const openFloating = typeof props.openFloating === 'function' ? props.openFloating : null
       const [videoSrc, setVideoSrc] = useState('')
       const [videoState, setVideoState] = useState('loading')
+      const [playlistCount, setPlaylistCount] = useState(0)
       const pageRef = useRef(null)
       const videoRef = useRef(null)
       const mountedRef = useRef(false)
@@ -479,10 +544,29 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       const lastOpenAtRef = useRef(0)
       const sessionRef = useRef(sessionId)
       const openRef = useRef(openFloating)
+      const playlistRef = useRef([])
+      const baseUrlRef = useRef('')
+      const mediaSeqRef = useRef(0)
+      const failedRef = useRef(new Set())
+      const currentSrcRef = useRef('')
+      const loadedSrcRef = useRef('')
       useEffect(() => {
         sessionRef.current = sessionId
         openRef.current = openFloating
       }, [sessionId, openFloating])
+      useEffect(() => {
+        currentSrcRef.current = videoSrc
+      }, [videoSrc])
+
+      const enterFallback = useCallback(() => {
+        mediaSeqRef.current += 1
+        baseUrlRef.current = ''
+        playlistRef.current = []
+        failedRef.current = new Set()
+        setPlaylistCount(0)
+        setVideoSrc('')
+        setVideoState('fallback')
+      }, [])
 
       const requestOpen = useCallback((reason) => {
         const open = openRef.current
@@ -506,22 +590,51 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
           // the host still reports its server URL, and the window can be
           // restored on the next tab click without blanking this page.
           if (status.url) {
-            const next = dashboardVideoSource(status.url)
-            setVideoSrc((prev) => (prev === next ? prev : next))
-            setVideoState('loading')
+            const base = status.url
+            const baseChanged = baseUrlRef.current !== base
+            const staticPlaylist = dashboardVideoPlaylist(base)
+            const first = staticPlaylist[0] || dashboardVideoSource(base)
+            if (baseChanged || !currentSrcRef.current) {
+              baseUrlRef.current = base
+              failedRef.current = new Set()
+              playlistRef.current = staticPlaylist.length ? staticPlaylist : [first]
+              setPlaylistCount(staticPlaylist.length || 1)
+              setVideoSrc(first)
+              setVideoState('loading')
+            }
+            // Refresh the authoritative playlist from the loopback server. If
+            // this fetch is blocked (CSP/offline), the static bundled list above
+            // still drives multi-clip playback and random switching.
+            const mediaSeq = ++mediaSeqRef.current
+            if (typeof fetch === 'function') {
+              try {
+                const init = { cache: 'no-store' }
+                if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') init.signal = AbortSignal.timeout(2500)
+                Promise.resolve()
+                  .then(() => fetch(dashboardMediaListUrl(base), init))
+                  .then((resp) => (resp && resp.ok && typeof resp.json === 'function') ? resp.json() : null)
+                  .then((payload) => {
+                    if (!mountedRef.current || mediaSeq !== mediaSeqRef.current) return
+                    const urls = parseDashboardMediaList(payload, base)
+                    if (urls.length > 0) {
+                      playlistRef.current = urls
+                      setPlaylistCount(urls.length)
+                    }
+                  })
+                  .catch(() => {})
+              } catch (error) { /* fetch blocked; static playlist remains */ }
+            }
           } else {
-            setVideoSrc('')
-            setVideoState('fallback')
+            enterFallback()
           }
           lastOpenAtRef.current = (typeof Date !== 'undefined' && Date.now) ? Date.now() : 0
         }).catch(() => {
           if (!mountedRef.current || seq !== seqRef.current) return
-          setVideoSrc('')
-          setVideoState('fallback')
+          enterFallback()
         }).then(() => {
           inFlightRef.current = false
         })
-      }, [])
+      }, [enterFallback])
 
       // Opening the tab mounts this view: start/restore the system floating window.
       useEffect(() => {
@@ -531,6 +644,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
         return () => {
           mountedRef.current = false
           seqRef.current += 1
+          mediaSeqRef.current += 1
           inFlightRef.current = false
         }
       }, [requestOpen, sessionId])
@@ -608,6 +722,27 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
         }
       }, [])
 
+      // 0.3.13: when videoSrc changes after the initial mount (ended → random next
+// clip, or an error → next playable clip), reload and start the new source
+// immediately. No CSS fade/transition is applied, so the swap is instant.
+      useEffect(() => {
+        const video = videoRef.current
+        if (!video || !videoSrc) {
+          loadedSrcRef.current = ''
+          return
+        }
+        const previous = loadedSrcRef.current
+        loadedSrcRef.current = videoSrc
+        if (previous === '' || previous === videoSrc) return
+        try {
+          if (typeof video.load === 'function') video.load()
+          if (typeof video.play === 'function') {
+            const played = video.play()
+            if (played && typeof played.catch === 'function') played.catch(() => {})
+          }
+        } catch (error) { /* media API unavailable */ }
+      }, [videoSrc])
+
       // Lightweight playback lifecycle: pause decoding while the DSH window or
       // tab is hidden; resume only when visible again.
       useEffect(() => {
@@ -629,10 +764,44 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       }, [videoSrc])
 
       const handlePlaying = useCallback(() => { setVideoState('playing') }, [])
+      const handleEnded = useCallback(() => {
+        const video = videoRef.current
+        const current = currentSrcRef.current
+        const failed = failedRef.current
+        const alive = (playlistRef.current || []).filter((url) => !failed.has(url))
+        if (alive.length === 0) {
+          enterFallback()
+          return
+        }
+        const next = pickDashboardNextVideo(alive, current, null)
+        if (!next) {
+          // Single surviving clip: restart it from the beginning.
+          try {
+            if (video) {
+              video.currentTime = 0
+              if (typeof video.play === 'function') {
+                const played = video.play()
+                if (played && typeof played.catch === 'function') played.catch(() => {})
+              }
+            }
+          } catch (error) { /* media API unavailable */ }
+          return
+        }
+        setVideoSrc(next)
+        setVideoState('loading')
+      }, [enterFallback])
       const handleError = useCallback(() => {
-        setVideoSrc('')
-        setVideoState('fallback')
-      }, [])
+        const current = currentSrcRef.current
+        const failed = failedRef.current
+        if (current) failed.add(current)
+        const next = pickDashboardNextVideo(playlistRef.current || [], current, failed)
+        if (next) {
+          setVideoSrc(next)
+          setVideoState('loading')
+          return
+        }
+        enterFallback()
+      }, [enterFallback])
       const handleContextMenu = useCallback((event) => {
         if (event && typeof event.preventDefault === 'function') event.preventDefault()
       }, [])
@@ -645,6 +814,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
         'aria-label': t('dashboardVideoLabel') || t('dashboardEntry'),
         'data-video-state': videoState,
         'data-video-src': videoSrc ? 'ready' : 'none',
+        'data-video-count': String(videoSrc ? (playlistCount || 1) : 0),
         'data-video-status': stateText,
       },
         ensureStyles(),
@@ -665,7 +835,6 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
               className: 'dsh-sd-video',
               src: videoSrc,
               autoPlay: true,
-              loop: true,
               muted: true,
               playsInline: true,
               preload: 'auto',
@@ -674,6 +843,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
               tabIndex: -1,
               'aria-hidden': 'true',
               onPlaying: handlePlaying,
+              onEnded: handleEnded,
               onError: handleError,
               onContextMenu: handleContextMenu,
             })

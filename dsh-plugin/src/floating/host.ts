@@ -33,7 +33,7 @@ const SERVER_STATE_FILE = 'server.json'
 const SEED_FILE = 'snapshot.json'
 const WINDOW_STATE_FILE = 'window-state.json'
 const SHOW_REQUEST_FILE = 'show.request'
-const MEDIA_FILE = joinPath('floating', 'media', 'dashboard-loop.mp4')
+const MEDIA_DIR = joinPath('floating', 'media')
 const WINDOW_EXE = 'SciDataFloatingWindow.exe'
 const WINDOW_SOURCE = joinPath('floating', 'window', 'SciDataFloatingWindow.cs')
 const WINDOW_MANIFEST = joinPath('floating', 'window', 'app.manifest')
@@ -197,7 +197,7 @@ export interface FloatingPaths {
   readonly seedFile: string
   readonly windowState: string
   readonly showRequest: string
-  readonly mediaFile: string
+  readonly mediaDir: string
   readonly windowExe: string
   readonly windowLog: string
   readonly webviewData: string
@@ -215,7 +215,7 @@ export function floatingPaths(options: Pick<FloatingHostOptions, 'env' | 'plugin
     seedFile: joinPath(stateDir, SEED_FILE),
     windowState: joinPath(stateDir, WINDOW_STATE_FILE),
     showRequest: joinPath(stateDir, SHOW_REQUEST_FILE),
-    mediaFile: joinPath(pluginRoot, MEDIA_FILE),
+    mediaDir: joinPath(pluginRoot, MEDIA_DIR),
     windowExe: joinPath(stateDir, 'bin', WINDOW_EXE),
     windowLog: joinPath(stateDir, 'window.log'),
     webviewData: joinPath(stateDir, 'webview2'),
@@ -398,7 +398,7 @@ export async function ensureFloatingServer(
     '--project-root', ctx.projectRoot,
     '--port', '0',
     '--assets-dir', dirName(paths.serverScript),
-    '--media', paths.mediaFile,
+    '--media-dir', paths.mediaDir,
   ]
   if (seed) args.push('--seed', paths.seedFile)
   const child = await doSpawn(ctx, process.execPath, args, {

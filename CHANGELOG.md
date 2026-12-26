@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.13（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
+
+- **版本说明**：用户原话要求升到 0.3.12，但 npm 0.3.12 已被上一轮占用，按「若已占用则顺延」实际发布 0.3.13。
+- **只改「数据面板」视频素材与多视频随机切换**：删除 `floating/media/dashboard-loop.mp4`，替换为 7 段新视频 `dashboard-01..07.mp4`（合计 72,215,143 B，H.264 High 1920×1080、无音轨、faststart）；`<video>` 去掉 `loop`，`onEnded` 从存活列表随机选一段不同于当前的视频瞬时切换（无淡入淡出/转场、单 `<video>`），`onError` 跳过失败片段，全部不可用回退 0.3.5 纯 CSS 降级背景；服务端新增 `/api/media`、白名单 `/media/<name>.mp4`（Range/HEAD/CORS/防目录穿越）、旧 `/media/dashboard.mp4` 别名指向首段，`/api/health` 增加 `mediaCount/mediaAvailable`；`host.ts` 改传 `--media-dir`。0.3.11/0.3.12 的清晰画面、满幅 16:9 适配盒、四边窄羽化、主题底色、无大空隙/脏边/光斑/硬框/按钮、0.3.7 任务面板几何锁及浮窗/详情/只读原则全部保留。
+- **真机与 UAT（最终 66 项构建）**：隔离 DSH Web 0.3.13 视频 38/38（mountMs 45 / videoReadyMs 1137，初始 dashboard-01、count=7、loop=false、transition=0s、fit 280,78 1153×649、羽化 16.952px；真实播完自动随机切换 01→06，switchWaitMs 630ms、矩形不变、无过渡）；深色/浅色/移动端各 21/21；任务面板展开四矩形不变；媒体 404 fallback（3 orbs+grid，mediaCount=0）；原生 WebView2 详情 12/12（66 项、DOM 1360）、浅色 6/6。真实桌面 DeepSeek Harness（主窗 PID 3844/hwnd 1641640 1941×1243@150%）启动后 server PID 7796/port 57951（version 0.3.13、--media-dir）+ 原生窗 PID 15688/hwnd 855654/1800×1200；真实视频页显示新首段并随后自动切到另一新片段；真实点 × 隐藏后再次点击「数据面板」标签同 hwnd 恢复；主窗最小化瞬间浮窗保持可见非最小化；任务面板展开叠加视频区位置尺寸不变。
+- **真实对比与验证**：交互基准 `bench/interaction-0.3.13.json`（最终 66 项）冷导航中位 39→60 ms（浮窗 UI/JS 未改；审计项 60→66 使 DOM 1298→1340（CDP）/1360（原生），同机全屏游戏高负载下 7 轮样本 294/74/62/53/52/60/52 ms，最小化后台窗口后复测，负向如实记录）、12 卡/66 项/6 KPI/charts 不变、筛选 1.4 / 固定 3.2 / 搜索 0.4 / 排序 1.1 / 主题 0.1 / 离线基准 1.7 / 键盘 13.2 / 恢复详情 7.5 / refresh 10.8 ms、0 错误；加载 A/B 15 进程 `bench/results-load-0.3.13.json`：import 55.69→57.14 ms、create 4.34→4.40 ms、堆增量 3,239,792→3,247,624 B、RSS 7,999,488→8,802,304 B；`bench/package-stats-0.3.13.json` 46 文件约 80.4 MB（7 mp4 72,215,143 B、PNG 7,741,467 B，无新增依赖仍仅 `yaml@2.9.1`）；TS 257/257、Python 96/96、三套 tsc、`audit --check` 21/21、`sync-dashboard --check` 通过；Python 核心 1.0.4、demo 输出不变（填充 1、截断异常 1、样本数 30）。合并 main 后立即发布 npm 0.3.13 并同步 awesome-dsh-plugin 条目。
+
 ### DSH Plugin 0.3.12（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
 
 - **只修「数据面板」视频留白：16:9 适配盒从 90% 改为满幅铺满面板主区域**：0.3.11 的 `.dsh-sd-video-fit` 仍是 `width: min(90cqw, 160cqh); height: min(90cqh, 50.625cqw)`、回退 `inset: 5%; width: 90%; height: 90%`，在 1440×900 舞台 `280,76 1153×652` 中视频仅 `338,110 1038×584`（左右各约 58px、上下各约 34px 空白），真实桌面 1941×1243 窗口里像小框悬在中间。0.3.12 改为 `width: min(100cqw, 177.778cqh); height: min(100cqh, 56.25cqw); max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9`，回退 `inset: 0; width: 100%; height: 100%`；保持 `object-fit: contain`、单层 `<video>`、两条 `linear-gradient` + `mask-composite: intersect`、羽化 18px/clamp(10px, 2.6cqmin, 24px)、主题 token 背景、无 ambient/暗角/光斑/硬框/圆角/按钮、仅视频缺失时 fallback 与 0.3.7 task-panel layout-lock。其余功能代码未动。
