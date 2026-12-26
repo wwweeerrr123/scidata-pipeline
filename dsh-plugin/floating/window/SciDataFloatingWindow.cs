@@ -65,12 +65,34 @@ namespace SciDataFloating
 
     internal static class Program
     {
+        // 0.3.9: the single-instance mutex is scoped to this profile's state
+        // file (for example the desktop profile vs. an isolated web profile)
+        // instead of a session-wide constant. A second DSH profile or a stray
+        // test window can no longer make this window exit silently and leave
+        // the DSH 「数据面板」 tab stuck on the blurred CSS fallback.
+        private static string InstanceKey(string statePath)
+        {
+            string normalized = (statePath ?? "").Trim().Replace('/', '\\').ToLowerInvariant();
+            if (normalized.Length == 0) return "default";
+            uint hash = 2166136261u;
+            unchecked
+            {
+                for (int i = 0; i < normalized.Length; i++)
+                {
+                    hash ^= normalized[i];
+                    hash *= 16777619u;
+                }
+            }
+            return hash.ToString("x8");
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
             LaunchArgs parsed = LaunchArgs.Parse(args);
             bool createdNew;
-            using (Mutex mutex = new Mutex(true, "Local\\SciDataFloatingWindowHost_SingleInstance", out createdNew))
+            string mutexName = "Local\\SciDataFloatingWindowHost_" + InstanceKey(parsed.StatePath);
+            using (Mutex mutex = new Mutex(true, mutexName, out createdNew))
             {
                 if (!createdNew)
                 {

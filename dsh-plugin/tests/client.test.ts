@@ -788,8 +788,8 @@ describe('client.js feedback UI', () => {
   })
 })
 
-describe('client.js video data panel (0.3.8)', () => {
-  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.8\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.8","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
+describe('client.js video data panel (0.3.9)', () => {
+  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.9\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.9","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
 
   async function resetRoot() {
     await React.act(async () => { root?.unmount() })
@@ -942,7 +942,7 @@ describe('client.js video data panel (0.3.8)', () => {
     React.act(() => { inner.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     await flush()
     expect(execute).toHaveBeenCalledTimes(1)
-    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.8\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
+    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.9\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
     execute.mockResolvedValueOnce({ ok: true, value: { result: { kind: 'success', text: restored } } })
     React.act(() => { dashboard.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     await flush()
@@ -950,6 +950,27 @@ describe('client.js video data panel (0.3.8)', () => {
     expect(execute).toHaveBeenLastCalledWith('session-7', '/scidata-floating open', [])
     expect(find('.dsh-sd-video-page').getAttribute('data-video-src')).toBe('ready')
     tabs.remove()
+  })
+
+  it('0.3.9: keeps the clear foreground video when the host reports its loopback URL with ok:false (native window launch not confirmed)', async () => {
+    const timedOut = '✗ SciData 系统浮窗 · open · 插件 0.3.9\n  原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）\n  地址：http://127.0.0.1:4321/\nSCIDATA_FLOATING_RESULT {"ok":false,"supported":true,"version":"0.3.9","running":true,"windowRunning":false,"url":"http://127.0.0.1:4321/","message":"原生窗口进程已启动，但尚未回报窗口状态（请查看 window.log）"}'
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'error', text: timedOut } } })
+    const mounted = mountDock(execute)
+    await resetRoot()
+    renderVideoView(mounted)
+    await flush()
+    const page = find('.dsh-sd-video-page')
+    expect(page.getAttribute('data-video-state')).toBe('loading')
+    expect(page.getAttribute('data-video-src')).toBe('ready')
+    const video = find<HTMLVideoElement>('video.dsh-sd-video')
+    expect(video.src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
+    expect(page.querySelector('.dsh-sd-video-stage')).not.toBeNull()
+    const ambient = page.querySelector<HTMLVideoElement>('video.dsh-sd-video-ambient')
+    expect(ambient?.src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
+    expect(page.querySelectorAll('button, a, input, [role="button"]')).toHaveLength(0)
+    React.act(() => { video.dispatchEvent(new Event('playing')) })
+    expect(page.getAttribute('data-video-state')).toBe('playing')
+    expect(page.getAttribute('data-video-status')).toBe('视频已就绪')
   })
 
   it('pauses decoding while the page is hidden and resumes when visible again', async () => {
@@ -1019,6 +1040,10 @@ describe('client.js video data panel (0.3.8)', () => {
     expect(source).toContain('ResizeObserver')
     expect(source).toContain("page.style.minHeight = '0px'")
     expect(source).toContain('data-layout-lock')
+    // 0.3.9: paint the clear video whenever the loopback URL exists, even if
+    // the host reported ok:false (native window launch timed out / not confirmed).
+    expect(source).toContain('if (status.url)')
+    expect(source).not.toContain('if (ok && status.url)')
     expect(source).toContain('/scidata-floating open')
     expect(source).toContain('media/dashboard.mp4')
     expect(source).toContain('data-conversation-tabs')

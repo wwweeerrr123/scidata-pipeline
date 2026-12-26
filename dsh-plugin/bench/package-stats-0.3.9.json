@@ -1,0 +1,61 @@
+{
+ "tarball": "dsh-scidata-plugin-0.3.9.tgz",
+ "tarball_bytes": 10678680,
+ "files": 40,
+ "uncompressed_bytes": 11968852,
+ "largest": [
+  {
+   "path": "package/floating/media/dashboard-loop.mp4",
+   "bytes": 2764407
+  },
+  {
+   "path": "package/assets/screenshot-15-dashboard-video.png",
+   "bytes": 1136999
+  },
+  {
+   "path": "package/assets/screenshot-21-task-overlay.png",
+   "bytes": 735366
+  },
+  {
+   "path": "package/assets/screenshot-16-dashboard-video-light.png",
+   "bytes": 713080
+  },
+  {
+   "path": "package/floating/sdk/Microsoft.Web.WebView2.Core.dll",
+   "bytes": 713072
+  },
+  {
+   "path": "package/assets/screenshot-14-floating-light.png",
+   "bytes": 710973
+  },
+  {
+   "path": "package/assets/screenshot-20-inspector-reopened.png",
+   "bytes": 705138
+  },
+  {
+   "path": "package/assets/screenshot-13-floating-window.png",
+   "bytes": 700611
+  },
+  {
+   "path": "package/assets/screenshot-19-inspector-closed.png",
+   "bytes": 643829
+  },
+  {
+   "path": "package/assets/screenshot-18-dashboard-video-fallback.png",
+   "bytes": 586086
+  },
+  {
+   "path": "package/assets/screenshot-17-dashboard-video-mobile.png",
+   "bytes": 520010
+  },
+  {
+   "path": "package/assets/screenshot-7-feedback-receipt.png",
+   "bytes": 244850
+  }
+ ],
+ "png_bytes": 7505663,
+ "js_bytes": 346237,
+ "lib_bytes": 273898,
+ "client_bytes": 72339,
+ "docs_bytes": 291158
+}
