@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.12（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
+
+- **只修「数据面板」视频留白：16:9 适配盒从 90% 改为满幅铺满面板主区域**：0.3.11 的 `.dsh-sd-video-fit` 仍是 `width: min(90cqw, 160cqh); height: min(90cqh, 50.625cqw)`、回退 `inset: 5%; width: 90%; height: 90%`，在 1440×900 舞台 `280,76 1153×652` 中视频仅 `338,110 1038×584`（左右各约 58px、上下各约 34px 空白），真实桌面 1941×1243 窗口里像小框悬在中间。0.3.12 改为 `width: min(100cqw, 177.778cqh); height: min(100cqh, 56.25cqw); max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9`，回退 `inset: 0; width: 100%; height: 100%`；保持 `object-fit: contain`、单层 `<video>`、两条 `linear-gradient` + `mask-composite: intersect`、羽化 18px/clamp(10px, 2.6cqmin, 24px)、主题 token 背景、无 ambient/暗角/光斑/硬框/圆角/按钮、仅视频缺失时 fallback 与 0.3.7 task-panel layout-lock。其余功能代码未动。
+- **真机与 UAT**：隔离 DSH Web 视频 UAT 桌面 **26/26**（`mountMs=67`/`videoReadyMs=226`，stage `280,76 1153×652`，fit/video `280,78 1153×649`，左右 0px、上下各 2px、宽 100% / 高 99.54%、羽化 16.952px），深色 17/17（`rgb(21,21,23)`）、浅色 17/17、移动端 17/17（fit `0,266 383×215`、左右 0px、羽化 10px），任务面板展开 viewArea 652→512 而视频四矩形不变并叠加命中任务面板；媒体 404 → fallback（3 orbs+grid、无 video/stage、无按钮）；真实桌面 DeepSeek Harness（Electron 44.11.5，主窗 PID 31852/hwnd 3736928 1941×1243@150%）点「数据面板」→ 0.3.12 服务 PID 17220/port 58613 + 原生窗 PID 29588/1800×1200@150%；真实截图满幅清晰视频、左右无大空隙；浮窗 v0.3.12 6 KPI/12 卡/60 项详情固定、snapshot 含完整 sample series；最小化主窗浮窗仍可见存活；WebView2 详情浏览器 12/12、浅色 6/6。
+- **真实对比与验证**：浮窗交互 7 轮中位 44→39 ms、DOM 1298 不变、12 卡/60 项/6 KPI/charts 不变、筛选 0.8 / 固定 2.4 / 搜索 0.4 / 排序 0.6 / 主题 0.1 / 键盘 8.7 / 恢复详情 3.5 / refresh 7.9 ms、0 错误；加载 A/B 15 进程中位（0.3.11 最终包 vs 0.3.12 包）import 49.30→48.92 ms、create 3.41→3.29 ms、堆增量 3,247,616→3,242,744 B、RSS 6,070,272→6,090,752 B；包体 40 文件约 11.33 MB（精确字节见 `dsh-plugin/bench/package-stats-0.3.12.json`，PNG 8,151,532 B，无新增依赖）；TS 255/255、Python 96/96、三套 tsc、`audit --check` 15/15、`sync-dashboard --check` 通过。只读审计、不自动改数；Python 核心 1.0.4、旧入口/旧 tag/demo 输出（填充缺失 1、截断异常 1、样本数 30）不变。合并 main 后立即发布 npm 0.3.12 并同步 awesome-dsh-plugin 条目。
+
 ### DSH Plugin 0.3.11（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
 
 - **只收窄「数据面板」视频边缘羽化范围**：0.3.10 的单层清晰 16:9 视频 + 四边 linear-gradient 渐隐方向正确，但羽化宽度 `42px` / `clamp(20px, 6.5cqmin, 64px)`（1440×900 实测 42.38px、移动端 24.895px）过宽，形成黑/白/灰晕边并挤小清晰画面。0.3.11 仅将 `--dsh-sd-video-feather` 改为 `18px` / `clamp(10px, 2.6cqmin, 24px)`（实测 16.952px / 移动端 10px）；其余视频 CSS/逻辑（主题 token 背景、单层 `<video>`、两条 linear-gradient + `mask-composite:intersect`、无 ambient/暗角/光斑/硬框/按钮、仅视频缺失时 fallback、0.3.7 layout-lock）与全部浮窗/详情功能均未动。

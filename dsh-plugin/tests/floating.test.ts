@@ -298,11 +298,11 @@ describe('floating host helpers', () => {
     expect(host.parseFloatingCommand('bogus')).toBeNull()
   })
 
-  it('only reuses a detached server whose reported version matches the current plugin (0.3.11 stale-server guard)', () => {
-    expect(serverVersionMatches('0.3.11', '0.3.11')).toBe(true)
-    expect(serverVersionMatches('0.3.8', '0.3.11')).toBe(false)
-    expect(serverVersionMatches('0.3.6', '0.3.11')).toBe(false)
-    expect(serverVersionMatches(undefined, '0.3.11')).toBe(false)
+  it('only reuses a detached server whose reported version matches the current plugin (0.3.12 stale-server guard)', () => {
+    expect(serverVersionMatches('0.3.12', '0.3.12')).toBe(true)
+    expect(serverVersionMatches('0.3.8', '0.3.12')).toBe(false)
+    expect(serverVersionMatches('0.3.6', '0.3.12')).toBe(false)
+    expect(serverVersionMatches(undefined, '0.3.12')).toBe(false)
     const source = readFileSync(join(resolvePluginRoot(), 'src/floating/host.ts'), 'utf8')
     expect(source).toContain('stopStaleFloatingRuntime')
     expect(source).toContain('/api/shutdown')
@@ -353,7 +353,7 @@ describe('floating host helpers', () => {
     expect(cs).toContain('RestoreFromHidden')
     expect(cs).toContain('--showflag')
     expect(cs).toContain('ShowBalloonTip')
-    // 0.3.11: the single-instance mutex is keyed by the profile's state path,
+    // 0.3.12: the single-instance mutex is keyed by the profile's state path,
     // not a session-wide constant that a second DSH profile / stray test
     // window could hold while the DSH video tab degrades to the blurred fallback.
     expect(cs).toContain('InstanceKey(parsed.StatePath)')

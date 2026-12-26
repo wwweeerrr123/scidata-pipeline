@@ -228,10 +228,10 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     .dsh-sd-video-orb.is-c { width: 44vmin; height: 44vmin; left: 34%; bottom: -12%; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 46%, transparent); animation-delay: -11s; }
     .dsh-sd-video-grid { position: absolute; inset: 0; opacity: .5; background-image: linear-gradient(color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent) 1px, transparent 1px); background-size: 46px 46px; -webkit-mask-image: radial-gradient(72% 72% at 50% 48%, Canvas, transparent); mask-image: radial-gradient(72% 72% at 50% 48%, Canvas, transparent); }
     .dsh-sd-video-stage { position: relative; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; isolation: isolate; container-type: size; border-radius: 0; background: transparent; box-shadow: none; }
-    .dsh-sd-video-fit { position: absolute; left: 50%; top: 50%; z-index: 1; transform: translate(-50%, -50%); width: min(90cqw, 160cqh); height: min(90cqh, 50.625cqw); max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: 0; overflow: visible; background: transparent; box-shadow: none; --dsh-sd-video-feather: 18px; }
+    .dsh-sd-video-fit { position: absolute; left: 50%; top: 50%; z-index: 1; transform: translate(-50%, -50%); width: min(100cqw, 177.778cqh); height: min(100cqh, 56.25cqw); max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: 0; overflow: visible; background: transparent; box-shadow: none; --dsh-sd-video-feather: 18px; }
     .dsh-sd-video { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; object-position: 50% 50%; pointer-events: none; user-select: none; background: transparent; -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--dsh-sd-video-feather), black calc(100% - var(--dsh-sd-video-feather)), transparent 100%), linear-gradient(to bottom, transparent 0, black var(--dsh-sd-video-feather), black calc(100% - var(--dsh-sd-video-feather)), transparent 100%); -webkit-mask-composite: source-in; -webkit-mask-repeat: no-repeat; mask-image: linear-gradient(to right, transparent 0, black var(--dsh-sd-video-feather), black calc(100% - var(--dsh-sd-video-feather)), transparent 100%), linear-gradient(to bottom, transparent 0, black var(--dsh-sd-video-feather), black calc(100% - var(--dsh-sd-video-feather)), transparent 100%); mask-composite: intersect; mask-repeat: no-repeat; }
     @supports (width: 1cqw) { .dsh-sd-video-fit { --dsh-sd-video-feather: clamp(10px, 2.6cqmin, 24px); } }
-    @supports not (width: 1cqw) { .dsh-sd-video-fit { inset: 5%; margin: auto; transform: none; width: 90%; height: 90%; } }
+    @supports not (width: 1cqw) { .dsh-sd-video-fit { inset: 0; margin: auto; transform: none; width: 100%; height: 100%; } }
     @keyframes dsh-sd-orb { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(5%, -4%, 0) scale(1.1); } }
     @media (prefers-reduced-motion: reduce) { .dsh-sd-video-orb { animation: none; } }
     `;
@@ -406,7 +406,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       return undefined;
     }
 
-    // ---------------- 0.3.5/0.3.11 immersive video tab + floating window bridge ----------------
+    // ---------------- 0.3.5/0.3.12 immersive video tab + floating window bridge ----------------
     //
     // The DSH 「数据面板」 tab is an auto-playing, looping, muted video page
     // with no buttons. Since 0.3.10 the video is one clean layer: the clear
@@ -416,7 +416,9 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // frame); the layout stays locked when the bottom task panel overlays it.
     // 0.3.11 narrows that edge feather to the outermost rim only (18px default,
     // clamp(10px, 2.6cqmin, 24px)) so the clear picture stays full and natural
-    // with no wide black/white/grey halo.
+    // with no wide black/white/grey halo. 0.3.12 removes the old 90%/5% inset
+    // budget so the 16:9 fit box fills the whole stage (100cqw / 100cqh) and
+    // only the outer feather blends into the flat panel background.
     // 0.3.9: the clear foreground video stays on screen whenever the loopback
     // server reports its URL, even if the native window launch timed out or
     // reported ok:false (for example another profile's window held the old

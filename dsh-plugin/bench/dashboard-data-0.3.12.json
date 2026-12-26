@@ -1,0 +1,800 @@
+{
+  "pluginVersion": "0.3.12",
+  "pythonVersion": "1.0.4",
+  "generatedAt": "2026-12-26T09:20:04Z",
+  "mode": "read-only",
+  "live": {
+    "schema": "scidata-audit/v1",
+    "readonly": true,
+    "available": true,
+    "generatedAt": "2026-12-24T05:54:23Z",
+    "tool": "scidata-pipeline",
+    "version": "1.0.4",
+    "rows": 30,
+    "cleaning": {
+      "rowsIn": 30,
+      "rowsOut": 30,
+      "rowsDropped": 0,
+      "missingCells": 1,
+      "missingRate": 0.033333,
+      "retainedRatio": 1,
+      "filled": 1,
+      "clipped": 1,
+      "fillStrategy": "median",
+      "outlierMethod": "iqr",
+      "fill": {
+        "cost_ms": 0,
+        "value": 1
+      },
+      "clip": {
+        "cost_ms": {
+          "clipped": 0,
+          "low": 107.875,
+          "high": 134.875,
+          "method": "iqr"
+        },
+        "value": {
+          "clipped": 1,
+          "low": 96.875,
+          "high": 104.475,
+          "method": "iqr"
+        }
+      }
+    },
+    "columns": [
+      {
+        "name": "cost_ms",
+        "type": "numeric",
+        "count": 30,
+        "missingRatio": 0,
+        "psi": 0,
+        "ks": 0,
+        "js": 0,
+        "status": "ok",
+        "reasons": [],
+        "filled": 0,
+        "clipped": 0
+      },
+      {
+        "name": "sim_id",
+        "type": "categorical",
+        "count": 30,
+        "missingRatio": 0,
+        "psi": 0,
+        "ks": null,
+        "js": 0,
+        "status": "ok",
+        "reasons": [],
+        "filled": 0,
+        "clipped": 0
+      },
+      {
+        "name": "step",
+        "type": "numeric",
+        "count": 30,
+        "missingRatio": 0,
+        "psi": 0,
+        "ks": 0,
+        "js": 0,
+        "status": "ok",
+        "reasons": [],
+        "filled": 0,
+        "clipped": 0
+      },
+      {
+        "name": "value",
+        "type": "numeric",
+        "count": 29,
+        "missingRatio": 0.033333,
+        "psi": 0,
+        "ks": 0,
+        "js": 0,
+        "status": "ok",
+        "reasons": [],
+        "filled": 1,
+        "clipped": 1
+      }
+    ],
+    "gates": {
+      "schema": "OK",
+      "quality": "OK",
+      "drift": "OK",
+      "overall": "PASS"
+    },
+    "drift": {
+      "checked": 4,
+      "passed": 4,
+      "warned": 0,
+      "failed": 0,
+      "maxPsi": 0
+    },
+    "fingerprint": "sha256:7b69cf341dcd919f67d946832a4693c22a3317abd3fd7a4031f2dc6e5e8e1d6c",
+    "input": {
+      "name": "sample_raw.csv",
+      "sha256": "b1e33c350cdb8f0ab4c2ff2189782773e2b395b30e6166a6db4692a7f57dfa9d",
+      "bytes": 491
+    },
+    "contract": {
+      "sha256": "sha256:a893e59c54a789a0402af7f3b01fbd1cfe4ff560606165d9b4df2662693b6406"
+    },
+    "runtime": {
+      "python": "3.12.14",
+      "pandas": "2.3.3",
+      "platform": "Windows-11-10.0.26200-SP0"
+    },
+    "git": {
+      "commit": "fc2be357a499f4dc3417cbf13374dc4be2413f88",
+      "dirty": true
+    },
+    "summary": {
+      "samples": 30,
+      "primaryMetric": "value",
+      "mean": 100.6625,
+      "std": 1.5768,
+      "metrics": {
+        "cost_ms": {
+          "count": 30,
+          "mean": 121.3667,
+          "std": 4.5447,
+          "min": 113,
+          "max": 131
+        },
+        "value": {
+          "count": 30,
+          "mean": 100.6625,
+          "std": 1.5768,
+          "min": 97.6,
+          "max": 104.475
+        }
+      },
+      "groups": {
+        "idColumns": [
+          "sim_id",
+          "step"
+        ],
+        "unique": {
+          "unique_sim_id": 10
+        }
+      },
+      "cost": {
+        "count": 30,
+        "mean": 121.3667,
+        "p50": 121,
+        "max": 131,
+        "total": 3641
+      }
+    },
+    "sourceNote": "scidata_pipeline audit → bench/quality/demo-audit.json（只读快照；0.3.5 起由独立回环服务按需读取/刷新，运行时可由 /scidata-audit 刷新）"
+  },
+  "series": {
+    "source": "examples/sample_raw.csv",
+    "sha256": "b1e33c350cdb8f0ab4c2ff2189782773e2b395b30e6166a6db4692a7f57dfa9d",
+    "bytes": 491,
+    "columns": [
+      "sim_id",
+      "step",
+      "value",
+      "cost_ms"
+    ],
+    "rows": [
+      [
+        "S01",
+        1,
+        101.2,
+        118
+      ],
+      [
+        "S01",
+        2,
+        99.8,
+        121
+      ],
+      [
+        "S01",
+        3,
+        100.5,
+        119
+      ],
+      [
+        "S02",
+        1,
+        98.4,
+        124
+      ],
+      [
+        "S02",
+        2,
+        102.1,
+        117
+      ],
+      [
+        "S02",
+        3,
+        null,
+        120
+      ],
+      [
+        "S03",
+        1,
+        100.9,
+        116
+      ],
+      [
+        "S03",
+        2,
+        101.7,
+        123
+      ],
+      [
+        "S03",
+        3,
+        99.3,
+        125
+      ],
+      [
+        "S04",
+        1,
+        97.6,
+        128
+      ],
+      [
+        "S04",
+        2,
+        103.4,
+        114
+      ],
+      [
+        "S04",
+        3,
+        100.1,
+        122
+      ],
+      [
+        "S05",
+        1,
+        9999,
+        131
+      ],
+      [
+        "S05",
+        2,
+        99.9,
+        126
+      ],
+      [
+        "S05",
+        3,
+        101.4,
+        119
+      ],
+      [
+        "S06",
+        1,
+        100.3,
+        115
+      ],
+      [
+        "S06",
+        2,
+        98.8,
+        127
+      ],
+      [
+        "S06",
+        3,
+        102.6,
+        121
+      ],
+      [
+        "S07",
+        1,
+        99.5,
+        118
+      ],
+      [
+        "S07",
+        2,
+        100.7,
+        124
+      ],
+      [
+        "S07",
+        3,
+        101.1,
+        120
+      ],
+      [
+        "S08",
+        1,
+        102.9,
+        113
+      ],
+      [
+        "S08",
+        2,
+        99.1,
+        129
+      ],
+      [
+        "S08",
+        3,
+        100.8,
+        122
+      ],
+      [
+        "S09",
+        1,
+        98.2,
+        126
+      ],
+      [
+        "S09",
+        2,
+        101.9,
+        118
+      ],
+      [
+        "S09",
+        3,
+        100,
+        123
+      ],
+      [
+        "S10",
+        1,
+        99.7,
+        120
+      ],
+      [
+        "S10",
+        2,
+        102.3,
+        117
+      ],
+      [
+        "S10",
+        3,
+        100.6,
+        125
+      ]
+    ],
+    "rowsCount": 30,
+    "missingIndex": 5,
+    "outlierIndex": 12,
+    "note": "只读输入样本逐行原始值：缺失保留 null，异常保留原值；截断阈值来自实时审计快照，不在前端改数。"
+  },
+  "benchmark": {
+    "kind": "synthetic-offline",
+    "overall": 0.858489,
+    "title": "离线合成基准评测 · Benchmark（注入错误 · synthetic/offline）",
+    "disclaimer": "注入错误 · synthetic/offline · 离线合成基准，不代表实时数据被自动修改",
+    "kpis": [
+      {
+        "key": "missing",
+        "label": "缺失修复准确率",
+        "sub": "Missing accuracy",
+        "value": 0.581301,
+        "display": "58.1%",
+        "hint": "1σ 容差 · MAE 4.84"
+      },
+      {
+        "key": "outlier",
+        "label": "异常检测 F1",
+        "sub": "Outlier F1",
+        "value": 0.938053,
+        "display": "0.938",
+        "hint": "P 1.000 · R 0.883"
+      },
+      {
+        "key": "drift",
+        "label": "漂移检测 F1",
+        "sub": "Drift F1",
+        "value": 1,
+        "display": "100%",
+        "hint": "5 / 10 列漂移 · FPR 0%"
+      },
+      {
+        "key": "consistency",
+        "label": "插件 / CLI 一致率",
+        "sub": "Consistency",
+        "value": 1,
+        "display": "5 / 5",
+        "hint": "核心 5/5 · 基准 9/9"
+      }
+    ],
+    "quality": {
+      "overall": 0.858489,
+      "missing": {
+        "accuracy": 0.581301,
+        "mae": 4.83597,
+        "rmse": 5.658954,
+        "completeness": 1,
+        "injectedCells": 246,
+        "injectedRows": 239,
+        "rows": 1200
+      },
+      "outlier": {
+        "accuracy": 0.994167,
+        "f1": 0.938053,
+        "precision": 1,
+        "recall": 0.883333,
+        "repairAccuracy": 0.683333,
+        "repairMae": 25.58065,
+        "repairRmse": 26.296162,
+        "injectedOutliers": 60,
+        "clipped": 53
+      },
+      "drift": {
+        "accuracy": 1,
+        "f1": 1,
+        "precision": 1,
+        "recall": 1,
+        "fpr": 0,
+        "meanPsiDrifted": 0.792604,
+        "meanPsiStable": 0,
+        "drifted": 5,
+        "checked": 10
+      },
+      "rows": [
+        {
+          "id": "Q1",
+          "scenario": "缺失注入 · Missing",
+          "injected": "246 格 / 239 行",
+          "accuracy": 0.581301,
+          "f1": null,
+          "error": "MAE 4.84 · RMSE 5.66",
+          "consistency": "5 / 5"
+        },
+        {
+          "id": "Q2",
+          "scenario": "异常注入 · Outlier",
+          "injected": "60 点",
+          "accuracy": 0.994167,
+          "f1": 0.938053,
+          "error": "MAE 25.58 · RMSE 26.30",
+          "consistency": "5 / 5"
+        },
+        {
+          "id": "Q3",
+          "scenario": "分布漂移 · Drift",
+          "injected": "5 / 10 列",
+          "accuracy": 1,
+          "f1": 1,
+          "error": "FPR 0.0% · PSI 0.79",
+          "consistency": "5 / 5"
+        },
+        {
+          "id": "Q4",
+          "scenario": "Schema 门禁 · Gates",
+          "injected": "缺列 / 新列 / 规则",
+          "accuracy": 1,
+          "f1": null,
+          "error": "缺列拒绝 · 新列告警",
+          "consistency": "3 / 3"
+        }
+      ]
+    },
+    "drift": {
+      "columns": [
+        {
+          "name": "x0",
+          "type": "numeric",
+          "psi": 2.525995,
+          "ks": 0.613333,
+          "status": "fail",
+          "drifted": true,
+          "reasons": [
+            "PSI 2.5260 >= 0.25",
+            "KS 0.6133 >= 0.25",
+            "JS 0.3629 >= 0.15"
+          ]
+        },
+        {
+          "name": "x1",
+          "type": "numeric",
+          "psi": 0.406606,
+          "ks": 0.151667,
+          "status": "fail",
+          "drifted": true,
+          "reasons": [
+            "PSI 0.4066 >= 0.25"
+          ]
+        },
+        {
+          "name": "x2",
+          "type": "numeric",
+          "psi": 0.217461,
+          "ks": 0.201667,
+          "status": "warn",
+          "drifted": true,
+          "reasons": []
+        },
+        {
+          "name": "x3",
+          "type": "numeric",
+          "psi": 0.020355,
+          "ks": 0.048291,
+          "status": "fail",
+          "drifted": true,
+          "reasons": [
+            "缺失率上升 0.2200 >= 0.1"
+          ]
+        },
+        {
+          "name": "x4",
+          "type": "numeric",
+          "psi": 0,
+          "ks": 0.000833,
+          "status": "ok",
+          "drifted": false,
+          "reasons": []
+        },
+        {
+          "name": "x5",
+          "type": "numeric",
+          "psi": 0,
+          "ks": 0.000833,
+          "status": "ok",
+          "drifted": false,
+          "reasons": []
+        },
+        {
+          "name": "x6",
+          "type": "numeric",
+          "psi": 0,
+          "ks": 0.000833,
+          "status": "ok",
+          "drifted": false,
+          "reasons": []
+        },
+        {
+          "name": "x7",
+          "type": "numeric",
+          "psi": 0,
+          "ks": 0.000833,
+          "status": "ok",
+          "drifted": false,
+          "reasons": []
+        },
+        {
+          "name": "cat0",
+          "type": "categorical",
+          "psi": 5.372519,
+          "ks": 0,
+          "status": "fail",
+          "drifted": true,
+          "reasons": [
+            "PSI 5.3725 >= 0.25",
+            "JS 0.2379 >= 0.15",
+            "未见类别比例 0.4000 >= 0.2"
+          ]
+        },
+        {
+          "name": "cat1",
+          "type": "categorical",
+          "psi": 0,
+          "ks": 0,
+          "status": "ok",
+          "drifted": false,
+          "reasons": []
+        }
+      ],
+      "drifted": 5,
+      "checked": 10,
+      "schemaOk": true
+    }
+  },
+  "performance": {
+    "benchmarkConsistency": {
+      "matched": 9,
+      "total": 9
+    },
+    "qualityConsistency": {
+      "matched": 5,
+      "total": 5
+    },
+    "coreCli": {
+      "matched": 5,
+      "total": 5
+    },
+    "latency": {
+      "pluginWarmMean": 986.42,
+      "pluginColdMean": 1509.8,
+      "baselineMean": 964.84,
+      "overheadMs": 21.58,
+      "overheadPct": 2.24
+    },
+    "load": {
+      "importMs": 48.92,
+      "createMs": 3.29,
+      "heapImportMB": 3.093,
+      "rssImportMB": 5.809
+    },
+    "loadPrevious": {
+      "version": "0.3.11",
+      "importMs": 49.3,
+      "heapImportMB": 3.097,
+      "rssImportMB": 5.789
+    },
+    "size": {
+      "tarballBytes": 11331584,
+      "previousTarballBytes": 11073818,
+      "previousVersion": "0.3.11",
+      "libBytes": 273995,
+      "clientBytes": 71919,
+      "files": 40,
+      "dependencies": 1,
+      "screenshotsBytes": 8151040
+    },
+    "interaction": {
+      "environment": "Chrome headless CDP (--headless=new)",
+      "runs": 7,
+      "before": {
+        "version": "0.3.11",
+        "surface": "native-webview2-and-loopback",
+        "openMs": 44,
+        "domNodes": 1298,
+        "filterSwitchMs": 1.1,
+        "dragMoveMs": 0,
+        "resizeMoveMs": 0
+      },
+      "after": {
+        "version": "0.3.12",
+        "surface": "native-webview2-and-loopback",
+        "kind": "floating-system-window",
+        "openMs": 39,
+        "domNodes": 1298,
+        "cards": 12,
+        "items": 60,
+        "filterSwitchMs": 0.8,
+        "pinMs": 2.4,
+        "searchMs": 0.4,
+        "sortMs": 0.6,
+        "themeMs": 0.1,
+        "benchToggleMs": 1.4,
+        "keyboardMs": 8.7,
+        "refreshRoundtripMs": 7.9,
+        "dragMoveMs": 0,
+        "resizeMoveMs": 0
+      },
+      "methodology": {
+        "openMs": "cold navigation → 12 cards painted (HTTP cache cleared; 5 ms polling via CDP)",
+        "domNodes": "document.querySelectorAll(\"*\").length right after first paint",
+        "interactions": "in-page performance.now() around a real DOM click/input/keydown (median of 7 repeats)",
+        "refreshRoundtripMs": "POST /api/refresh on the loopback server (read-only audit recompute)",
+        "note": "0.3.12 real UAT against the live 0.3.12 loopback server; plus real native WebView2 inspector close/reopen (see video-0.3.12.json). Nothing synthesized."
+      }
+    },
+    "floating": {
+      "firstPaintMs": 2253,
+      "navToReadyMs": 2251.63,
+      "exeBytes": 27136,
+      "sdkBytes": 947280,
+      "serverBytes": 41236,
+      "appJsBytes": 79931,
+      "appCssBytes": 65229,
+      "windowWorkingSetMB": 46.9,
+      "serverWorkingSetMB": 54.2,
+      "webview2Processes": 6,
+      "webview2WorkingSetMB": 454.2,
+      "singleInstance": true,
+      "topmostStyle": true,
+      "dpr": 1.5
+    }
+  },
+  "audit": {
+    "checked": 15,
+    "total": 15,
+    "algorithm": "sha256",
+    "generatedAt": "2026-12-26T09:30:00.847Z",
+    "note": "哈希在本地由 scripts/audit.mjs 核对；同一输入 + 配置 + 版本可复现同一运行指纹。审计只读，不修改数据。",
+    "files": [
+      {
+        "path": "bench/quality/demo-audit.json",
+        "label": "只读实时审计快照 demo-audit.json（scidata_pipeline audit）",
+        "sha256": "7d54e9db82a89285cfbddce75e203e5edd3ae2469c3cad006e542b66bc25bcdc",
+        "bytes": 3181,
+        "verified": true
+      },
+      {
+        "path": "bench/quality/demo-summary.json",
+        "label": "demo 运行 summary 产物 1.0.4",
+        "sha256": "35d5f3076b3b8e95813e4890b25b2ee0ed349ae60bffe0b466b2bd1d79ef7994",
+        "bytes": 4261,
+        "verified": true
+      },
+      {
+        "path": "bench/quality/results-0.3.0.json",
+        "label": "离线合成质量基准原始结果（0.3.0 冻结）",
+        "sha256": "e7ecf97889374f06ed24f1b34f820a82c33db1103068124cfd09efe6d9aef9d4",
+        "bytes": 11212,
+        "verified": true
+      },
+      {
+        "path": "bench/quality/contract-demo.yaml",
+        "label": "Profile 契约 contract-demo.yaml",
+        "sha256": "a893e59c54a789a0402af7f3b01fbd1cfe4ff560606165d9b4df2662693b6406",
+        "bytes": 4546,
+        "verified": true
+      },
+      {
+        "path": "bench/quality/validation-demo.json",
+        "label": "validate --baseline 校验输出",
+        "sha256": "a284d5e5e04225fd50ba9d021751487cb88016aee9f44684a4bc244b35fc1301",
+        "bytes": 2097,
+        "verified": true
+      },
+      {
+        "path": "bench/quality/demo-run-manifest.json",
+        "label": "运行 manifest（确定性指纹）",
+        "sha256": "495d0c920702e7399607ae10d96f6f163238a3c8574dcbb33c9286f9cb4ffd7b",
+        "bytes": 2620,
+        "verified": true
+      },
+      {
+        "path": "bench/results-0.3.5.json",
+        "label": "插件 vs CLI 基准 0.3.5（0.3.12 沿用基线）",
+        "sha256": "ea5560f5c252fffbbe56cfa3003f4c5424a17e7aa27dd0fbe0033b2f5b99027d",
+        "bytes": 9181,
+        "verified": true
+      },
+      {
+        "path": "bench/results-load-0.3.12.json",
+        "label": "加载 / 内存对比 0.3.12（真实 A/B：0.3.10 vs 0.3.12）",
+        "sha256": "849cbcbffbd59336019b75f55e0fe0bc0f07a4e681afad323373433660252578",
+        "bytes": 1760,
+        "verified": true
+      },
+      {
+        "path": "bench/interaction-0.3.12.json",
+        "label": "交互对比 0.3.12（浮窗 + 详情面板更新）",
+        "sha256": "fc6dbbf3a7d7f8089657e523cab56b663fc965479290ffea68cb902996567df0",
+        "bytes": 9372,
+        "verified": true
+      },
+      {
+        "path": "bench/floating-0.3.5.json",
+        "label": "系统浮窗原生窗口 / 进程 / 包体实测 0.3.5（0.3.12 沿用基线）",
+        "sha256": "027e1557517dd7aea03338dd339c8a5cf667cec626062ebc891a8206b3f3b090",
+        "bytes": 2903,
+        "verified": true
+      },
+      {
+        "path": "bench/video-0.3.12.json",
+        "label": "数据面板视频页满幅填充实测 0.3.12（真实 DSH 加载 / 浅色 / 移动端 / 降级恢复 / 任务面板叠加）",
+        "sha256": "3ca90eea000cb5852af8e6af0abf5cae0d55ab9b54ac25bda7664cdf2171eb27",
+        "bytes": 31522,
+        "verified": true
+      },
+      {
+        "path": "floating/media/dashboard-loop.mp4",
+        "label": "数据面板循环视频（随包内置）",
+        "sha256": "ac8dd813ec2ee73359c9099e58134ecec85a3d90a4a68ae3895f57ff29858361",
+        "bytes": 2764407,
+        "verified": true
+      },
+      {
+        "path": "examples/sample_raw.csv",
+        "label": "只读输入样本 sample_raw.csv（折线/树状图/气泡图数据源）",
+        "sha256": "b1e33c350cdb8f0ab4c2ff2189782773e2b395b30e6166a6db4692a7f57dfa9d",
+        "bytes": 491,
+        "verified": true
+      },
+      {
+        "path": "src/version.ts",
+        "label": "插件版本声明",
+        "sha256": "6e30400218bfc4668c251d0ea7534e330f0557ce63c9a59b709bbdfac9852b68",
+        "bytes": 599,
+        "verified": true
+      },
+      {
+        "path": "package.json",
+        "label": "插件 manifest 0.3.12",
+        "sha256": "48a1ef8338b7dc546a920034347eab3c54c3744f5855662023be08119f241980",
+        "bytes": 4938,
+        "verified": true
+      }
+    ]
+  },
+  "provenance": "真实执行：bench/quality/demo-audit.json（scidata_pipeline audit）· bench/quality/results-0.3.0.json · bench/results-0.3.5.json（0.3.12 沿用基线）· bench/results-load-0.3.12.json（真实 A/B：0.3.11 vs 0.3.12）· bench/interaction-0.3.12.json · bench/video-0.3.12.json · bench/floating-0.3.5.json（原生窗基线）· bench/audit-0.3.12.json · examples/sample_raw.csv（只读序列）"
+}

@@ -1,0 +1,61 @@
+{
+ "tarball": "C:\\Users\\admin\\Desktop\\Deepseek_2\\tmp\\pack-0312-final\\dsh-scidata-plugin-0.3.12.tgz",
+ "tarball_bytes": 11332071,
+ "files": 40,
+ "uncompressed_bytes": 12662302,
+ "largest": [
+  {
+   "path": "package/floating/media/dashboard-loop.mp4",
+   "bytes": 2764407
+  },
+  {
+   "path": "package/assets/screenshot-15-dashboard-video.png",
+   "bytes": 1464635
+  },
+  {
+   "path": "package/assets/screenshot-16-dashboard-video-light.png",
+   "bytes": 905521
+  },
+  {
+   "path": "package/assets/screenshot-21-task-overlay.png",
+   "bytes": 899886
+  },
+  {
+   "path": "package/floating/sdk/Microsoft.Web.WebView2.Core.dll",
+   "bytes": 713072
+  },
+  {
+   "path": "package/assets/screenshot-14-floating-light.png",
+   "bytes": 711425
+  },
+  {
+   "path": "package/assets/screenshot-20-inspector-reopened.png",
+   "bytes": 705544
+  },
+  {
+   "path": "package/assets/screenshot-13-floating-window.png",
+   "bytes": 705308
+  },
+  {
+   "path": "package/assets/screenshot-19-inspector-closed.png",
+   "bytes": 644381
+  },
+  {
+   "path": "package/assets/screenshot-18-dashboard-video-fallback.png",
+   "bytes": 585075
+  },
+  {
+   "path": "package/assets/screenshot-17-dashboard-video-mobile.png",
+   "bytes": 476186
+  },
+  {
+   "path": "package/assets/screenshot-7-feedback-receipt.png",
+   "bytes": 244850
+  }
+ ],
+ "png_bytes": 8151532,
+ "js_bytes": 345914,
+ "lib_bytes": 273995,
+ "client_bytes": 71919,
+ "docs_bytes": 339062
+}
