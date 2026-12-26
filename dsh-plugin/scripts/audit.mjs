@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Build or verify a deterministic SHA-256 audit manifest for the real artifacts
-// that feed the 0.3.9 floating dashboard. Read-only: it never edits data files.
+// that feed the 0.3.10 floating dashboard. Read-only: it never edits data files.
 //
 // Usage:
-//   node scripts/audit.mjs --write   # (re)write bench/audit-0.3.9.json
+//   node scripts/audit.mjs --write   # (re)write bench/audit-0.3.10.json
 //   node scripts/audit.mjs --check   # verify every recorded file still matches
 
 import { createHash } from 'node:crypto'
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const PLUGIN_DIR = resolve(SCRIPT_DIR, '..')
 const REPO_DIR = resolve(PLUGIN_DIR, '..')
-const AUDIT_PATH = resolve(PLUGIN_DIR, 'bench/audit-0.3.9.json')
+const AUDIT_PATH = resolve(PLUGIN_DIR, 'bench/audit-0.3.10.json')
 
 const FILES = [
   { path: 'bench/quality/demo-audit.json', label: '只读实时审计快照 demo-audit.json（scidata_pipeline audit）' },
@@ -23,15 +23,15 @@ const FILES = [
   { path: 'bench/quality/contract-demo.yaml', label: 'Profile 契约 contract-demo.yaml' },
   { path: 'bench/quality/validation-demo.json', label: 'validate --baseline 校验输出' },
   { path: 'bench/quality/demo-run-manifest.json', label: '运行 manifest（确定性指纹）' },
-  { path: 'dsh-plugin/bench/results-0.3.5.json', label: '插件 vs CLI 基准 0.3.5（0.3.9 沿用基线）' },
-  { path: 'dsh-plugin/bench/results-load-0.3.9.json', label: '加载 / 内存对比 0.3.9（真实 A/B：0.3.8 vs 0.3.9）' },
-  { path: 'dsh-plugin/bench/interaction-0.3.9.json', label: '交互对比 0.3.9（浮窗 + 详情面板更新）' },
-  { path: 'dsh-plugin/bench/floating-0.3.5.json', label: '系统浮窗原生窗口 / 进程 / 包体实测 0.3.5（0.3.9 沿用基线）' },
-  { path: 'dsh-plugin/bench/video-0.3.9.json', label: '数据面板视频页 + 跨 profile 单实例锁修复实测 0.3.9（真实 DSH 加载 / 清晰前景 / 降级恢复）' },
+  { path: 'dsh-plugin/bench/results-0.3.5.json', label: '插件 vs CLI 基准 0.3.5（0.3.10 沿用基线）' },
+  { path: 'dsh-plugin/bench/results-load-0.3.10.json', label: '加载 / 内存对比 0.3.10（真实 A/B：0.3.9 vs 0.3.10）' },
+  { path: 'dsh-plugin/bench/interaction-0.3.10.json', label: '交互对比 0.3.10（浮窗 + 详情面板更新）' },
+  { path: 'dsh-plugin/bench/floating-0.3.5.json', label: '系统浮窗原生窗口 / 进程 / 包体实测 0.3.5（0.3.10 沿用基线）' },
+  { path: 'dsh-plugin/bench/video-0.3.10.json', label: '数据面板视频页单层四边渐隐实测 0.3.10（真实 DSH 加载 / 浅色 / 移动端 / 降级恢复 / 任务面板叠加）' },
   { path: 'dsh-plugin/floating/media/dashboard-loop.mp4', label: '数据面板循环视频（随包内置）' },
   { path: 'examples/sample_raw.csv', label: '只读输入样本 sample_raw.csv（折线/树状图/气泡图数据源）' },
   { path: 'dsh-plugin/src/version.ts', label: '插件版本声明' },
-  { path: 'dsh-plugin/package.json', label: '插件 manifest 0.3.9' },
+  { path: 'dsh-plugin/package.json', label: '插件 manifest 0.3.10' },
 ]
 
 function sha256(buffer) {
@@ -57,7 +57,7 @@ const pkg = JSON.parse(readFileSync(resolve(PLUGIN_DIR, 'package.json'), 'utf8')
 
 if (checkOnly) {
   if (!existsSync(AUDIT_PATH)) {
-    console.error('missing bench/audit-0.3.9.json; run node scripts/audit.mjs --write')
+    console.error('missing bench/audit-0.3.10.json; run node scripts/audit.mjs --write')
     process.exit(1)
   }
   const audit = JSON.parse(readFileSync(AUDIT_PATH, 'utf8'))
@@ -104,4 +104,4 @@ const audit = {
   files,
 }
 writeFileSync(AUDIT_PATH, `${JSON.stringify(audit, null, 2)}\n`)
-console.log(`wrote bench/audit-0.3.9.json (${files.length} files, plugin ${pkg.version})`)
+console.log(`wrote bench/audit-0.3.10.json (${files.length} files, plugin ${pkg.version})`)
