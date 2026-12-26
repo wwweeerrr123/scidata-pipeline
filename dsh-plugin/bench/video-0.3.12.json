@@ -1,0 +1,1125 @@
+{
+  "schema": "scidata-video-uat/v1",
+  "generatedAt": "2026-12-26T09:29:54.285943Z",
+  "pluginVersion": "0.3.12",
+  "note": "Real 0.3.12 UAT: DSH web video tab (Chrome headless CDP 1440x900@1.5 light/dark + 390x844@2 mobile), 404 fallback, native WebView2 inspector/light (CDP 9333), and real desktop DeepSeek Harness (Electron 44.11.5) PrintWindow captures. Only the 16:9 video fit box was enlarged from the 0.3.11 90% inset budget (min(90cqw,160cqh) x min(90cqh,50.625cqw), fallback inset:5%/90%) to full-stage fill (min(100cqw,177.778cqh) x min(100cqh,56.25cqw), fallback inset:0/100%); object-fit:contain, single-layer four-edge feather (18px / clamp(10px,2.6cqmin,24px)), theme-token background, no buttons, fallback rules and 0.3.7 task-panel geometry lock are unchanged.",
+  "rootCause": {
+    "summary": "0.3.11 left the fit box at 90% of the stage on each axis (width:min(90cqw,160cqh); height:min(90cqh,50.625cqw)), plus a 5% fallback inset. At 1440x900 the stage is 1153x652 but the video was only 1038x584, leaving ~58px black/grey margins left and right and ~34px top and bottom; on the 1941x1243 real desktop window the same 5% margin read as a small video frame floating in the middle of the panel, not filling the main area.",
+    "fixes": [
+      "Changed .dsh-sd-video-fit to width:min(100cqw,177.778cqh), height:min(100cqh,56.25cqw), keeping aspect-ratio:16/9, max-width/max-height:100% and object-fit:contain so the complete 16:9 picture is undistorted and fills the stage on the limiting axis.",
+      "Changed the @supports not (width:1cqw) fallback from inset:5%/90% to inset:0/100%.",
+      "At 1440x900 desktop the fit/video rect is now 280,78 1153x649 inside stage 280,76 1153x652: 0px left/right gap and 2px top/bottom; at 390x844 mobile it is 0,266 383x215 inside stage 0,76 383x596 (0px horizontal gap, width 100%, 191px vertical gap unavoidable for a complete 16:9 picture in portrait; previously 19px each side, 345px wide).",
+      "Unchanged: single clear video layer, 18px / clamp(10px,2.6cqmin,24px) four-edge linear feather (measured 16.952px desktop, 10px mobile), theme-token flat background, no ambient/vignette/blur/radius/frame/buttons, fallback only when media missing, 0.3.7 task-panel overlay lock, all floating window/inspector/read-only behavior."
+    ]
+  },
+  "environment": {
+    "dshWeb": "DSH 0.3.0-rc.5 web :3082, DSH_HOME=tmp/dsh-home-036, plugin 0.3.12",
+    "chrome": "Chrome 159 headless CDP (--disable-gpu)",
+    "realDesktop": "DeepSeek Harness desktop (Electron 44.11.5, app 0.3.0-rc.5), real profile C:\\Users\\admin\\.dsh\\profiles\\desktop, 1941x1243 @150%"
+  },
+  "media": {
+    "file": "floating/media/dashboard-loop.mp4",
+    "bytes": 2764407,
+    "sha256": "ac8dd813ec2ee73359c9099e58134ecec85a3d90a4a68ae3895f57ff29858361"
+  },
+  "desktop": {
+    "generatedAt": "2026-12-26T09:13:47.303Z",
+    "mountMs": 67,
+    "videoReadyMs": 226,
+    "featherPx": 16.952,
+    "gaps": {
+      "x": 0,
+      "y": 2,
+      "fillXRatio": 1,
+      "fillYRatio": 0.9954
+    },
+    "passed": 26,
+    "total": 26,
+    "media": {
+      "mounted": true,
+      "state": "playing",
+      "src": "ready",
+      "status": "视频已就绪",
+      "layoutLock": "1153x652",
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "playing": true,
+      "currentTime": 1.2551,
+      "readyState": 4,
+      "videoCount": 1,
+      "ambientPresent": false,
+      "ambientCssPresent": false,
+      "fallbackPresent": false,
+      "orbCount": 0,
+      "gridPresent": false,
+      "objectFit": "contain",
+      "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%)",
+      "videoMaskComposite": "intersect, intersect",
+      "fitRadius": "0px",
+      "fitBg": "none",
+      "fitShadow": "none",
+      "stageRadius": "0px",
+      "stageBg": "none",
+      "stageShadow": "none",
+      "stageAfter": "none",
+      "videoFilter": "none",
+      "pageBg": "rgb(255, 255, 255)",
+      "bodyBg": "rgb(255, 255, 255)",
+      "tokenBg": "",
+      "resolvedTokenBg": "rgb(255, 255, 255)",
+      "pagePosition": "fixed",
+      "pageZ": "0",
+      "buttons": 0,
+      "w": 1440,
+      "h": 900,
+      "gaps": {
+        "x": 0,
+        "y": 2,
+        "fillXRatio": 1,
+        "fillYRatio": 0.9954
+      }
+    },
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "pageIsFixed": true,
+      "hasLayoutLock": true,
+      "containFit": true,
+      "objectFitContain": true,
+      "singleVideo": true,
+      "singleCleanLayer": true,
+      "fourEdgeMask": true,
+      "maskIntersect": true,
+      "noRadialMask": true,
+      "pageBgMatchesPanel": true,
+      "noFilterOnVideo": true,
+      "noStageAfter": true,
+      "noHardFitBorder": true,
+      "noStageFrame": true,
+      "fullBleedStage": true,
+      "zeroButtons": true,
+      "narrowEdgeFeather": true,
+      "fullBleedFit": true,
+      "taskExpanded": true,
+      "pageFixedOnTask": true,
+      "stageFixedOnTask": true,
+      "fitFixedOnTask": true,
+      "videoFixedOnTask": true,
+      "taskOverlayPointer": true
+    },
+    "task": {
+      "before": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "fit": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "video": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "viewArea": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "composerSeat": {
+          "x": 280,
+          "y": 728,
+          "w": 1153,
+          "h": 172
+        },
+        "taskPanel": {
+          "x": 485,
+          "y": 728,
+          "w": 742,
+          "h": 36
+        },
+        "hitTask": {
+          "tag": "DIV",
+          "cls": "dsh-sd-video-fit"
+        }
+      },
+      "expanded": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "fit": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "video": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "viewArea": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 512
+        },
+        "composerSeat": {
+          "x": 280,
+          "y": 588,
+          "w": 1153,
+          "h": 312
+        },
+        "taskPanel": {
+          "x": 485,
+          "y": 588,
+          "w": 742,
+          "h": 176
+        },
+        "hitTask": {
+          "tag": "SPAN",
+          "cls": "DXuOLW_progress"
+        }
+      },
+      "taskInfo": {
+        "x": 597.296875,
+        "y": 746,
+        "rect": {
+          "x": 497,
+          "y": 734,
+          "w": 718,
+          "h": 24
+        }
+      }
+    },
+    "consoleErrors": []
+  },
+  "taskOverlay": {
+    "before": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "viewArea": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "composerSeat": {
+        "x": 280,
+        "y": 728,
+        "w": 1153,
+        "h": 172
+      },
+      "taskPanel": {
+        "x": 485,
+        "y": 728,
+        "w": 742,
+        "h": 36
+      },
+      "hitTask": {
+        "tag": "DIV",
+        "cls": "dsh-sd-video-fit"
+      }
+    },
+    "expanded": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "viewArea": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 512
+      },
+      "composerSeat": {
+        "x": 280,
+        "y": 588,
+        "w": 1153,
+        "h": 312
+      },
+      "taskPanel": {
+        "x": 485,
+        "y": 588,
+        "w": 742,
+        "h": 176
+      },
+      "hitTask": {
+        "tag": "SPAN",
+        "cls": "DXuOLW_progress"
+      }
+    },
+    "taskInfo": {
+      "x": 597.296875,
+      "y": 746,
+      "rect": {
+        "x": 497,
+        "y": 734,
+        "w": 718,
+        "h": 24
+      }
+    }
+  },
+  "themes": {
+    "dark": {
+      "checks": {
+        "mounted": true,
+        "playing": true,
+        "singleVideo": true,
+        "singleCleanLayer": true,
+        "fourEdgeLinearMask": true,
+        "noRadialOrBlur": true,
+        "pageBgMatchesPanel": true,
+        "darkThemeActuallyDark": true,
+        "lightThemeActuallyLight": true,
+        "noHardEdges": true,
+        "containFit": true,
+        "videoInsideStage": true,
+        "stageInsideViewport": true,
+        "noHorizontalOverflow": true,
+        "zeroButtons": true,
+        "narrowEdgeFeather": true,
+        "fillStage": true
+      },
+      "visual": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "fit": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "video": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "viewport": {
+          "w": 1440,
+          "h": 900,
+          "dpr": 1.5
+        },
+        "pagePosition": "fixed",
+        "layoutLock": "1153x652",
+        "pageBg": "rgb(21, 21, 23)",
+        "bodyBg": "rgb(21, 21, 23)",
+        "tokenBg": "rgb(21, 21, 23)",
+        "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%)",
+        "videoMaskComposite": "intersect, intersect",
+        "videoFilter": "none",
+        "fitRadius": "0px",
+        "stageAfter": "none",
+        "videoCount": 1,
+        "ambientPresent": false,
+        "fallbackPresent": false,
+        "orbCount": 0,
+        "gridPresent": false,
+        "buttons": 0,
+        "scroll": {
+          "w": 1440,
+          "h": 900
+        },
+        "objectFit": "contain",
+        "gaps": {
+          "x": 0,
+          "y": 2
+        }
+      },
+      "steps": {
+        "themeClick": true,
+        "themeDialog": true,
+        "themeBodyBg": "rgb(21, 21, 23)",
+        "openedRow": "clicked",
+        "tabsReady": true,
+        "tabClick": true,
+        "videoMounted": true,
+        "mountMs": 8,
+        "videoPlaying": true,
+        "videoReadyMs": 183,
+        "errors": []
+      },
+      "mountMs": 8,
+      "videoReadyMs": 183,
+      "videoPlaying": true,
+      "featherPx": 16.952,
+      "themeBodyBg": "rgb(21, 21, 23)"
+    },
+    "light": {
+      "checks": {
+        "mounted": true,
+        "playing": true,
+        "singleVideo": true,
+        "singleCleanLayer": true,
+        "fourEdgeLinearMask": true,
+        "noRadialOrBlur": true,
+        "pageBgMatchesPanel": true,
+        "darkThemeActuallyDark": true,
+        "lightThemeActuallyLight": true,
+        "noHardEdges": true,
+        "containFit": true,
+        "videoInsideStage": true,
+        "stageInsideViewport": true,
+        "noHorizontalOverflow": true,
+        "zeroButtons": true,
+        "narrowEdgeFeather": true,
+        "fillStage": true
+      },
+      "visual": {
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "stage": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "fit": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "video": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "viewport": {
+          "w": 1440,
+          "h": 900,
+          "dpr": 1.5
+        },
+        "pagePosition": "fixed",
+        "layoutLock": "1153x652",
+        "pageBg": "rgb(255, 255, 255)",
+        "bodyBg": "rgb(255, 255, 255)",
+        "tokenBg": "rgb(255, 255, 255)",
+        "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%)",
+        "videoMaskComposite": "intersect, intersect",
+        "videoFilter": "none",
+        "fitRadius": "0px",
+        "stageAfter": "none",
+        "videoCount": 1,
+        "ambientPresent": false,
+        "fallbackPresent": false,
+        "orbCount": 0,
+        "gridPresent": false,
+        "buttons": 0,
+        "scroll": {
+          "w": 1440,
+          "h": 900
+        },
+        "objectFit": "contain",
+        "gaps": {
+          "x": 0,
+          "y": 2
+        }
+      },
+      "steps": {
+        "themeClick": true,
+        "themeDialog": true,
+        "themeBodyBg": "rgb(255, 255, 255)",
+        "openedRow": "clicked",
+        "tabsReady": true,
+        "tabClick": true,
+        "videoMounted": true,
+        "mountMs": 10,
+        "videoPlaying": true,
+        "videoReadyMs": 177,
+        "errors": []
+      },
+      "mountMs": 10,
+      "videoReadyMs": 177,
+      "videoPlaying": true,
+      "featherPx": 16.952,
+      "themeBodyBg": "rgb(255, 255, 255)"
+    },
+    "mobile": {
+      "checks": {
+        "mounted": true,
+        "playing": true,
+        "singleVideo": true,
+        "singleCleanLayer": true,
+        "fourEdgeLinearMask": true,
+        "noRadialOrBlur": true,
+        "pageBgMatchesPanel": true,
+        "darkThemeActuallyDark": true,
+        "lightThemeActuallyLight": true,
+        "noHardEdges": true,
+        "containFit": true,
+        "videoInsideStage": true,
+        "stageInsideViewport": true,
+        "noHorizontalOverflow": true,
+        "zeroButtons": true,
+        "narrowEdgeFeather": true,
+        "fillStage": true
+      },
+      "visual": {
+        "page": {
+          "x": 0,
+          "y": 76,
+          "w": 383,
+          "h": 596
+        },
+        "stage": {
+          "x": 0,
+          "y": 76,
+          "w": 383,
+          "h": 596
+        },
+        "fit": {
+          "x": 0,
+          "y": 266,
+          "w": 383,
+          "h": 215
+        },
+        "video": {
+          "x": 0,
+          "y": 266,
+          "w": 383,
+          "h": 215
+        },
+        "viewport": {
+          "w": 390,
+          "h": 844,
+          "dpr": 2
+        },
+        "pagePosition": "fixed",
+        "layoutLock": "383x596",
+        "pageBg": "rgb(255, 255, 255)",
+        "bodyBg": "rgb(255, 255, 255)",
+        "tokenBg": "rgb(255, 255, 255)",
+        "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 10px, rgb(0, 0, 0) calc(100% - 10px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 10px, rgb(0, 0, 0) calc(100% - 10px), rgba(0, 0, 0, 0) 100%)",
+        "videoMaskComposite": "intersect, intersect",
+        "videoFilter": "none",
+        "fitRadius": "0px",
+        "stageAfter": "none",
+        "videoCount": 1,
+        "ambientPresent": false,
+        "fallbackPresent": false,
+        "orbCount": 0,
+        "gridPresent": false,
+        "buttons": 0,
+        "scroll": {
+          "w": 390,
+          "h": 844
+        },
+        "objectFit": "contain",
+        "gaps": {
+          "x": 0,
+          "y": 191
+        }
+      },
+      "steps": {
+        "themeClick": false,
+        "themeDialog": false,
+        "themeBodyBg": "rgb(255, 255, 255)",
+        "sidebarToggle": true,
+        "openedRow": "clicked",
+        "tabsReady": true,
+        "tabClick": false,
+        "overflow": "clicked",
+        "overflowClick": true,
+        "videoMounted": true,
+        "mountMs": 1,
+        "videoPlaying": true,
+        "videoReadyMs": 1,
+        "errors": []
+      },
+      "mountMs": 1,
+      "videoReadyMs": 1,
+      "videoPlaying": true,
+      "featherPx": 10,
+      "themeBodyBg": "rgb(255, 255, 255)"
+    }
+  },
+  "lightTheme": {
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "singleVideo": true,
+      "singleCleanLayer": true,
+      "fourEdgeLinearMask": true,
+      "noRadialOrBlur": true,
+      "pageBgMatchesPanel": true,
+      "darkThemeActuallyDark": true,
+      "lightThemeActuallyLight": true,
+      "noHardEdges": true,
+      "containFit": true,
+      "videoInsideStage": true,
+      "stageInsideViewport": true,
+      "noHorizontalOverflow": true,
+      "zeroButtons": true,
+      "narrowEdgeFeather": true,
+      "fillStage": true
+    },
+    "visual": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "viewport": {
+        "w": 1440,
+        "h": 900,
+        "dpr": 1.5
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "1153x652",
+      "pageBg": "rgb(255, 255, 255)",
+      "bodyBg": "rgb(255, 255, 255)",
+      "tokenBg": "rgb(255, 255, 255)",
+      "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%)",
+      "videoMaskComposite": "intersect, intersect",
+      "videoFilter": "none",
+      "fitRadius": "0px",
+      "stageAfter": "none",
+      "videoCount": 1,
+      "ambientPresent": false,
+      "fallbackPresent": false,
+      "orbCount": 0,
+      "gridPresent": false,
+      "buttons": 0,
+      "scroll": {
+        "w": 1440,
+        "h": 900
+      },
+      "objectFit": "contain",
+      "gaps": {
+        "x": 0,
+        "y": 2
+      }
+    },
+    "steps": {
+      "themeClick": true,
+      "themeDialog": true,
+      "themeBodyBg": "rgb(255, 255, 255)",
+      "openedRow": "clicked",
+      "tabsReady": true,
+      "tabClick": true,
+      "videoMounted": true,
+      "mountMs": 10,
+      "videoPlaying": true,
+      "videoReadyMs": 177,
+      "errors": []
+    },
+    "mountMs": 10,
+    "videoReadyMs": 177,
+    "videoPlaying": true,
+    "featherPx": 16.952,
+    "themeBodyBg": "rgb(255, 255, 255)"
+  },
+  "darkTheme": {
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "singleVideo": true,
+      "singleCleanLayer": true,
+      "fourEdgeLinearMask": true,
+      "noRadialOrBlur": true,
+      "pageBgMatchesPanel": true,
+      "darkThemeActuallyDark": true,
+      "lightThemeActuallyLight": true,
+      "noHardEdges": true,
+      "containFit": true,
+      "videoInsideStage": true,
+      "stageInsideViewport": true,
+      "noHorizontalOverflow": true,
+      "zeroButtons": true,
+      "narrowEdgeFeather": true,
+      "fillStage": true
+    },
+    "visual": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "video": {
+        "x": 280,
+        "y": 78,
+        "w": 1153,
+        "h": 649
+      },
+      "viewport": {
+        "w": 1440,
+        "h": 900,
+        "dpr": 1.5
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "1153x652",
+      "pageBg": "rgb(21, 21, 23)",
+      "bodyBg": "rgb(21, 21, 23)",
+      "tokenBg": "rgb(21, 21, 23)",
+      "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 16.952px, rgb(0, 0, 0) calc(100% - 16.952px), rgba(0, 0, 0, 0) 100%)",
+      "videoMaskComposite": "intersect, intersect",
+      "videoFilter": "none",
+      "fitRadius": "0px",
+      "stageAfter": "none",
+      "videoCount": 1,
+      "ambientPresent": false,
+      "fallbackPresent": false,
+      "orbCount": 0,
+      "gridPresent": false,
+      "buttons": 0,
+      "scroll": {
+        "w": 1440,
+        "h": 900
+      },
+      "objectFit": "contain",
+      "gaps": {
+        "x": 0,
+        "y": 2
+      }
+    },
+    "steps": {
+      "themeClick": true,
+      "themeDialog": true,
+      "themeBodyBg": "rgb(21, 21, 23)",
+      "openedRow": "clicked",
+      "tabsReady": true,
+      "tabClick": true,
+      "videoMounted": true,
+      "mountMs": 8,
+      "videoPlaying": true,
+      "videoReadyMs": 183,
+      "errors": []
+    },
+    "mountMs": 8,
+    "videoReadyMs": 183,
+    "videoPlaying": true,
+    "featherPx": 16.952,
+    "themeBodyBg": "rgb(21, 21, 23)"
+  },
+  "mobile": {
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "singleVideo": true,
+      "singleCleanLayer": true,
+      "fourEdgeLinearMask": true,
+      "noRadialOrBlur": true,
+      "pageBgMatchesPanel": true,
+      "darkThemeActuallyDark": true,
+      "lightThemeActuallyLight": true,
+      "noHardEdges": true,
+      "containFit": true,
+      "videoInsideStage": true,
+      "stageInsideViewport": true,
+      "noHorizontalOverflow": true,
+      "zeroButtons": true,
+      "narrowEdgeFeather": true,
+      "fillStage": true
+    },
+    "visual": {
+      "page": {
+        "x": 0,
+        "y": 76,
+        "w": 383,
+        "h": 596
+      },
+      "stage": {
+        "x": 0,
+        "y": 76,
+        "w": 383,
+        "h": 596
+      },
+      "fit": {
+        "x": 0,
+        "y": 266,
+        "w": 383,
+        "h": 215
+      },
+      "video": {
+        "x": 0,
+        "y": 266,
+        "w": 383,
+        "h": 215
+      },
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 2
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "383x596",
+      "pageBg": "rgb(255, 255, 255)",
+      "bodyBg": "rgb(255, 255, 255)",
+      "tokenBg": "rgb(255, 255, 255)",
+      "videoMask": "linear-gradient(to right, rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 10px, rgb(0, 0, 0) calc(100% - 10px), rgba(0, 0, 0, 0) 100%), linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(0, 0, 0) 10px, rgb(0, 0, 0) calc(100% - 10px), rgba(0, 0, 0, 0) 100%)",
+      "videoMaskComposite": "intersect, intersect",
+      "videoFilter": "none",
+      "fitRadius": "0px",
+      "stageAfter": "none",
+      "videoCount": 1,
+      "ambientPresent": false,
+      "fallbackPresent": false,
+      "orbCount": 0,
+      "gridPresent": false,
+      "buttons": 0,
+      "scroll": {
+        "w": 390,
+        "h": 844
+      },
+      "objectFit": "contain",
+      "gaps": {
+        "x": 0,
+        "y": 191
+      }
+    },
+    "steps": {
+      "themeClick": false,
+      "themeDialog": false,
+      "themeBodyBg": "rgb(255, 255, 255)",
+      "sidebarToggle": true,
+      "openedRow": "clicked",
+      "tabsReady": true,
+      "tabClick": false,
+      "overflow": "clicked",
+      "overflowClick": true,
+      "videoMounted": true,
+      "mountMs": 1,
+      "videoPlaying": true,
+      "videoReadyMs": 1,
+      "errors": []
+    },
+    "mountMs": 1,
+    "videoReadyMs": 1,
+    "videoPlaying": true,
+    "featherPx": 10,
+    "themeBodyBg": "rgb(255, 255, 255)"
+  },
+  "fallback": {
+    "label": "desktop-fallback",
+    "steps": {
+      "tabsReady": true,
+      "tabClick": true,
+      "mounted": true,
+      "fallback": true,
+      "page": {
+        "pageRect": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "position": "fixed",
+        "layoutLock": "1153x652",
+        "state": "fallback",
+        "src": "none",
+        "status": "视频不可用 · 优雅降级背景",
+        "hasVideo": false,
+        "ambient": false,
+        "orbs": 3,
+        "grid": true,
+        "fallbackPresent": true,
+        "stagePresent": false,
+        "pageBg": "rgb(255, 255, 255)",
+        "bodyBg": "rgb(255, 255, 255)",
+        "buttons": 0
+      },
+      "health": {
+        "version": "0.3.12",
+        "mediaAvailable": false,
+        "mediaStatus": 404
+      }
+    },
+    "media": [],
+    "errors": []
+  },
+  "nativeWebView2": {
+    "inspectorChecks": {
+      "initialInspectorVisible": true,
+      "initialCards12": true,
+      "closeBtnSemantics": true,
+      "pinnedChanged": true,
+      "closedHidesInspector": true,
+      "closedShowsReopenCapsule": true,
+      "reopensFullPanel": true,
+      "reopenPreservesPinnedAndDetail": true,
+      "reopenFast": true,
+      "keyboardToggles": true,
+      "stalePrefsStillOpen": true,
+      "reopenDidNotAddDomPermanently": true
+    },
+    "inspectorChecksPassed": 12,
+    "inspectorChecksTotal": 12,
+    "lightChecks": {
+      "lightThemeApplied": true,
+      "lightInspectorVisible": true,
+      "lightCloseCapsule": true,
+      "lightReopenRestores": true,
+      "lightPinnedPreserved": true,
+      "darkRestored": true
+    },
+    "lightChecksPassed": 6,
+    "lightChecksTotal": 6
+  },
+  "realDesktopElectron": {
+    "schema": "scidata-real-desktop-uat/v1",
+    "generatedAt": "2026-12-26T09:29:54.285943Z",
+    "pluginVersion": "0.3.12",
+    "note": "Real desktop DSH (Electron 44.11.5, DeepSeek Harness.exe) on Windows 11 at 2560x1600 @150%, real profile C:\\Users\\admin\\.dsh\\profiles\\desktop, plugin directory deployed from the 0.3.12 local build. Screenshots captured with Win32 PrintWindow from the real window handles; dashboard snapshot includes 60 inspector items and the full sample series.",
+    "app": {
+      "exe": "D:\\FeverApps\\DeepSeek\\DeepSeek Harness.exe",
+      "electron": "44.11.5",
+      "appVersion": "0.3.0-rc.5",
+      "mainPid": 21644,
+      "mainHwnd": 15272190,
+      "mainWindowPhysical": {
+        "left": 309,
+        "top": 149,
+        "width": 1941,
+        "height": 1243
+      },
+      "dpr": 1.5
+    },
+    "pluginInstalled": {
+      "dir": "C:\\Users\\admin\\.dsh\\profiles\\desktop\\node_modules\\dsh-scidata-plugin",
+      "version": "0.3.12",
+      "clientBytes": 71919,
+      "clientSha256": "4e18fe3368ab5bd4a8cb55230f7298b3416741e5ebabbdf24ce4c5391899f803",
+      "libIndexBytes": 150946,
+      "libIndexSha256": "aa22cf7d3f0ded30bf47195945b77218b9e40d614b9067520d810d0dcddd394e",
+      "verifiedAt": "2026-12-26T09:29:54.285943Z"
+    },
+    "serverAfterTabClick": {
+      "pid": 7876,
+      "port": 60527,
+      "url": "http://127.0.0.1:60527/",
+      "version": "0.3.12",
+      "health": {
+        "ok": true,
+        "version": "0.3.12",
+        "mediaAvailable": true,
+        "source": "host",
+        "revision": 1
+      }
+    },
+    "videoTab": {
+      "clickedTab": "数据面板",
+      "clickScreenPhysical": {
+        "x": 990,
+        "y": 290
+      },
+      "screenshot": "tmp/uat-0312/real-01-after-click.png",
+      "screenshotBytes": 2679121,
+      "screenshotBeforeClick": "tmp/uat-0312/real-00-before-click.png",
+      "screenshotBeforeClickBytes": 2426264,
+      "viewport": {
+        "physicalWidth": 1941,
+        "physicalHeight": 1243,
+        "dpr": 1.5
+      },
+      "observed": "Real DSH desktop 0.3.12 video page: the single clear 16:9 video now fills the whole stage area under the tab bar with zero left/right gap (formerly 90%/5% inset budget produced a large dark frame); only the outermost 18px/clamp(10px,2.6cqmin,24px) feather fades smoothly into the flat dark theme background; no large gap, no grey halo, no vignette, no blurred ambient layer, no grid/orbs, no hard frame, no buttons. Bottom task bar overlays above without resizing or moving the video area."
+    },
+    "floatingWindow": {
+      "pid": 32272,
+      "hwnd": 4718948,
+      "rect": {
+        "x": 380,
+        "y": 164,
+        "width": 1800,
+        "height": 1200
+      },
+      "topmost": true,
+      "collapsed": false,
+      "maximized": false,
+      "hidden": false,
+      "dpr": 1.5,
+      "screen": {
+        "width": 2560,
+        "height": 1600
+      },
+      "firstPaintMs": 215,
+      "navToReadyMs": 210.78,
+      "screenshot": "tmp/uat-0312/real-floating-0312.png",
+      "screenshotBytes": 703819,
+      "observed": "Real native 1800x1200 floating window on 0.3.12: header badge v0.3.12, 6 KPI tiles, 12 cards, 2 line charts, treemap/donut/bubble/comparison charts, 60-item inspector open on the right with a pinned item, footer Python 1.0.4 / plugin 0.3.12."
+    },
+    "mainMinimized": {
+      "mainIconic": true,
+      "floatingWindowVisible": true,
+      "floatingProcessAlive": true,
+      "stateHidden": false,
+      "stateSize": "1800x1200",
+      "screenshot": "tmp/uat-0312/real-02-main-minimized-floating.png",
+      "screenshotBytes": 703799,
+      "mainRestoredAfterTest": true
+    },
+    "snapshot": {
+      "hasSeries": true,
+      "interactionItems": 60,
+      "cards": 12,
+      "items": 60
+    },
+    "taskPanelOverlay": {
+      "source": "isolated DSH Web 0.3.12 real Chrome CDP UAT (desktop-video.json)",
+      "viewAreaHeightBeforeAfter": [
+        652,
+        512
+      ],
+      "composerSeatHeightBeforeAfter": [
+        172,
+        312
+      ],
+      "taskPanelHeightBeforeAfter": [
+        36,
+        176
+      ],
+      "pageRectBeforeAfter": "unchanged 280,76 1153x652",
+      "stageRectBeforeAfter": "unchanged 280,76 1153x652",
+      "fitRectBeforeAfter": "unchanged 280,78 1153x649",
+      "videoRectBeforeAfter": "unchanged 280,78 1153x649",
+      "screenshot": "tmp/uat-0312/desktop-02-task-expanded.png"
+    }
+  },
+  "assets": [
+    "screenshot-13-floating-window.png",
+    "screenshot-14-floating-light.png",
+    "screenshot-15-dashboard-video.png",
+    "screenshot-16-dashboard-video-light.png",
+    "screenshot-17-dashboard-video-mobile.png",
+    "screenshot-18-dashboard-video-fallback.png",
+    "screenshot-19-inspector-closed.png",
+    "screenshot-20-inspector-reopened.png",
+    "screenshot-21-task-overlay.png"
+  ],
+  "methodology": "Actual real-app and real-browser captures and measurements; checks are programmatic DOM/computed-style asserts. No generated or staged screenshots. 0.3.12 UAT desktop-video 26/26 (fit 280,78 1153x649 inside stage 280,76 1153x652: side gap 0px, top/bottom 2px, fill 100% width / 99.54% height), dark/light/mobile 17/17 each (gaps 0,2 desktop; 0,191 mobile portrait with full width 383px; feather 16.952px desktop, 10px mobile), native inspector 12/12, native light 6/6, media-404 fallback true, real desktop floating 60 items with series."
+}

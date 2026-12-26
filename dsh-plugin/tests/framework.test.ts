@@ -460,7 +460,7 @@ describe('pluggable feedback channels', () => {
     expect(value).toMatchObject({ ok: true, channel: 'pager', status: 'submitted', message: 'paged "Adapter channel works" via pager' })
     expect(validateJsonSchemaValue(outputJsonSchema, value)).toEqual([])
     expect(adapter.deliveries).toHaveLength(1)
-    expect(adapter.deliveries[0]).toMatchObject({ plugin: { name: 'dsh-scidata-plugin', version: '0.3.11' } })
+    expect(adapter.deliveries[0]).toMatchObject({ plugin: { name: 'dsh-scidata-plugin', version: '0.3.12' } })
     expect(adapter.contexts[0]?.env).toEqual({})
     bundle.dispose()
     expect(adapter.disposed).toBe(1)
