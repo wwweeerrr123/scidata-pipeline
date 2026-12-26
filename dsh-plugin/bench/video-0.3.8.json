@@ -1,0 +1,775 @@
+{
+  "schema": "scidata-video-panel-uat/v1",
+  "generatedAt": "2026-12-26T04:50:26.133Z",
+  "pluginVersion": "0.3.8",
+  "note": "真实 UAT：隔离 DSH_HOME + DSH 0.3.0-rc.5 web（Chrome headless CDP）实测 0.3.8 数据面板视频页（全幅同源模糊氛围底 + 清晰前景径向羽化遮罩、无硬边框/无灰糊双边/无双层矩形）、浅色主题、移动端、媒体缺失降级，以及底部任务面板展开时 page/stage/fit/video 几何完全不变并被任务面板叠加；真实原生 WebView2（CDP 9333）实测详情浏览器默认显示、× 关闭→恢复胶囊→重开保留固定项、键盘 i、旧偏好重载及浅色主题（该部分 UI 与 0.3.7 相同，仅版本升为 0.3.8）。所有数值来自 tmp/uat-038 原始产物与原生窗口 state，未合成。",
+  "environment": {
+    "dsh": "0.3.0-rc.5 (dsh web --no-open --port 3082, isolated DSH_HOME tmp/dsh-home-036)",
+    "browser": "Chrome headless CDP + real native WebView2 (SciDataFloatingWindow, CDP 9333)",
+    "os": "Windows 11 x64 (win32-x64)",
+    "nativeWindow": {
+      "width": 1800,
+      "height": 1200,
+      "dpr": 1.5,
+      "firstPaintMs": 29,
+      "windowPid": 24904,
+      "hwnd": 4522638,
+      "serverPid": 24888,
+      "serverPort": 50147,
+      "version": "0.3.8"
+    }
+  },
+  "media": {
+    "file": "floating/media/dashboard-loop.mp4",
+    "bytes": 2764407,
+    "sha256": "ac8dd813ec2ee73359c9099e58134ecec85a3d90a4a68ae3895f57ff29858361",
+    "container": "MP4 (video-only track; no audio track)",
+    "codec": "H.264 (avc1)",
+    "width": 1920,
+    "height": 1080,
+    "durationSec": 11.233,
+    "route": "/media/dashboard.mp4 (alias /media/dashboard-loop.mp4)",
+    "source": "user-provided chibi-girl-cozy-blue-bedroom.mp4 (unchanged SHA-256)"
+  },
+  "desktop": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "dpr": 1.5
+    },
+    "mountMs": 76,
+    "videoReadyMs": 238,
+    "media": {
+      "mounted": true,
+      "state": "playing",
+      "src": "ready",
+      "status": "视频已就绪",
+      "layoutLock": "1153x652",
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "video": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "ambient": {
+        "x": 65,
+        "y": -46,
+        "w": 1583,
+        "h": 895
+      },
+      "playing": true,
+      "currentTime": 0.9107,
+      "readyState": 4,
+      "videoCount": 2,
+      "objectFit": "contain",
+      "ambientFit": "cover",
+      "videoMask": "radial-gradient(50% 50%, rgb(0, 0, 0) 0%, rgb(0, 0, 0) 58%, color(srgb 0 0 0 / 0.86) 72%, color(srgb 0 0 0 / 0.42) 88%, rgba(0, 0, 0, 0) 100%)",
+      "fitRadius": "37.8px",
+      "stageRadius": "0px",
+      "ambientFilter": "blur(52px) saturate(1.22) contrast(1.06) brightness(0.58)",
+      "ambientOpacity": "1",
+      "stageBg": "none",
+      "stageShadow": "none",
+      "fitBg": "none",
+      "fitShadow": "none",
+      "fitOverflow": "visible",
+      "videoFilter": "none",
+      "pagePad": "0px",
+      "pageBg": "none",
+      "pagePosition": "fixed",
+      "pageZ": "0",
+      "buttons": 0,
+      "w": 1440,
+      "h": 900
+    },
+    "checks": {
+      "mounted": true,
+      "playing": true,
+      "pageIsFixed": true,
+      "hasLayoutLock": true,
+      "containFit": true,
+      "objectFitContain": true,
+      "ambientCover": true,
+      "ambientBlurred": true,
+      "ambientCoversPage": true,
+      "foregroundFeatherMask": true,
+      "noHardFitBorder": true,
+      "noStageFrame": true,
+      "fullBleedStage": true,
+      "zeroButtons": true,
+      "twoVideos": true,
+      "taskExpanded": true,
+      "pageFixedOnTask": true,
+      "stageFixedOnTask": true,
+      "fitFixedOnTask": true,
+      "videoFixedOnTask": true,
+      "taskOverlayPointer": true
+    },
+    "consoleErrors": []
+  },
+  "taskOverlay": {
+    "before": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "video": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "viewArea": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "composerSeat": {
+        "x": 280,
+        "y": 728,
+        "w": 1153,
+        "h": 172
+      },
+      "taskPanel": {
+        "x": 485,
+        "y": 728,
+        "w": 742,
+        "h": 36
+      },
+      "hitTask": {
+        "tag": "DIV",
+        "cls": "dsh-sd-video-fit"
+      }
+    },
+    "expanded": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "video": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "viewArea": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 512
+      },
+      "composerSeat": {
+        "x": 280,
+        "y": 588,
+        "w": 1153,
+        "h": 312
+      },
+      "taskPanel": {
+        "x": 485,
+        "y": 588,
+        "w": 742,
+        "h": 176
+      },
+      "hitTask": {
+        "tag": "SPAN",
+        "cls": "DXuOLW_progress"
+      }
+    },
+    "taskInfo": {
+      "x": 597.296875,
+      "y": 746,
+      "rect": {
+        "x": 497,
+        "y": 734,
+        "w": 718,
+        "h": 24
+      }
+    },
+    "checks": {
+      "pageFixedOnTask": true,
+      "stageFixedOnTask": true,
+      "fitFixedOnTask": true,
+      "videoFixedOnTask": true,
+      "taskOverlayPointer": true,
+      "viewAreaShrank": true,
+      "composerSeatGrew": true,
+      "videoRectUnchanged": true,
+      "stageRectUnchanged": true
+    }
+  },
+  "lightTheme": {
+    "mountMs": 10,
+    "videoReadyMs": 186,
+    "videoPlaying": true,
+    "videoMounted": true,
+    "themeClick": true,
+    "errors": [],
+    "visual": {
+      "page": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "stage": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "fit": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "video": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "viewport": {
+        "w": 1440,
+        "h": 900,
+        "dpr": 1.5
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "1153x652",
+      "pageMinHeight": "0px",
+      "stageRadius": "0px",
+      "fitRadius": "37.8px",
+      "videoObjectFit": "contain",
+      "videoMask": "radial-gradient(50% 50%, rgb(0, 0, 0) 0%, rgb(0, 0, 0) 58%, color(srgb 0 0 0 / 0.86) 72%, color(srgb 0 0 0 / 0.42) 88%, rgba(0, 0, 0, 0) 100%)",
+      "ambientPresent": true,
+      "ambientObjectFit": "cover",
+      "ambientFilter": "blur(52px) saturate(1.22) contrast(1.06) brightness(0.58)",
+      "buttons": 0,
+      "videos": 2,
+      "videoInsideStage": true,
+      "fitInsideStage": true,
+      "stageInsideViewport": true,
+      "scroll": {
+        "w": 1440,
+        "h": 900
+      }
+    },
+    "page": {
+      "pageRect": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "videoRect": {
+        "x": 338,
+        "y": 110,
+        "w": 1038,
+        "h": 584
+      },
+      "viewport": {
+        "w": 1440,
+        "h": 900,
+        "dpr": 1.5
+      },
+      "doc": {
+        "scrollW": 1440,
+        "scrollH": 900
+      },
+      "bodyBg": "rgb(255, 255, 255)",
+      "state": "playing",
+      "src": "ready",
+      "objectFit": "contain",
+      "video": {
+        "paused": false,
+        "muted": true,
+        "loop": true,
+        "controls": false,
+        "playsInline": true,
+        "duration": 11.233,
+        "videoWidth": 1920,
+        "videoHeight": 1080,
+        "readyState": 4
+      },
+      "buttons": 0,
+      "legacy": {
+        "layer": 0,
+        "dialog": 0,
+        "section": 0,
+        "kpi": 0,
+        "openBtn": 0
+      }
+    },
+    "legacy": {
+      "layer": 0,
+      "dialog": 0,
+      "section": 0,
+      "kpi": 0,
+      "openBtn": 0
+    },
+    "pagePosition": "fixed",
+    "layoutLock": "1153x652",
+    "themeBg": "rgb(255, 255, 255)"
+  },
+  "mobile": {
+    "mountMs": 2,
+    "videoReadyMs": 2,
+    "videoPlaying": true,
+    "videoMounted": true,
+    "themeClick": null,
+    "errors": [],
+    "visual": {
+      "page": {
+        "x": 0,
+        "y": 76,
+        "w": 383,
+        "h": 596
+      },
+      "stage": {
+        "x": 0,
+        "y": 76,
+        "w": 383,
+        "h": 596
+      },
+      "fit": {
+        "x": 19,
+        "y": 277,
+        "w": 345,
+        "h": 194
+      },
+      "video": {
+        "x": 19,
+        "y": 277,
+        "w": 345,
+        "h": 194
+      },
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 2
+      },
+      "pagePosition": "fixed",
+      "layoutLock": "383x596",
+      "pageMinHeight": "0px",
+      "stageRadius": "0px",
+      "fitRadius": "24px",
+      "videoObjectFit": "contain",
+      "videoMask": "radial-gradient(50% 50%, rgb(0, 0, 0) 0%, rgb(0, 0, 0) 58%, color(srgb 0 0 0 / 0.86) 72%, color(srgb 0 0 0 / 0.42) 88%, rgba(0, 0, 0, 0) 100%)",
+      "ambientPresent": true,
+      "ambientObjectFit": "cover",
+      "ambientFilter": "blur(52px) saturate(1.22) contrast(1.06) brightness(0.58)",
+      "buttons": 0,
+      "videos": 2,
+      "videoInsideStage": true,
+      "fitInsideStage": true,
+      "stageInsideViewport": true,
+      "scroll": {
+        "w": 390,
+        "h": 844
+      }
+    },
+    "page": {
+      "pageRect": {
+        "x": 0,
+        "y": 76,
+        "w": 383,
+        "h": 596
+      },
+      "videoRect": {
+        "x": 19,
+        "y": 277,
+        "w": 345,
+        "h": 194
+      },
+      "viewport": {
+        "w": 390,
+        "h": 844,
+        "dpr": 2
+      },
+      "doc": {
+        "scrollW": 390,
+        "scrollH": 844
+      },
+      "bodyBg": "rgb(255, 255, 255)",
+      "state": "playing",
+      "src": "ready",
+      "objectFit": "contain",
+      "video": {
+        "paused": false,
+        "muted": true,
+        "loop": true,
+        "controls": false,
+        "playsInline": true,
+        "duration": 11.233,
+        "videoWidth": 1920,
+        "videoHeight": 1080,
+        "readyState": 4
+      },
+      "buttons": 0,
+      "legacy": {
+        "layer": 0,
+        "dialog": 0,
+        "section": 0,
+        "kpi": 0,
+        "openBtn": 0
+      }
+    },
+    "legacy": {
+      "layer": 0,
+      "dialog": 0,
+      "section": 0,
+      "kpi": 0,
+      "openBtn": 0
+    },
+    "viewport": {
+      "width": 390,
+      "height": 844,
+      "dpr": 2
+    }
+  },
+  "fallback": {
+    "mounted": true,
+    "fallback": true,
+    "page": {
+      "pageRect": {
+        "x": 280,
+        "y": 76,
+        "w": 1153,
+        "h": 652
+      },
+      "position": "fixed",
+      "layoutLock": "1153x652",
+      "state": "fallback",
+      "src": "none",
+      "status": "视频不可用 · 优雅降级背景",
+      "hasVideo": false,
+      "ambient": false,
+      "orbs": 3,
+      "grid": true,
+      "buttons": 0
+    },
+    "health": {
+      "version": "0.3.8",
+      "mediaAvailable": false,
+      "mediaStatus": 404
+    },
+    "errors": null
+  },
+  "nativeWebView2": {
+    "inspectorRecovery": {
+      "checks": {
+        "initialInspectorVisible": true,
+        "initialCards12": true,
+        "closeBtnSemantics": true,
+        "pinnedChanged": true,
+        "closedHidesInspector": true,
+        "closedShowsReopenCapsule": true,
+        "reopensFullPanel": true,
+        "reopenPreservesPinnedAndDetail": true,
+        "reopenFast": true,
+        "keyboardToggles": true,
+        "stalePrefsStillOpen": true,
+        "reopenDidNotAddDomPermanently": true
+      },
+      "initial": {
+        "w": 1190,
+        "h": 790,
+        "dpr": 1.5,
+        "versionBadge": "数据源：DSH 宿主只读快照",
+        "winClosed": false,
+        "inspector": {
+          "rect": {
+            "x": 854,
+            "y": 42,
+            "w": 336,
+            "h": 722
+          },
+          "display": "flex",
+          "visibility": "visible",
+          "ariaHidden": "false"
+        },
+        "reopen": null,
+        "reopenStyles": null,
+        "detailText": "清洗\n正常\n已固定\n×\n行保留 / 丢弃\nRow retention\n30 / 30\n输入行 rowsIn\n30\n输出行 rowsOut\n30\n丢弃行 rowsDropped\n0\n保留率 retainedRatio\n100.0%\n口径\n只读清洗审计（显式配置驱动 Python 核心）\n原始 JSON\n{\n  \"rowsIn\": 30,\n  \"rowsOut\": 30,\n  \"rowsDropped\": 0,\n  \"retainedRatio\": 1\n}",
+        "detailChars": 228,
+        "pinned": [
+          {
+            "cls": "it it-clean is-active is-pinned",
+            "text": "行保留 / 丢弃\nRow retention\n30 / 30\n清洗 · 已固定"
+          }
+        ],
+        "cards": 12,
+        "items": 60,
+        "kpis": 6,
+        "dom": 1318,
+        "prefs": null,
+        "contentPadRight": "12px",
+        "closeBtn": {
+          "x": 1154,
+          "y": 50,
+          "w": 28,
+          "h": 28,
+          "expanded": "true",
+          "ctrl": "sd-inspector"
+        }
+      },
+      "pinnedBefore": {
+        "pinned": [
+          {
+            "cls": "it it-clean is-active is-pinned",
+            "text": "指标分布 · cost_ms\nPost-cleaning summary\nx̄ 121.367 ± 4.545\n清洗 ·"
+          }
+        ],
+        "detailChars": 258,
+        "detailText": "清洗\n信息\n已固定\n×\n指标分布 · cost_ms\nPost-cleaning summary\nx̄ 121.367 ± 4.545\ncount\n30\nmean\n121.3667\nstd\n4.5447\nmin / max\n113.000 / 131.000\n来源\nscidata-audit/v1 · summary.metrics\n原始 JSON\n{\n  \"count\": 30,\n  \"mean\": 121.3667,\n  \"std\": 4.5447,\n  \"min\": 113,\n  \"max\": 131\n}"
+      },
+      "closed": {
+        "winClosed": true,
+        "inspector": {
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "w": 0,
+            "h": 0
+          },
+          "display": "none",
+          "visibility": "visible",
+          "ariaHidden": "true"
+        },
+        "reopen": {
+          "rect": {
+            "x": 1160,
+            "y": 403,
+            "w": 30,
+            "h": 124
+          },
+          "text": "逐项详情\n60",
+          "ariaLabel": "展开逐项详情浏览器"
+        },
+        "reopenStyles": {
+          "writingMode": "horizontal-tb",
+          "display": "flex",
+          "zIndex": "30",
+          "opacity": "1"
+        },
+        "contentPadRight": "36px",
+        "dom": 1324
+      },
+      "reopened": {
+        "winClosed": false,
+        "inspector": {
+          "rect": {
+            "x": 854,
+            "y": 42,
+            "w": 336,
+            "h": 722
+          },
+          "display": "flex",
+          "visibility": "visible",
+          "ariaHidden": "false"
+        },
+        "detailText": "清洗\n信息\n已固定\n×\n指标分布 · cost_ms\nPost-cleaning summary\nx̄ 121.367 ± 4.545\ncount\n30\nmean\n121.3667\nstd\n4.5447\nmin / max\n113.000 / 131.000\n来源\nscidata-audit/v1 · summary.metrics\n原始 JSON\n{\n  \"count\": 30,\n  \"mean\": 121.3667,\n  \"std\": 4.5447,\n  \"min\": 113,\n  \"max\": 131\n}",
+        "pinned": [
+          {
+            "cls": "it it-clean is-active is-pinned",
+            "text": "指标分布 · cost_ms\nPost-cleaning summary\nx̄ 121.367 ± 4.545\n清洗 ·"
+          }
+        ],
+        "dom": 1318,
+        "prefs": "{\"theme\":\"dark\",\"benchOpen\":false,\"filter\":\"all\",\"sort\":\"type\",\"pinnedId\":\"clean:metric:cost_ms\"}"
+      },
+      "reopenedHoverPreview": {
+        "detailText": "清洗\n信息\n预览 · 已固定项保留\n异常截断\nOutliers clipped (IQR)\n1 处\n截断数 clipped\n1\n检测方法 outlierMethod\niqr\n说明\n只读审计：记录清洗阶段被截断/保留的异常点，不自动改数\n原始"
+      },
+      "reopenClickMsIncludingDriverSleep": 419,
+      "keyboard": {
+        "closedWin": true,
+        "closedReopen": true,
+        "reopenedWin": false,
+        "reopenedReopen": null
+      },
+      "stalePrefsReload": {
+        "winClosed": false,
+        "inspector": {
+          "rect": {
+            "x": 854,
+            "y": 42,
+            "w": 336,
+            "h": 722
+          },
+          "display": "flex",
+          "visibility": "visible",
+          "ariaHidden": "false"
+        },
+        "reopen": null,
+        "prefs": "{\"theme\":\"dark\",\"benchOpen\":false,\"filter\":\"all\",\"sort\":\"type\",\"pinnedId\":\"clean:metric:cost_ms\",\"inspectorOpen\":false}"
+      },
+      "errors": []
+    },
+    "lightTheme": {
+      "checks": {
+        "lightThemeApplied": true,
+        "lightInspectorVisible": true,
+        "lightCloseCapsule": true,
+        "lightReopenRestores": true,
+        "lightPinnedPreserved": true,
+        "darkRestored": true
+      },
+      "lightOpen": {
+        "theme": "light",
+        "bodyBg": "rgb(238, 241, 247)",
+        "inspector": {
+          "rect": {
+            "x": 854,
+            "y": 42,
+            "w": 336,
+            "h": 722
+          },
+          "display": "flex",
+          "ariaHidden": "false"
+        },
+        "pinned": [
+          "指标分布 · cost_ms"
+        ]
+      },
+      "lightClosed": {
+        "reopen": {
+          "rect": {
+            "x": 1152,
+            "y": 403,
+            "w": 38,
+            "h": 124
+          },
+          "text": "逐项详情\n60"
+        },
+        "inspector": {
+          "rect": {
+            "x": 0,
+            "y": 0,
+            "w": 0,
+            "h": 0
+          },
+          "display": "none",
+          "ariaHidden": "true"
+        }
+      },
+      "lightReopened": {
+        "inspector": {
+          "rect": {
+            "x": 854,
+            "y": 42,
+            "w": 336,
+            "h": 722
+          },
+          "display": "flex",
+          "ariaHidden": "false"
+        },
+        "pinned": [
+          "指标分布 · cost_ms"
+        ],
+        "detail": "清洗\n信息\n已固定\n×\n指标分布 · cost_ms\nPost-cleaning summary\nx̄ 121.367 ± 4.545\ncount\n30\nmean\n121.3667\nstd\n4.5447\nmin / max\n113.000 / 131.000\n来源\nscidata-audit/v1 · summary."
+      },
+      "darkRestored": true
+    }
+  },
+  "assets": {
+    "floatingWindow": {
+      "file": "assets/screenshot-13-floating-window.png",
+      "bytes": 709011,
+      "sha256": "844487d7aaec06fbe0850a3d245c523cc016d71ee999db50233378c8aab5475c"
+    },
+    "floatingLight": {
+      "file": "assets/screenshot-14-floating-light.png",
+      "bytes": 711158,
+      "sha256": "eccef9a43d20f03ef294c72fb374a3c7f11040a9df9fdf49ff2aefc146873c01"
+    },
+    "videoDesktop": {
+      "file": "assets/screenshot-15-dashboard-video.png",
+      "bytes": 722066,
+      "sha256": "ff05b35f4b9349c89c3367b86ac00c366458f3972c1395dd131d063e314b0fc6"
+    },
+    "videoLight": {
+      "file": "assets/screenshot-16-dashboard-video-light.png",
+      "bytes": 761392,
+      "sha256": "1eb95c97c05e30f8d9d5ddb5a3e33b74e3cceb5eadeda81820f6fe07bb8fe032"
+    },
+    "videoMobile": {
+      "file": "assets/screenshot-17-dashboard-video-mobile.png",
+      "bytes": 520010,
+      "sha256": "52f8cb7e44008e4a0e7751bd982ac8cc498a885438a5cdba477525075952b861"
+    },
+    "videoFallback": {
+      "file": "assets/screenshot-18-dashboard-video-fallback.png",
+      "bytes": 586004,
+      "sha256": "20b72363f407fd8870a9ab6946e00551fa6ff65171a0d1debe447aaf4d9e92f6"
+    },
+    "inspectorClosed": {
+      "file": "assets/screenshot-19-inspector-closed.png",
+      "bytes": 644044,
+      "sha256": "30106469ef0e6b0fe42c2c067725484442c58163a12ef3dc5d12c9bd552dcc6a"
+    },
+    "inspectorReopened": {
+      "file": "assets/screenshot-20-inspector-reopened.png",
+      "bytes": 705354,
+      "sha256": "e094207126096451c6799e5d6187d0f2426c0ed3ae6f263ca508703fed071e22"
+    },
+    "taskOverlay": {
+      "file": "assets/screenshot-21-task-overlay.png",
+      "bytes": 740500,
+      "sha256": "08fdcab424c7e15f2b0027e0c8c36161753bbb9ef135bb3a08794cebc0714e13"
+    }
+  },
+  "methodology": {
+    "videoGeometry": "实测量测 page/stage/fit/video/ambient getBoundingClientRect、computed border-radius/box-shadow/background/mask/filter；任务面板展开前后逐项对比；elementFromPoint 命中任务面板证明叠加在上",
+    "videoAppearance": "0.3.8 仅改 client.js 视频页 CSS：page padding 0、stage 全幅透明无边框无阴影、ambient 同源 cover + blur(52px) + 压暗、stage::after 径向/纵向暗角、fit 90cqw/160cqh 居中且透明无边框无阴影、前景 video 径向羽化 mask-image；实际截图来自真实 Chrome CDP 渲染",
+    "inspectorRecovery": "真实原生 WebView2 内用 CDP Input.dispatchMouseEvent 点击固定项、×（标题栏内 #sd-inspector 头部）、右侧恢复胶囊；同一 DOM/值逐项核对；键盘 i 用 Input.dispatchKeyEvent",
+    "nativeScreenshots": "CDP Page.captureScreenshot（WebView2 渲染像素 1785×1185）+ Win32 PrintWindow DPI-aware（1800×1200）"
+  }
+}

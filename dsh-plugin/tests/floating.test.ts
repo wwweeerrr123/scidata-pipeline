@@ -298,11 +298,11 @@ describe('floating host helpers', () => {
     expect(host.parseFloatingCommand('bogus')).toBeNull()
   })
 
-  it('only reuses a detached server whose reported version matches the current plugin (0.3.7 stale-server fix)', () => {
-    expect(serverVersionMatches('0.3.7', '0.3.7')).toBe(true)
-    expect(serverVersionMatches('0.3.6', '0.3.7')).toBe(false)
-    expect(serverVersionMatches('0.3.5', '0.3.7')).toBe(false)
-    expect(serverVersionMatches(undefined, '0.3.7')).toBe(false)
+  it('only reuses a detached server whose reported version matches the current plugin (0.3.8 stale-server fix)', () => {
+    expect(serverVersionMatches('0.3.8', '0.3.8')).toBe(true)
+    expect(serverVersionMatches('0.3.6', '0.3.8')).toBe(false)
+    expect(serverVersionMatches('0.3.5', '0.3.8')).toBe(false)
+    expect(serverVersionMatches(undefined, '0.3.8')).toBe(false)
     const source = readFileSync(join(resolvePluginRoot(), 'src/floating/host.ts'), 'utf8')
     expect(source).toContain('stopStaleFloatingRuntime')
     expect(source).toContain('/api/shutdown')
@@ -678,7 +678,7 @@ describe('floating app (jsdom DOM behaviour)', () => {
   })
 
   it('renders the full first-screen panel: 6 KPIs, cards, collapsed offline benchmark, inspector list', async () => {
-    // 0.3.7: a stale persisted inspectorOpen:false (e.g. from 0.3.5 where the
+    // 0.3.8: a stale persisted inspectorOpen:false (e.g. from 0.3.5 where the
     // close button had no recovery path) must never hide the inspector on boot.
     localStorage.setItem('scidata.floating.ui.v1', JSON.stringify({ inspectorOpen: false, theme: 'dark' }))
     container = document.createElement('div')
