@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.7（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
+
+- **重做「数据面板」视频外观**：`client.js` 移除 0.3.6 的彩色光晕/彩色羽化/前景 mask，改为中性暗色圆角镜头框（radius 23.4px）+ 同源视频放大模糊环境层（`blur(48px) saturate(.9) brightness(.56)`、opacity .82）+ 平滑中性暗角渐变 + 前景 `object-fit:contain`（无 mask、radius 18px），16:9 完整显示、无按钮（`buttons=0`）、缺失仍 3 orbs + grid 降级；真实截图无彩色脏边/糊边。
+- **固定视频区尺寸与位置**：`DashboardVideoView` 以 `pageRef` + layout-lock 锁定会话 viewArea 的 `position:fixed` 几何；真实 DSH 1440×900@1.5 任务面板展开后 page `280,76 1153×652`、stage `296,92 1121×620`、fit/video `306,92 1102×620` 全部不变（viewArea 652→512、composerSeat 172→312），任务面板叠加在上层（`elementFromPoint(854,600)` 命中任务面板），18/18 检查通过。
+- **修复真实界面右侧「逐项详情浏览器」不显示**：根因是真实 profile 旧 0.3.6 运行时被旧回环服务复用（只查 `health.ok`）；`host.ts` 新增严格 `serverVersionMatches` 并在不匹配时自动停旧窗/旧服务并启动 0.3.7（实测旧 0.3.6 server 21120/window 22460 → 0.3.7 server 9692/port 52625/window 15200）；`app.ts` 不再持久化 `inspectorOpen`，启动/恢复默认打开详情，关闭 × 有右侧「逐项详情 60」恢复胶囊；真实 WebView2 指针 UAT 12/12 + 浅色 6/6 全通过（含旧 prefs `inspectorOpen:false` 重载仍打开、固定项逐字保留）。
+- **真实对比与验证**：浮窗交互 DOM **1298 不变**、12 卡 / 60 项 / 6 KPI 不变、冷导航 178→42 ms；加载 A/B 15 进程中位 import **38.21 → 38.03 ms**、create **3.29 → 3.31 ms**、堆增量 3,230,296→3,206,792 B、RSS 6,098,944→6,062,080 B；tarball **40 文件、约 10.96 MB（精确 10,959,907 B）**；TS **254/254**、Python **96/96**、三套 tsc、`audit --check` 15/15、`sync-dashboard --check` 通过；停掉 DSH web 后浮窗独立存活、重启复用同一 server/window。只读审计、不自动改数；Python 1.0.4 与 demo 输出（填充缺失 1、截断异常 1、样本数 30）不变。合并 main 后立即发布 npm 0.3.7 并同步 awesome-dsh-plugin 条目。
+
 ### DSH Plugin 0.3.6（`dsh-scidata-plugin`，2026-12-25，配合 Python 核心 1.0.4）
 
 - **数据面板背景视频完整显示 + 圆角羽化（仅此两处修复之一）**：`client.js` 由 `object-fit: cover` 改为 `contain`，16:9 视频置于圆角舞台 `.dsh-sd-video-stage`（25.2px、`blur(38px)` 光晕）与 `.dsh-sd-video-fit`（19.8px、精确 16:9）内完整显示不裁切；`<video>` 加径向 82% mask，`.fit::after` 加径向羽化叠层；仍无任何按钮，缺失时保留 3 orbs + grid 纯 CSS 降级。第一版 `backdrop-filter: blur(13px)` 在真实截图中把视频糊成一团，已删除重做。

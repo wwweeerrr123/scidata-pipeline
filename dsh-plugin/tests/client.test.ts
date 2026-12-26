@@ -788,8 +788,8 @@ describe('client.js feedback UI', () => {
   })
 })
 
-describe('client.js video data panel (0.3.6)', () => {
-  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.6\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.6","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
+describe('client.js video data panel (0.3.7)', () => {
+  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.7\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.7","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
 
   async function resetRoot() {
     await React.act(async () => { root?.unmount() })
@@ -874,6 +874,15 @@ describe('client.js video data panel (0.3.6)', () => {
     expect(stage).not.toBeNull()
     expect(fit).not.toBeNull()
     expect(fit?.contains(video)).toBe(true)
+    const ambient = page.querySelector<HTMLVideoElement>('video.dsh-sd-video-ambient')
+    expect(ambient).not.toBeNull()
+    expect(stage?.contains(ambient)).toBe(true)
+    expect(ambient?.src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
+    expect(ambient?.muted).toBe(true)
+    expect(ambient?.loop).toBe(true)
+    expect(ambient?.getAttribute('aria-hidden')).toBe('true')
+    expect(ambient?.hasAttribute('controls')).toBe(false)
+    expect(page.querySelectorAll('video')).toHaveLength(2)
     expect(video.loop).toBe(true)
     expect(video.muted).toBe(true)
     expect(video.autoplay).toBe(true)
@@ -933,7 +942,7 @@ describe('client.js video data panel (0.3.6)', () => {
     React.act(() => { inner.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     await flush()
     expect(execute).toHaveBeenCalledTimes(1)
-    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.6\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
+    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.7\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
     execute.mockResolvedValueOnce({ ok: true, value: { result: { kind: 'success', text: restored } } })
     React.act(() => { dashboard.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     await flush()
@@ -987,14 +996,22 @@ describe('client.js video data panel (0.3.6)', () => {
     expect(source).toContain('DashboardVideoView')
     expect(source).toContain('dsh-sd-video-page')
     expect(source).toContain('object-fit: contain')
-    expect(source).not.toContain('object-fit: cover')
+    // 0.3.7: clean same-source blurred ambient video is allowed to cover; the
+    // foreground video must stay contain and must not carry a faded mask.
+    expect(source).toMatch(/\.dsh-sd-video-ambient \{[^}]*object-fit: cover/)
+    expect(source).toMatch(/\.dsh-sd-video \{[^}]*object-fit: contain/)
+    expect(source).not.toMatch(/\.dsh-sd-video \{[^}]*mask-image/)
     expect(source).toContain('dsh-sd-video-stage')
     expect(source).toContain('dsh-sd-video-fit')
-    expect(source).toContain('border-radius: clamp(18px')
-    expect(source).toContain('filter: blur(38px)')
-    expect(source).toContain('mask-image: radial-gradient')
-    expect(source).not.toContain('backdrop-filter: blur(13px)')
+    expect(source).toContain('dsh-sd-video-ambient')
+    expect(source).toContain('border-radius: clamp(20px')
+    expect(source).toContain('filter: blur(48px)')
+    expect(source).not.toContain('backdrop-filter: blur')
     expect(source).toContain('@supports not (width: 1cqw)')
+    expect(source).toContain('position = \'fixed\'')
+    expect(source).toContain('ResizeObserver')
+    expect(source).toContain("page.style.minHeight = '0px'")
+    expect(source).toContain('data-layout-lock')
     expect(source).toContain('/scidata-floating open')
     expect(source).toContain('media/dashboard.mp4')
     expect(source).toContain('data-conversation-tabs')

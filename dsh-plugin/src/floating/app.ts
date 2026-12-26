@@ -1306,7 +1306,10 @@ function loadPrefs(): void {
     if (parsed.filter === 'all' || ITEM_TYPES.includes(parsed.filter as ItemType)) state.filter = parsed.filter as ItemType | 'all'
     if (parsed.sort === 'type' || parsed.sort === 'name' || parsed.sort === 'status') state.sort = parsed.sort
     if (typeof parsed.pinnedId === 'string') state.pinnedId = parsed.pinnedId
-    if (typeof parsed.inspectorOpen === 'boolean') state.inspectorOpen = parsed.inspectorOpen
+    // 0.3.7: the detail inspector always starts open on every launch/restore.
+    // A previously persisted `inspectorOpen: false` (for example from 0.3.5,
+    // before the recovery tab existed) must never hide the inspector by
+    // default; closing it during a session still shows the right-edge tab.
   } catch { /* storage unavailable */ }
 }
 
@@ -1318,7 +1321,6 @@ function savePrefs(): void {
       filter: state.filter,
       sort: state.sort,
       pinnedId: state.pinnedId,
-      inspectorOpen: state.inspectorOpen,
     }))
   } catch { /* ignore */ }
 }
@@ -1365,7 +1367,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.6')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.7')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1902,7 +1904,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${esc(flashText || `下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.6'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.7'))}</span>`
 }
 
 function renderInspectorReopen(): void {
