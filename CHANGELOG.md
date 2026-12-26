@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.8（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
+
+- **只改「数据面板」视频边缘展示（全幅同源模糊氛围底 + 清晰前景径向羽化）**：`client.js` 去掉 0.3.7 的暗色圆角舞台/镜头框、fit 背景、阴影与 1px 白色描边，不再出现灰糊双边/硬边框/双层矩形；page padding 0、stage 全幅透明无边框无阴影；同源 ambient 视频 `inset:-16%`/132% 宽高/`object-fit:cover`/`blur(52px) saturate(1.22) contrast(1.06) brightness(.58)`/`opacity:1`/`scale(1.04)` 放大铺满整面板作无缝氛围底，`stage::after` 仅保留径向（中心透明→边缘 black 58%）+纵向（black 26%→透明→black 38%）暗角；前景 `.dsh-sd-video-fit` 居中 `min(90cqw,160cqh) × min(90cqh,50.625cqw)`（精确 16:9、无背景/无阴影/无描边、radius `clamp(24px,4.2vmin,56px)`），`video.dsh-sd-video` 保持 `object-fit:contain` 并用 `mask-image` 径向羽化（black 58% → 黑 86% 72% → 黑 42% 88% → transparent 100%）自然融进背景。仍无按钮、缺失媒体 3 orbs + grid 降级、`prefers-reduced-motion`/`visibilitychange` 保留。
+- **真实 DSH UAT（隔离 `DSH_HOME`，DSH 0.3.0-rc.5 web，Chrome headless CDP）**：桌面 1440×900@1.5 → mount 76 ms / ready 238 ms，page=stage `280,76 1153×652` 全幅、ambient `65,-46 1583×895` 覆盖整页、fit=video `338,110 1038×584`（16:9、radius 37.8px、无背景/阴影/描边）、mask radial-gradient、buttons 0、videos 2，20/20 检查 true；任务面板展开后 viewArea 652→512、composerSeat 172→312、taskPanel 176px，而视频区矩形全部不变并命中任务面板（叠加）；浅色 10/186 ms；移动端 390×844@2 2/2 ms、page 383×596、fit 345×194；媒体 404 → fallback/orbs=3/grid=true/buttons=0。真实原生 WebView2 复测详情浏览器关闭×→恢复胶囊→重开 12/12、浅色 6/6；Win32 PrintWindow 1800×1200 真实截图 v0.3.8。
+- **真实对比与验证**：浮窗交互 7 轮中位 43 ms（0.3.7 42 ms，属波动）、DOM 1298 不变、12 卡/60 项/6 KPI/charts 不变、refresh 6.0 ms、0 错误；加载 A/B 15 进程中位（0.3.7 最终包 vs 0.3.8 包）import 43.31→43.62 ms、create 3.55→3.61 ms、堆增量 3,249,032→3,239,736 B、RSS 6,000,640→6,041,600 B；包体 40 文件约 10.32 MB（精确字节见 `dsh-plugin/bench/package-stats-0.3.8.json`；PNG 7,795,097→7,153,110 B，无新增依赖）；TS 254/254、Python 96/96、三套 tsc、`audit --check` 15/15、`sync-dashboard --check` 通过。只读审计、不自动改数；Python 核心 1.0.4、旧入口/旧 tag/demo 输出（填充缺失 1、截断异常 1、样本数 30）不变；0.3.4–0.3.7 浮窗/详情浏览器不回退。合并 main 后立即发布 npm 0.3.8 并同步 awesome-dsh-plugin 条目。
+
 ### DSH Plugin 0.3.7（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
 
 - **重做「数据面板」视频外观**：`client.js` 移除 0.3.6 的彩色光晕/彩色羽化/前景 mask，改为中性暗色圆角镜头框（radius 23.4px）+ 同源视频放大模糊环境层（`blur(48px) saturate(.9) brightness(.56)`、opacity .82）+ 平滑中性暗角渐变 + 前景 `object-fit:contain`（无 mask、radius 18px），16:9 完整显示、无按钮（`buttons=0`）、缺失仍 3 orbs + grid 降级；真实截图无彩色脏边/糊边。

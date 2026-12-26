@@ -219,7 +219,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     @media (max-width: 559px) { .dsh-sf-backdrop { padding: 8px; } .dsh-sf-panel { padding: 14px; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); } .dsh-sf-actions { justify-content: stretch; } .dsh-sf-actions .dsh-sf-primary, .dsh-sf-actions .dsh-sf-secondary { flex: 1 1 auto; } }
 @media (pointer: coarse) { .dsh-sf-toggle, .dsh-sf-primary, .dsh-sf-secondary, .dsh-sf-icon-btn { min-height: 44px; } .dsh-sf-icon-btn { min-width: 44px; } .dsh-sf-input { font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { .dsh-sf-toggle, .dsh-sf-input { transition: none; } }
-    .dsh-sd-video-page { position: relative; display: flex; align-items: stretch; justify-content: center; width: 100%; height: 100%; min-height: 100%; flex: 1 1 auto; align-self: stretch; overflow: hidden; isolation: isolate; padding: clamp(10px, 1.8vmin, 22px); background: linear-gradient(180deg, color-mix(in srgb, var(--dsw-alias-bg-base, Canvas) 94%, black), color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 76%, black)); color: var(--dsw-alias-label-primary); contain: layout paint style; }
+    .dsh-sd-video-page { position: relative; display: flex; align-items: stretch; justify-content: center; width: 100%; height: 100%; min-height: 100%; flex: 1 1 auto; align-self: stretch; overflow: hidden; isolation: isolate; padding: 0; background: color-mix(in srgb, black 88%, var(--dsw-alias-bg-base, Canvas)); color: var(--dsw-alias-label-primary); contain: layout paint style; }
     .dsh-sd-video-page *, .dsh-sd-video-page *::before, .dsh-sd-video-page *::after { box-sizing: border-box; }
     .dsh-sd-video-fallback { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(120% 92% at 16% 10%, color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent), transparent 60%), radial-gradient(96% 82% at 84% 22%, color-mix(in srgb, var(--dsw-alias-state-success-primary) 22%, transparent), transparent 62%), radial-gradient(110% 90% at 52% 108%, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 24%, transparent), transparent 66%), linear-gradient(150deg, var(--dsw-alias-bg-base, Canvas), var(--dsw-alias-bg-layer-1, Canvas)); }
     .dsh-sd-video-orb { position: absolute; display: block; border-radius: 50%; filter: blur(52px); opacity: .58; animation: dsh-sd-orb 18s ease-in-out infinite alternate; }
@@ -227,14 +227,14 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     .dsh-sd-video-orb.is-b { width: 38vmin; height: 38vmin; right: 4%; top: 16%; background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 48%, transparent); animation-delay: -6s; }
     .dsh-sd-video-orb.is-c { width: 44vmin; height: 44vmin; left: 34%; bottom: -12%; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 46%, transparent); animation-delay: -11s; }
     .dsh-sd-video-grid { position: absolute; inset: 0; opacity: .5; background-image: linear-gradient(color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent) 1px, transparent 1px); background-size: 46px 46px; -webkit-mask-image: radial-gradient(72% 72% at 50% 48%, Canvas, transparent); mask-image: radial-gradient(72% 72% at 50% 48%, Canvas, transparent); }
-    .dsh-sd-video-stage { position: relative; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; isolation: isolate; container-type: size; border-radius: clamp(20px, 2.6vmin, 34px); background: color-mix(in srgb, black 84%, var(--dsw-alias-bg-base, Canvas)); box-shadow: 0 22px 54px color-mix(in srgb, black 30%, transparent), 0 0 0 1px color-mix(in srgb, white 10%, transparent) inset; }
-    .dsh-sd-video-ambient { position: absolute; inset: -18%; z-index: 0; display: block; width: 136%; height: 136%; object-fit: cover; object-position: 50% 50%; filter: blur(48px) saturate(.9) brightness(.56); opacity: .82; pointer-events: none; user-select: none; }
-    .dsh-sd-video-stage::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: inherit; background: linear-gradient(90deg, color-mix(in srgb, black 42%, transparent) 0%, transparent 6%, transparent 94%, color-mix(in srgb, black 42%, transparent) 100%), radial-gradient(ellipse 82% 82% at 50% 50%, transparent 56%, color-mix(in srgb, black 40%, transparent) 100%), linear-gradient(180deg, color-mix(in srgb, black 14%, transparent) 0%, color-mix(in srgb, black 34%, transparent) 100%); }
-    .dsh-sd-video-fit { position: absolute; left: 50%; top: 50%; z-index: 2; transform: translate(-50%, -50%); width: min(100cqw, 177.7778cqh); height: min(100cqh, 56.25cqw); max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: clamp(12px, 2vmin, 24px); overflow: hidden; background: color-mix(in srgb, black 86%, var(--dsw-alias-bg-base, Canvas)); box-shadow: 0 16px 40px color-mix(in srgb, black 38%, transparent), 0 0 0 1px color-mix(in srgb, white 14%, transparent); }
-    .dsh-sd-video { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; object-position: 50% 50%; pointer-events: none; user-select: none; background: transparent; border-radius: inherit; }
-    @supports not (width: 1cqw) { .dsh-sd-video-fit { inset: 0; margin: auto; transform: none; width: 100%; height: 100%; } }
+    .dsh-sd-video-stage { position: relative; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; isolation: isolate; container-type: size; border-radius: 0; background: transparent; box-shadow: none; }
+    .dsh-sd-video-ambient { position: absolute; inset: -16%; z-index: 0; display: block; width: 132%; height: 132%; object-fit: cover; object-position: 50% 50%; filter: blur(52px) saturate(1.22) contrast(1.06) brightness(.58); opacity: 1; transform: scale(1.04); pointer-events: none; user-select: none; }
+    .dsh-sd-video-stage::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: 0; background: radial-gradient(ellipse 112% 108% at 50% 46%, transparent 0%, color-mix(in srgb, black 8%, transparent) 40%, color-mix(in srgb, black 34%, transparent) 72%, color-mix(in srgb, black 58%, transparent) 100%), linear-gradient(180deg, color-mix(in srgb, black 26%, transparent) 0%, transparent 20%, transparent 78%, color-mix(in srgb, black 38%, transparent) 100%); }
+    .dsh-sd-video-fit { position: absolute; left: 50%; top: 50%; z-index: 2; transform: translate(-50%, -50%); width: min(90cqw, 160cqh); height: min(90cqh, 50.625cqw); max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: clamp(24px, 4.2vmin, 56px); overflow: visible; background: transparent; box-shadow: none; }
+    .dsh-sd-video { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; object-position: 50% 50%; pointer-events: none; user-select: none; background: transparent; border-radius: inherit; -webkit-mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, black 0%, black 58%, color-mix(in srgb, black 86%, transparent) 72%, color-mix(in srgb, black 42%, transparent) 88%, transparent 100%); mask-image: radial-gradient(ellipse 50% 50% at 50% 50%, black 0%, black 58%, color-mix(in srgb, black 86%, transparent) 72%, color-mix(in srgb, black 42%, transparent) 88%, transparent 100%); }
+    @supports not (width: 1cqw) { .dsh-sd-video-fit { inset: 5%; margin: auto; transform: none; width: 90%; height: 90%; } }
     @keyframes dsh-sd-orb { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(5%, -4%, 0) scale(1.1); } }
-    @media (prefers-reduced-motion: reduce) { .dsh-sd-video-orb { animation: none; } .dsh-sd-video-ambient { opacity: .68; filter: blur(48px) saturate(.86) brightness(.46); } }
+    @media (prefers-reduced-motion: reduce) { .dsh-sd-video-orb { animation: none; } .dsh-sd-video-ambient { transform: none; filter: blur(52px) saturate(1.16) contrast(1.04) brightness(.5); } }
     `;
 
     // One shared <style> element in document.head instead of an inline <style>
@@ -407,12 +407,15 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       return undefined;
     }
 
-    // ---------------- 0.3.5/0.3.7 immersive video tab + floating window bridge ----------------
+    // ---------------- 0.3.5/0.3.8 immersive video tab + floating window bridge ----------------
     //
     // The DSH 「数据面板」 tab is an auto-playing, looping, muted video page
-    // with no buttons. Since 0.3.7 the video is fully visible (object-fit:
-    // contain, no crop) inside a rounded soft stage with feathered, blurred
-    // edges. Opening the tab (or clicking the tab again after the floating
+    // with no buttons. Since 0.3.8 the video panel is a full-bleed seamless
+    // ambience: the same source is scaled/covered and heavily blurred as the
+    // whole backdrop, while the clear contain-sized foreground video sits
+    // rounded and centered with a radial feather mask melting its edges into
+    // that backdrop (no hard border, no dark double frame, no grey bars).
+    // Opening the tab (or clicking the tab again after the floating
     // panel was closed) calls the read-only host command /scidata-floating
     // open, which starts/reuses the detached loopback server + native WebView2
     // window. The same loopback origin serves the bundled video at

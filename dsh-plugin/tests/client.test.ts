@@ -788,8 +788,8 @@ describe('client.js feedback UI', () => {
   })
 })
 
-describe('client.js video data panel (0.3.7)', () => {
-  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.7\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.7","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
+describe('client.js video data panel (0.3.8)', () => {
+  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.8\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.8","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
 
   async function resetRoot() {
     await React.act(async () => { root?.unmount() })
@@ -942,7 +942,7 @@ describe('client.js video data panel (0.3.7)', () => {
     React.act(() => { inner.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     await flush()
     expect(execute).toHaveBeenCalledTimes(1)
-    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.7\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
+    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.8\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
     execute.mockResolvedValueOnce({ ok: true, value: { result: { kind: 'success', text: restored } } })
     React.act(() => { dashboard.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     await flush()
@@ -996,16 +996,23 @@ describe('client.js video data panel (0.3.7)', () => {
     expect(source).toContain('DashboardVideoView')
     expect(source).toContain('dsh-sd-video-page')
     expect(source).toContain('object-fit: contain')
-    // 0.3.7: clean same-source blurred ambient video is allowed to cover; the
-    // foreground video must stay contain and must not carry a faded mask.
+    // 0.3.8: same-source heavily blurred ambient covers the whole panel while
+    // the clear contain foreground video uses a radial feather mask to melt
+    // into it; no hard border, dark fit box or inset 1px outline.
     expect(source).toMatch(/\.dsh-sd-video-ambient \{[^}]*object-fit: cover/)
     expect(source).toMatch(/\.dsh-sd-video \{[^}]*object-fit: contain/)
-    expect(source).not.toMatch(/\.dsh-sd-video \{[^}]*mask-image/)
+    expect(source).toMatch(/\.dsh-sd-video \{[^}]*-webkit-mask-image: radial-gradient/)
+    expect(source).toMatch(/\.dsh-sd-video \{[^}]*[^-]mask-image: radial-gradient/)
+    expect(source).toMatch(/\.dsh-sd-video-fit \{[^}]*background: transparent/)
+    expect(source).toMatch(/\.dsh-sd-video-fit \{[^}]*box-shadow: none/)
+    expect(source).toMatch(/\.dsh-sd-video-stage \{[^}]*background: transparent/)
+    expect(source).toMatch(/\.dsh-sd-video-stage \{[^}]*box-shadow: none/)
+    expect(source).not.toMatch(/\.dsh-sd-video-fit \{[^}]*0 0 0 1px/)
     expect(source).toContain('dsh-sd-video-stage')
     expect(source).toContain('dsh-sd-video-fit')
     expect(source).toContain('dsh-sd-video-ambient')
-    expect(source).toContain('border-radius: clamp(20px')
-    expect(source).toContain('filter: blur(48px)')
+    expect(source).toContain('border-radius: clamp(24px')
+    expect(source).toContain('filter: blur(52px)')
     expect(source).not.toContain('backdrop-filter: blur')
     expect(source).toContain('@supports not (width: 1cqw)')
     expect(source).toContain('position = \'fixed\'')
