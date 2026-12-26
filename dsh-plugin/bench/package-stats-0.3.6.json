@@ -1,0 +1,61 @@
+{
+ "tarball": "dsh-scidata-plugin-0.3.6.tgz",
+ "tarball_bytes": 10395392,
+ "files": 39,
+ "uncompressed_bytes": 11634003,
+ "largest": [
+  {
+   "path": "package/floating/media/dashboard-loop.mp4",
+   "bytes": 2764407
+  },
+  {
+   "path": "package/assets/screenshot-16-dashboard-video-light.png",
+   "bytes": 1006917
+  },
+  {
+   "path": "package/assets/screenshot-15-dashboard-video.png",
+   "bytes": 926850
+  },
+  {
+   "path": "package/assets/screenshot-17-dashboard-video-mobile.png",
+   "bytes": 873424
+  },
+  {
+   "path": "package/floating/sdk/Microsoft.Web.WebView2.Core.dll",
+   "bytes": 713072
+  },
+  {
+   "path": "package/assets/screenshot-20-inspector-reopened.png",
+   "bytes": 708435
+  },
+  {
+   "path": "package/assets/screenshot-13-floating-window.png",
+   "bytes": 706964
+  },
+  {
+   "path": "package/assets/screenshot-14-floating-light.png",
+   "bytes": 688345
+  },
+  {
+   "path": "package/assets/screenshot-19-inspector-closed.png",
+   "bytes": 672548
+  },
+  {
+   "path": "package/assets/screenshot-18-dashboard-video-fallback.png",
+   "bytes": 599116
+  },
+  {
+   "path": "package/assets/screenshot-7-feedback-receipt.png",
+   "bytes": 244850
+  },
+  {
+   "path": "package/floating/sdk/WebView2Loader.dll",
+   "bytes": 195440
+  }
+ ],
+ "png_bytes": 7236170,
+ "js_bytes": 341714,
+ "lib_bytes": 272212,
+ "client_bytes": 69502,
+ "docs_bytes": 231315
+}

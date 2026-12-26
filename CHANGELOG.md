@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.6（`dsh-scidata-plugin`，2026-12-25，配合 Python 核心 1.0.4）
+
+- **数据面板背景视频完整显示 + 圆角羽化（仅此两处修复之一）**：`client.js` 由 `object-fit: cover` 改为 `contain`，16:9 视频置于圆角舞台 `.dsh-sd-video-stage`（25.2px、`blur(38px)` 光晕）与 `.dsh-sd-video-fit`（19.8px、精确 16:9）内完整显示不裁切；`<video>` 加径向 82% mask，`.fit::after` 加径向羽化叠层；仍无任何按钮，缺失时保留 3 orbs + grid 纯 CSS 降级。第一版 `backdrop-filter: blur(13px)` 在真实截图中把视频糊成一团，已删除重做。
+- **修复右侧「逐项详情浏览器」关闭后无法恢复（之二）**：`src/floating/app.ts` / `app.css` 新增仅关闭时创建的右侧竖排 `.insp-reopen` 胶囊 tab（30×125、「逐项详情 60」），`toggleInspector()` 统一处理开关/`aria-hidden`/焦点/偏好，支持 `i` 键；重开后固定项/筛选/搜索状态完整保留，首屏 DOM 仍 1298。
+- **真实 UAT 与性能**：视频页桌面 `mountMs=62` / `videoReadyMs=394`、fit/video `1153×649`、9/9 布局检查、`buttons=0`；浅色 9/172 ms；移动端视频 `383×215` 完整居中；缺失降级 `orbs=3`、`grid=true`；原生浮窗 pid 25540 / 1800×1200 / `firstPaintMs=2231`；关闭→恢复 `hidden:true→false` 同 pid；详情关闭→恢复 5.9 ms、状态逐字保留。浮窗交互 7 轮中位 **178 ms / 1298 DOM**（0.3.5 181 ms，−1.7% 属波动）；加载 A/B 15 进程中位 import **42.68 → 42.84 ms**、create **3.63 → 3.62 ms**、堆增量 3.101 → 3.079 MB、RSS 5.836 → 5.816 MB；tarball **39 文件、约 10.40 MB**（精确字节见 `dsh-plugin/bench/package-stats-0.3.6.json`）。
+- **验证与发布**：TS **253/253**、Python **96/96**、三套 tsc、`audit --check` 15/15、`sync-dashboard --check`；Python 核心 1.0.4 与 demo 输出（填充 1、截断 1、样本 30）不变，只读审计、不自动改数。合并 main 后立即发布 npm 0.3.6 并同步 awesome-dsh-plugin 条目。完整说明见 [`dsh-plugin/CHANGELOG.md`](dsh-plugin/CHANGELOG.md) 与 [`dsh-plugin/README.md`](dsh-plugin/README.md)。
+
 ### DSH Plugin 0.3.3（`dsh-scidata-plugin`，配合 Python 核心 1.0.4）
 
 - **实时数据面板外观与体验重做**：点开原生 `数据面板` 标签后第一眼就是完整只读审计界面（不再停留在“打开完整面板”引导页）。采用 DSH context 面板风格并升级：高密度多卡片网格、深色主题（兼容浅色）、圆角卡片、紧凑 KPI、环形图 + 图例、分段进度条 / 时间轴、分组统计、可折叠与筛选列表、状态色高亮、细腻悬停/过渡动画；全部颜色来自 DSH 主题 token，支持 `prefers-reduced-motion`。

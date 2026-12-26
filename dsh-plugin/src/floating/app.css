@@ -421,6 +421,28 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2
   background: color-mix(in srgb, var(--panel) 72%, transparent);
 }
 .win.is-inspector-closed .inspector { display: none; }
+.win.is-inspector-closed .content { padding-right: 36px; }
+.insp-reopen {
+  position: absolute; right: 0; top: 50%; transform: translateY(-50%);
+  z-index: 30; display: flex; flex-direction: column; align-items: center; gap: 7px;
+  width: 30px; padding: 10px 5px 11px;
+  border: 1px solid var(--line-strong); border-right: none;
+  border-radius: 12px 0 0 12px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 22%, var(--panel)), var(--panel-2));
+  color: var(--text-2);
+  box-shadow: -10px 0 26px color-mix(in srgb, black 24%, transparent);
+  transition: width 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+  animation: sd-rise 0.18s ease-out both;
+}
+.insp-reopen:hover, .insp-reopen:focus-visible {
+  width: 38px; color: var(--accent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 30%, var(--panel)), var(--panel));
+  box-shadow: -12px 0 30px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.insp-reopen-ico { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.insp-reopen-txt { writing-mode: vertical-rl; text-orientation: mixed; font-size: 11.5px; font-weight: 650; letter-spacing: 0.16em; line-height: 1; }
+.insp-reopen-n { font-size: 10px; font-variant-numeric: tabular-nums; padding: 1px 4px; border-radius: 999px; background: var(--panel-3); color: var(--text-3); }
+@media (prefers-reduced-motion: reduce) { .insp-reopen { transition: none; animation: none; } }
 .insp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 6px 12px; }
 .insp-title { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
 .insp-title b { font-size: 12.5px; font-weight: 650; white-space: nowrap; }

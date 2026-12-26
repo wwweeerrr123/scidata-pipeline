@@ -788,8 +788,8 @@ describe('client.js feedback UI', () => {
   })
 })
 
-describe('client.js video data panel (0.3.5)', () => {
-  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.5\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.5","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
+describe('client.js video data panel (0.3.6)', () => {
+  const FLOATING_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.6\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.6","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":false,"url":"http://127.0.0.1:4321/","message":"系统浮窗运行中"}'
 
   async function resetRoot() {
     await React.act(async () => { root?.unmount() })
@@ -869,6 +869,11 @@ describe('client.js video data panel (0.3.5)', () => {
     expect(page.getAttribute('aria-label')).toContain('数据面板')
     const video = find<HTMLVideoElement>('video.dsh-sd-video')
     expect(video.src).toBe('http://127.0.0.1:4321/media/dashboard.mp4')
+    const stage = page.querySelector('.dsh-sd-video-stage')
+    const fit = page.querySelector('.dsh-sd-video-fit')
+    expect(stage).not.toBeNull()
+    expect(fit).not.toBeNull()
+    expect(fit?.contains(video)).toBe(true)
     expect(video.loop).toBe(true)
     expect(video.muted).toBe(true)
     expect(video.autoplay).toBe(true)
@@ -885,6 +890,7 @@ describe('client.js video data panel (0.3.5)', () => {
     expect(page.getAttribute('data-video-state')).toBe('fallback')
     expect(page.getAttribute('data-video-src')).toBe('none')
     expect(page.querySelector('video')).toBeNull()
+    expect(page.querySelector('.dsh-sd-video-stage')).toBeNull()
     expect(page.querySelectorAll('.dsh-sd-video-orb')).toHaveLength(3)
     expect(page.querySelector('.dsh-sd-video-grid')).not.toBeNull()
   })
@@ -927,7 +933,7 @@ describe('client.js video data panel (0.3.5)', () => {
     React.act(() => { inner.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     await flush()
     expect(execute).toHaveBeenCalledTimes(1)
-    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.5\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
+    const restored = '✓ SciData 系统浮窗 · open · 插件 0.3.6\nSCIDATA_FLOATING_RESULT {"ok":true,"url":"http://127.0.0.1:4321/","windowRunning":true,"hidden":false,"alreadyRunning":true,"message":"系统浮窗已从系统托盘恢复（pid 20）"}'
     execute.mockResolvedValueOnce({ ok: true, value: { result: { kind: 'success', text: restored } } })
     React.act(() => { dashboard.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) })
     await flush()
@@ -980,7 +986,15 @@ describe('client.js video data panel (0.3.5)', () => {
     }
     expect(source).toContain('DashboardVideoView')
     expect(source).toContain('dsh-sd-video-page')
-    expect(source).toContain('object-fit: cover')
+    expect(source).toContain('object-fit: contain')
+    expect(source).not.toContain('object-fit: cover')
+    expect(source).toContain('dsh-sd-video-stage')
+    expect(source).toContain('dsh-sd-video-fit')
+    expect(source).toContain('border-radius: clamp(18px')
+    expect(source).toContain('filter: blur(38px)')
+    expect(source).toContain('mask-image: radial-gradient')
+    expect(source).not.toContain('backdrop-filter: blur(13px)')
+    expect(source).toContain('@supports not (width: 1cqw)')
     expect(source).toContain('/scidata-floating open')
     expect(source).toContain('media/dashboard.mp4')
     expect(source).toContain('data-conversation-tabs')

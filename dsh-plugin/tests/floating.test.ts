@@ -715,6 +715,32 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(ready!.version).toBe('0.3.4')
   })
 
+  it('closes the detail inspector with × and restores the whole panel from the right-edge tab or i without losing pinned state', () => {
+    expect(container.querySelector('.win')?.classList.contains('is-inspector-closed')).toBe(false)
+    expect(container.querySelector('.insp-reopen')).toBeNull()
+    const close = container.querySelector<HTMLElement>('.insp-head [data-act="insp-toggle"]')!
+    expect(close.getAttribute('aria-expanded')).toBe('true')
+    close.click()
+    expect(container.querySelector('.win')?.classList.contains('is-inspector-closed')).toBe(true)
+    expect(container.querySelector('#sd-inspector')?.getAttribute('aria-hidden')).toBe('true')
+    const reopen = container.querySelector<HTMLElement>('.insp-reopen')!
+    expect(reopen).not.toBeNull()
+    expect(reopen.textContent).toContain('逐项详情')
+    expect(reopen.getAttribute('aria-label')).toContain('展开逐项详情浏览器')
+    expect(reopen.querySelector('.insp-reopen-n')?.textContent).toBe('60')
+    reopen.click()
+    expect(container.querySelector('.win')?.classList.contains('is-inspector-closed')).toBe(false)
+    expect(container.querySelector('.insp-reopen')).toBeNull()
+    expect(container.querySelector('#sd-inspector')?.getAttribute('aria-hidden')).toBe('false')
+    expect(container.querySelector('.insp-detail')?.textContent).toContain('行保留 / 丢弃')
+    expect(container.querySelector('.insp-detail')?.textContent).toContain('已固定')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))
+    expect(container.querySelector('.insp-reopen')).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))
+    expect(container.querySelector('.insp-reopen')).toBeNull()
+    expect(container.querySelector('.win')?.classList.contains('is-inspector-closed')).toBe(false)
+  })
+
   it('expands the offline benchmark card with its synthetic/offline banner and table', async () => {
     const toggle = container.querySelector<HTMLElement>('[data-act="bench-toggle"]')!
     toggle.click()
