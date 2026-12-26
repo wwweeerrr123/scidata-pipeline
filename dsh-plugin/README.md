@@ -1,8 +1,37 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.3.10`，适配仓库 `v1.0.4` 的 Python CLI。`0.3.10` 只修复「数据面板」视频边缘外观：去掉 0.3.9 的深色页底、同源放大模糊氛围底、舞台暗角、径向羽化、圆角前景框和始终垫在视频后面的 3-orbs/网格 fallback，改为**单层清晰 16:9 视频 + 四条边线性渐隐到面板背景色**（浅色白 / 深色 `rgb(21,21,23)` 跟随 DSH 主题 token，无黑框、暗角、脏边、放大光斑或双层框）；`fallback` 仅在视频缺失/404 时渲染，0.3.7 的任务面板叠加几何锁定不变。系统级悬浮窗、详情浏览器、标签联动、只读实时审计与既有交互全部保留；Python 核心保持 1.0.4，只读复述/审计/验证/可视化定位不变。合并 main 后立即发布 npm 0.3.10 并同步社区条目。
+SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.3.11`，适配仓库 `v1.0.4` 的 Python CLI。`0.3.11` 只收窄「数据面板」视频边缘的羽化过渡范围：把 0.3.10 的 `42px` / `clamp(20px, 6.5cqmin, 64px)`（1440×900 实测 42.38px、移动端 24.895px）改为 `18px` / `clamp(10px, 2.6cqmin, 24px)`（实测 16.952px / 移动端 10px），去掉过宽的黑/白/灰晕边，让单层清晰 16:9 视频画面更饱满自然；其余视频 CSS/逻辑（主题 token 背景、单层 `<video>`、两条 linear-gradient + `mask-composite: intersect`、无 ambient/暗角/光斑/硬框/按钮、视频缺失时才 fallback、0.3.7 任务面板叠加几何锁定）全部不动。系统级悬浮窗、详情浏览器、标签联动、只读实时审计与既有交互全部保留；Python 核心保持 1.0.4，只读复述/审计/验证/可视化定位不变。合并 main 后立即发布 npm 0.3.11 并同步社区条目。
 
-## 0.3.10：数据面板视频单层四边渐隐修复（当前版本）
+## 0.3.11：数据面板视频边缘羽化收窄到最外缘（当前版本）
+
+- **只改「数据面板」视频边缘过渡范围**：0.3.10 的单层清晰 16:9 视频 + 四边 linear-gradient 渐隐方向正确，但羽化宽度 `42px` / `clamp(20px, 6.5cqmin, 64px)` 偏宽（1440×900 实测 42.38px、移动端 24.895px），四周形成过宽的黑/白/灰晕边，清晰画面被挤小。0.3.11 只收窄这一个参数：`.dsh-sd-video-fit` 的 `--dsh-sd-video-feather` 改为 `18px`，`@supports (width: 1cqw)` 下改为 `clamp(10px, 2.6cqmin, 24px)`；其余视频 CSS/逻辑（单层 `<video>`、`object-fit: contain`、两条 `linear-gradient` + `mask-composite: intersect`、主题 token 背景、无 ambient/暗角/光斑/硬框/按钮、仅视频缺失时渲染 fallback、0.3.7 layout-lock）全部不动。
+- **隔离 DSH Web 0.3.11 真实验证（DSH 0.3.0-rc.5 web :3082，`DSH_HOME=tmp/dsh-home-036`，Chrome headless CDP）**：桌面 1440×900@1.5 浅色 `mountMs=64`、`videoReadyMs=858`、`state=playing`、`videos=1`、`buttons=0`、`objectFit=contain`；page=stage `280,76 1153×652`，fit=video `338,110 1038×584`，`pageBg=bodyBg=rgb(255,255,255)`，computed mask 两条 linear-gradient（羽化 **16.952px**，0.3.10 为 42.38px）、`maskComposite=intersect, intersect`，`fallbackPresent=false / orbCount=0 / gridPresent=false`，**25/25 检查 true**（新增 `narrowEdgeFeather`）。深色主题 `mountMs=10 / videoReadyMs=177`、`rgb(21,21,23)`、羽化 16.952px、**16/16**；浅色 `11/177`、`rgb(255,255,255)`、16.952px、**16/16**；移动端 390×844@2 `2/2`、page/stage `0,76 383×596`、fit/video `19,277 345×194`、羽化 **10px**、无横向溢出、**16/16**。
+- **任务面板叠加几何不变**：展开后 `viewArea` 高度 `652→512`、`composerSeat` `172→312`、`taskPanel` `36→176`，而 page/stage/fit/video 四矩形仍为 `280,76 1153×652` 与 `338,110 1038×584`，`elementFromPoint(854,600)` 命中 `SPAN.DXuOLW_progress`（任务面板叠加在上层）。媒体临时移走（404）→ `state=fallback`、无 video/stage、`fallbackPresent=true`、`orbs=3`、`grid=true`、`buttons=0`、health `version=0.3.11 / mediaAvailable=false / mediaStatus=404`，测试后恢复。
+- **真实桌面 DSH（Electron 44.11.5，真实 profile）真机验证**：部署 0.3.11 最终构建并重启 DeepSeek Harness，点击顶部「数据面板」→ 回环服务 pid 22712 / port 54319（health `version=0.3.11 / mediaAvailable=true`）+ 原生窗 pid 31556（hwnd 4195566，1800×1200@150%，`firstPaintMs=192`、`navToReadyMs=187.87`）；真实 1941×1243 数据面板截图（Win32 PrintWindow）为单层清晰 16:9 视频，仅最外缘窄羽化融入纯深色底，无宽黑边/暗角/灰白晕边/放大光斑/双层框、无按钮；真实浮窗为 v0.3.11，6 KPI / 12 卡 / 双折线图 / **60 项逐项详情浏览器打开并固定**（snapshot 含完整 sample series）。最小化 DSH 主窗后浮窗仍可见存活（`mainIconic=True / floatingProcessAlive=True / hidden=False`），随后恢复主窗。
+- **既有功能回归（代码未改）**：隔离原生 WebView2（CDP 9333）详情浏览器默认显示、× 关闭 → 「逐项详情 60」恢复胶囊 → 重开保留 pinned 与详情 **12/12**；浅色 **6/6**；v0.3.11 截图为最终 60 项数据。
+- **真实对比（0.3.10 → 0.3.11，无合成）**：浮窗交互（`bench/interaction-0.3.11.json`，Chrome headless/CDP 7 轮中位、1200×800@1.5、真实 0.3.11 回环服务）：冷导航 → 12 卡 **45 → 44 ms**、**DOM 1298 不变**、12 卡 / 60 项 / 6 KPI / charts（donut 1、treemap 4、line 2、bubble 1、cmp 6）不变；筛选 1.1→1.1、固定 2.5→2.5、搜索 0.5→0.3、排序 0.7→0.6、主题 0.1→0.0、基准折叠 1.6→1.7、键盘 9.3→9.5、恢复详情 4.6→4.1、`POST /api/refresh` 5.7→6.4 ms（±1 ms 级同机波动，浮窗 JS/DOM 未改）、0 错误。加载/内存（`bench/results-load-0.3.11.json`，同路径依赖、交错 A/B、15 个新 Node 进程中位，0.3.10 最终包 vs 0.3.11 包）：import **45.05 → 45.25 ms**（+0.20 ms）、create **3.66 → 3.64 ms**（−0.02 ms）、import 堆增量 **3,243,944 → 3,228,760 B**（−15,184 B / −14.8 KiB）、import RSS 增量 **6,225,920 → 6,283,264 B**（+57,344 B / +0.92%）；导出 74 / 工具 4 不变。包体（`bench/package-stats-0.3.11.json`）：**40 文件、约 11.1 MB**（精确字节见 JSON；全部 PNG 资产合计 7,899,662 B（含 9 张 0.3.11 真实截图，已无损压缩），较 0.3.10 的 8,536,609 B 更小；无新增依赖，仍仅 `yaml@2.9.1`）。
+- **测试与边界**：TS **255/255**（7 文件；client 34、floating 38，新增 `--dsh-sd-video-feather: 18px` / `clamp(10px, 2.6cqmin, 24px)` 与旧值排除断言）、Python **96/96**、三套 `tsc --noEmit` 全绿、`node --check client.js`、`audit --check` **15/15**、`sync-dashboard --check` 通过；`bench/video-0.3.11.json`、`interaction-0.3.11.json`、`results-load-0.3.11.json`、`package-stats-0.3.11.json`、`audit-0.3.11.json`、`dashboard-data-0.3.11.json` 全部为真实产物。Python 核心保持 **1.0.4**、默认清洗语义与旧入口/旧 tag/demo 输出（填充缺失 1、截断异常 1、样本数 30）不变；只读审计、不自动改数；0.3.4–0.3.10 的浮窗、详情浏览器、恢复与既有交互不回退。合并 main 后立即发布 npm 0.3.11 并同步 awesome-dsh-plugin#25119 / 社区索引。
+
+![0.3.11 系统级独立悬浮窗真实原生截图（Win32 PrintWindow，1800×1200@150%）：真实桌面 DSH 0.3.11 拉起，v0.3.11，12 卡 / 6 KPI / 60 项，双折线图完整，逐项详情浏览器默认打开并固定](assets/screenshot-13-floating-window.png)
+
+![0.3.11 真实 WebView2 浅色主题：60 项详情浏览器打开、固定项保留，页脚 Python 1.0.4 / 插件 0.3.11](assets/screenshot-14-floating-light.png)
+
+![0.3.11 真实桌面 DeepSeek Harness（Electron 44.11.5）「数据面板」截图（Win32 PrintWindow 1941×1243@150%）：单层清晰 16:9 视频，仅最外缘窄羽化融入深色面板背景，无宽黑边/暗角/灰白晕边/放大光斑/硬边/双层框、无按钮](assets/screenshot-15-dashboard-video.png)
+
+![0.3.11 浅色主题 DSH 数据面板视频页（pageBg=bodyBg=rgb(255,255,255)，清晰视频 1038×584 居中，四边 16.952px 窄羽化渐隐到白底）](assets/screenshot-16-dashboard-video-light.png)
+
+![0.3.11 移动端 390×844@2 数据面板视频页：白底面板，清晰视频 345×194 居中，四边 10px 窄羽化渐隐到背景，无横向溢出](assets/screenshot-17-dashboard-video-mobile.png)
+
+![0.3.11 视频缺失时的纯 CSS 优雅降级背景（隔离 profile 媒体移走 / 404：无 video、无 stage，3 orbs + grid，无按钮）](assets/screenshot-18-dashboard-video-fallback.png)
+
+![0.3.11 逐项详情浏览器关闭后：右侧边缘「逐项详情 60」竖排恢复胶囊（真实 WebView2 指针点击 × 后）](assets/screenshot-19-inspector-closed.png)
+
+![0.3.11 点击右侧恢复胶囊后逐项详情浏览器完整恢复，固定项与详情逐字保留](assets/screenshot-20-inspector-reopened.png)
+
+![0.3.11 底部任务面板展开叠加：视频区位置/尺寸/剖面不变（page 280,76 1153×652，fit/video 338,110 1038×584），任务面板在上层显示](assets/screenshot-21-task-overlay.png)
+
+
+## 0.3.10：数据面板视频单层四边渐隐修复（历史版本，已发布 npm 0.3.10）
 
 - **根因（0.3.10 真机 UAT 定位到两层问题）**：① 0.3.9 的 `.dsh-sd-video-page` 背景是 `color-mix(in srgb, black 88%, var(--dsw-alias-bg-base, Canvas))`，浅色主题下仍是深炭色（`rgb(31,31,31)` 级别），所以白底页面里视频四周有一圈很重的黑框；同时还有第二个同源放大模糊的 `video.dsh-sd-video-ambient`、`.dsh-sd-video-stage::after` 径向/纵向暗角、前景 `radial-gradient` 椭圆羽化和 37.8px 圆角 `.dsh-sd-video-fit`，叠出双层框与右上角放大模糊光斑。② 即使前景视频正常播放，`DashboardVideoView` 仍**始终**在舞台后面渲染 `.dsh-sd-video-fallback`（3 个模糊 orb + 40px 网格），它从视频渐隐边缘透出来：浅色下是淡彩底，深色下就是明显的网格与光斑——这是 0.3.9 仍显得脏、有暗角/光斑的另一半根因。
 - **修复（只动「数据面板」视频外观与对应测试）**：① `.dsh-sd-video-page` 背景改为 `var(--dsw-alias-bg-base, Canvas)`，与 DSH 主题面板底色完全一致（浅色 `rgb(255,255,255)`、深色 `rgb(21,21,23)`）；② 删除 `.dsh-sd-video-ambient` 的 CSS 与 `<video>` 节点、删除 `.dsh-sd-video-stage::after` 暗角层、删除 `radial-gradient` 前景 mask、`filter: blur(...)` 与圆角前景框；③ 舞台全幅透明无边框无阴影，单一清晰 16:9 `<video>` 居中 `object-fit: contain`；④ 四条边用两条 `linear-gradient` 线性羽化遮罩（`to right` / `to bottom`：`transparent 0 → black feather → black calc(100% - feather) → transparent 100%`，`-webkit-mask-composite: source-in` / `mask-composite: intersect`，`mask-repeat: no-repeat`），`feather = 42px`（支持容器单位时 `clamp(20px, 6.5cqmin, 64px)`，1440×900 下 42.38px、移动端 24.895px），边缘干净渐隐到面板背景色；⑤ `.dsh-sd-video-fallback` 改为 `videoSrc ? null : ...`，只在视频缺失（命令失败 / 404 / 解码失败）时渲染，清晰视频存在时页面只有单层内容；⑥ 0.3.7 的 layout-lock 完全保留，底部任务面板展开时视频区尺寸/位置/剖面不变。其余功能代码（浮窗、详情浏览器、标签联动、登录/URL 逻辑、降级逻辑）未动。
@@ -11,25 +40,6 @@ SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**
 - **既有功能回归（未改代码）**：隔离 0.3.10 原生 WebView2（CDP 9333）详情浏览器默认显示、× 关闭 → 「逐项详情 60」恢复胶囊 → 重开保留 pinned 与详情，**12/12**；浅色 **6/6**；v0.3.10 原生窗截图 1800×1200。
 - **真实性能 / 内存 / 包体对比（0.3.9 → 0.3.10，无合成）**：浮窗交互（`bench/interaction-0.3.10.json`，Chrome headless/CDP 7 轮中位、1200×800@1.5、真实 0.3.10 回环服务，测量时最小化真实窗与隔离窗）：冷导航 → 12 卡 **45 ms**（0.3.9 同脚本中位 44 ms，+1 ms 属同机波动，浮窗代码未改）、**DOM 1298 不变**、12 卡 / 60 项 / 6 KPI / charts 不变、筛选 1.1 ms、固定 2.5 ms、搜索 0.5 ms、排序 0.7 ms、主题 0.1 ms、键盘 9.3 ms、恢复详情 4.6 ms、`POST /api/refresh` 5.7 ms、0 错误。加载/内存（`bench/results-load-0.3.10.json`，同路径依赖、交错 A/B、15 个新 Node 进程中位，0.3.9 最终包 vs 0.3.10 包）：import **47.05 → 46.96 ms**（−0.09 ms）、create **3.85 → 3.75 ms**（−0.10 ms）、import 堆增量 **3,260,680 → 3,246,288 B**（−14.4 KB）、import RSS 增量 **6,213,632 → 6,230,016 B**（+16.4 KB / +0.26%）；导出 74 / 工具 4 不变。包体（`bench/package-stats-0.3.10.json`）：**40 文件、约 11.68 MB**（精确字节见 JSON；重拍 9 张 0.3.10 真实截图后 PNG 8,536,609 B，无新增运行时依赖，仍仅 `yaml@2.9.1`）；`lib/index.js` 150,949 B、`floating-server.js` 41,733 B、`floating-app.js` 81,319 B、`floating-app.css` 66,814 B、`client.js` 71,526 B。
 - **测试与边界**：TS **255/255**（7 个文件；client 34、floating 38，含新增「播放时无 fallback 背景」断言）、Python **96/96**、三套 `tsc --noEmit` 全绿、`node --check client.js`、`audit --check` **15/15**、`sync-dashboard --check` 通过；`bench/video-0.3.10.json`、`bench/interaction-0.3.10.json`、`bench/results-load-0.3.10.json`、`bench/package-stats-0.3.10.json`、`bench/audit-0.3.10.json`、`bench/dashboard-data-0.3.10.json` 全部为真实产物。Python 核心保持 **1.0.4**、默认清洗语义与旧入口/旧 tag/demo 输出（填充缺失 1、截断异常 1、样本数 30）不变；只读审计、不自动改数；0.3.4–0.3.9 的浮窗、详情浏览器、恢复与既有交互不回退。合并 main 后立即发布 npm 0.3.10 并同步 awesome-dsh-plugin#25119 / 社区索引。
-
-![0.3.10 系统级独立悬浮窗真实原生截图（Win32 PrintWindow，1800×1200@150%）：真实桌面 DSH 0.3.10 拉起，v0.3.10，12 卡 / 6 KPI / 60 项，双折线图完整，逐项详情浏览器默认打开并固定「行保留 / 丢弃」](assets/screenshot-13-floating-window.png)
-
-![0.3.10 真实 WebView2 浅色主题：详情浏览器打开、60 项、固定项保留，页脚 Python 1.0.4 / 插件 0.3.10](assets/screenshot-14-floating-light.png)
-
-![0.3.10 真实桌面 DeepSeek Harness（Electron 44.11.5）「数据面板」截图（Win32 PrintWindow 1941×1243@150%）：单层清晰 16:9 视频，四边平滑渐隐融入纯深色面板背景，无黑框/暗角/网格/光斑/硬边/双层框、无按钮](assets/screenshot-15-dashboard-video.png)
-
-![0.3.10 浅色主题 DSH 数据面板视频页（真实 UI 切换外观→浅色：pageBg=bodyBg=rgb(255,255,255)，清晰视频 1038×584 居中，四边 42.38px 线性渐隐到白底）](assets/screenshot-16-dashboard-video-light.png)
-
-![0.3.10 移动端 390×844@2 数据面板视频页：白底面板，清晰视频 345×194 居中，四边 24.9px 线性渐隐到背景，无横向溢出](assets/screenshot-17-dashboard-video-mobile.png)
-
-![0.3.10 视频缺失时的纯 CSS 优雅降级背景（隔离 profile 媒体移走 / 404：无 video、无 stage，3 orbs + grid，无按钮）](assets/screenshot-18-dashboard-video-fallback.png)
-
-![0.3.10 逐项详情浏览器关闭后：右侧边缘「逐项详情 60」竖排恢复胶囊（真实 WebView2 指针点击 × 后）](assets/screenshot-19-inspector-closed.png)
-
-![0.3.10 点击右侧恢复胶囊后逐项详情浏览器完整恢复，固定项与详情逐字保留](assets/screenshot-20-inspector-reopened.png)
-
-![0.3.10 底部任务面板展开叠加：视频区位置/尺寸/剖面不变（page 280,76 1153×652，fit/video 338,110 1038×584），任务面板在上层显示](assets/screenshot-21-task-overlay.png)
-
 
 ## 0.3.9：修复清晰前景视频回退为模糊色块（历史版本，已发布 npm 0.3.9）
 
