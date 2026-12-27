@@ -1,19 +1,8 @@
 [
-  "assets/screenshot-1-tools.png",
-  "assets/screenshot-2-demo.png",
-  "assets/screenshot-3-override.png",
-  "assets/screenshot-4-diff.png",
-  "assets/screenshot-5-feedback-button.png",
-  "assets/screenshot-6-feedback-dialog.png",
-  "assets/screenshot-7-feedback-receipt.png",
-  "assets/screenshot-8-framework-bench.png",
   "assets/screenshot-13-floating-window.png",
-  "assets/screenshot-14-floating-light.png",
   "assets/screenshot-15-dashboard-video.png",
+  "assets/screenshot-14-floating-light.png",
   "assets/screenshot-16-dashboard-video-light.png",
-  "assets/screenshot-17-dashboard-video-mobile.png",
-  "assets/screenshot-18-dashboard-video-fallback.png",
-  "assets/screenshot-19-inspector-closed.png",
-  "assets/screenshot-20-inspector-reopened.png",
-  "assets/screenshot-21-task-overlay.png"
+  "assets/screenshot-21-task-overlay.png",
+  "assets/screenshot-20-inspector-reopened.png"
 ]

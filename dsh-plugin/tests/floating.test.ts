@@ -234,7 +234,7 @@ describe('floating server (detached loopback)', () => {
       embedded: realData,
       assets: { js: '', css: '' },
       mediaDir,
-      version: '0.3.13',
+      version: '0.3.14',
     })
     try {
       const health = await (await fetch(`${withMedia.url}api/health`)).json() as Record<string, any>
@@ -304,9 +304,9 @@ describe('floating server (detached loopback)', () => {
     const dir = await mkdtemp(join(tmpdir(), 'scidata-floating-nomedia-'))
     const legacyPath = join(dir, 'dashboard-loop.mp4')
     await writeFile(legacyPath, Buffer.from('-LEGACY-SINGLE-VIDEO-', 'utf8'))
-    const noMedia = await createFloatingServer({ stateDir: dir, embedded: realData, assets: { js: '', css: '' }, version: '0.3.13' })
-    const missing = await createFloatingServer({ stateDir: join(dir, 'state-missing'), embedded: realData, assets: { js: '', css: '' }, mediaDir: join(dir, 'missing-dir'), version: '0.3.13' })
-    const legacy = await createFloatingServer({ stateDir: join(dir, 'state-legacy'), embedded: realData, assets: { js: '', css: '' }, mediaFile: legacyPath, version: '0.3.13' })
+    const noMedia = await createFloatingServer({ stateDir: dir, embedded: realData, assets: { js: '', css: '' }, version: '0.3.14' })
+    const missing = await createFloatingServer({ stateDir: join(dir, 'state-missing'), embedded: realData, assets: { js: '', css: '' }, mediaDir: join(dir, 'missing-dir'), version: '0.3.14' })
+    const legacy = await createFloatingServer({ stateDir: join(dir, 'state-legacy'), embedded: realData, assets: { js: '', css: '' }, mediaFile: legacyPath, version: '0.3.14' })
     try {
       expect((await fetch(`${noMedia.url}media/dashboard.mp4`)).status).toBe(404)
       expect((await fetch(`${missing.url}media/dashboard.mp4`)).status).toBe(404)
@@ -345,11 +345,11 @@ describe('floating host helpers', () => {
     expect(host.parseFloatingCommand('bogus')).toBeNull()
   })
 
-  it('only reuses a detached server whose reported version matches the current plugin (0.3.13 stale-server guard)', () => {
-    expect(serverVersionMatches('0.3.13', '0.3.13')).toBe(true)
-    expect(serverVersionMatches('0.3.8', '0.3.13')).toBe(false)
-    expect(serverVersionMatches('0.3.6', '0.3.13')).toBe(false)
-    expect(serverVersionMatches(undefined, '0.3.13')).toBe(false)
+  it('only reuses a detached server whose reported version matches the current plugin (0.3.14 stale-server guard)', () => {
+    expect(serverVersionMatches('0.3.14', '0.3.14')).toBe(true)
+    expect(serverVersionMatches('0.3.8', '0.3.14')).toBe(false)
+    expect(serverVersionMatches('0.3.6', '0.3.14')).toBe(false)
+    expect(serverVersionMatches(undefined, '0.3.14')).toBe(false)
     const source = readFileSync(join(resolvePluginRoot(), 'src/floating/host.ts'), 'utf8')
     expect(source).toContain('stopStaleFloatingRuntime')
     expect(source).toContain('/api/shutdown')
@@ -409,7 +409,7 @@ describe('floating host helpers', () => {
     expect(cs).toContain('uint hash = 2166136261u')
     expect(cs).not.toContain('SciDataFloatingWindowHost_SingleInstance')
     expect(cs).not.toContain('$"') // must stay C# 5 compatible for in-box csc.exe
-    // 0.3.13: old loop clip removed; seven new playlist clips are bundled.
+    // 0.3.14: old loop clip removed; seven new playlist clips are bundled.
     expect(existsSync(join(root, 'floating/media/dashboard-loop.mp4'))).toBe(false)
     for (let index = 1; index <= 7; index += 1) {
       const clip = join(root, `floating/media/dashboard-0${index}.mp4`)

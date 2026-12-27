@@ -44,7 +44,7 @@ export interface FloatingServerOptions {
   readonly seedFile?: string | null
   readonly assets?: FloatingAssets
   readonly assetsDir?: string
-  /** Bundled video directory for the DSH 「数据面板」 tab (0.3.13 playlist): `<plugin>/floating/media`. */
+  /** Bundled video directory for the DSH 「数据面板」 tab (0.3.14 playlist): `<plugin>/floating/media`. */
   readonly mediaDir?: string | null
   /** Legacy single-file option (kept for back-compat/tests); prefer `mediaDir`. */
   readonly mediaFile?: string | null
