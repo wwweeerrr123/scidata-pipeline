@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SciData Pipeline cleaning & feedback",
-    "description": "Read-only SciData-Pipeline DSH plugin: CSV audit, quality gates, live dashboard, floating window. Never edits data. Python 1.0.4."
+    "description": "Read-only SciData-Pipeline DSH plugin: CSV audit, quality gates, live dashboard, floating window and synchronized cleaning-rule confirm panel. Never edits data. Python 1.0.4."
   }
 }

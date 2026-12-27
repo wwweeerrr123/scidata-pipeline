@@ -23,6 +23,15 @@ import {
   type FloatingSnapshot,
   type JsonRecord,
 } from './types.ts'
+import {
+  FILL_STRATEGIES,
+  OUTLIER_METHODS,
+  cleaningRuleSummary,
+  parseCleaningRules,
+  sameCleaningRules,
+  type CleaningRules,
+} from '../cleaning/rules.ts'
+import type { CleaningRunRecord, CleaningStatePayload } from './cleaning.ts'
 
 type AnyRec = Record<string, any>
 
@@ -1281,6 +1290,30 @@ let visibleCache: BrowserItem[] = []
 let lastRefreshAt = 0
 let eventSource: EventSource | null = null
 let snapshotFetching = false
+let cleaningState: CleaningStatePayload | null = null
+let cleaningError: string | null = null
+let cleaningBusy = false
+let cleaningName = ''
+let cleaningFetching = false
+let cleaningDraftTimer: number | null = null
+let cleaningPendingRules: CleaningRules | null = null
+let cleaningPendingPresetId: string | null = null
+let cleaningLastRenderKey = ''
+const CLEANER_CLIENT_ID = `float-${Math.random().toString(36).slice(2, 10)}`
+
+const FILL_LABELS: Record<string, string> = {
+  median: '中位数填充 (median)',
+  mean: '均值填充 (mean)',
+  ffill: '前向填充 (ffill)',
+  bfill: '后向填充 (bfill)',
+  constant: '常数填充 (constant)',
+}
+const OUTLIER_LABELS: Record<string, string> = {
+  iqr: 'IQR 四分位截断',
+  mad: 'MAD 绝对中位差',
+  zscore: 'Z-score 标准差',
+  percentile: '分位数缩尾 (percentile)',
+}
 
 function webview(): { postMessage: (message: string) => void; addEventListener: (type: string, listener: (event: { data: unknown }) => void) => void } | null {
   const candidate = (window as unknown as { chrome?: { webview?: { postMessage?: unknown; addEventListener?: unknown } } }).chrome?.webview
@@ -1367,7 +1400,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.14')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.15')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1904,7 +1937,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${esc(flashText || `下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.14'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.15'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -1948,6 +1981,420 @@ function toggleInspector(): void {
     ? root?.querySelector<HTMLElement>('#sd-inspector [data-act="insp-toggle"]')
     : root?.querySelector<HTMLElement>('.insp-reopen')
   if (target && typeof target.focus === 'function') target.focus({ preventScroll: true })
+}
+
+function cleanerIsDirty(st: CleaningStatePayload): boolean {
+  if (st.lastRun) return !sameCleaningRules(st.draft, st.lastRun.rules)
+  return !sameCleaningRules(st.draft, st.defaults)
+}
+
+function cleanerStatus(st: CleaningStatePayload): { text: string; tone: 'ok' | 'warn' | 'fail' | 'info' } {
+  if (st.running || cleaningBusy) return { text: '正在清洗 · 请稍候', tone: 'warn' }
+  if (cleaningError || st.error) return { text: `清洗失败：${cleaningError || st.error}`, tone: 'fail' }
+  if (cleanerIsDirty(st)) return { text: '有未确认修改 · 不会自动清洗', tone: 'warn' }
+  if (st.lastRun) return { text: '已确认 · 结果已同步两侧', tone: 'ok' }
+  return { text: '默认规则 · 未确认不清洗', tone: 'info' }
+}
+
+function optionHtml(value: string, label: string, selected: boolean, disabled = false): string {
+  return `<option value="${esc(value)}"${selected ? ' selected' : ''}${disabled ? ' disabled' : ''}>${esc(label)}</option>`
+}
+
+function renderCleanerRun(run: CleaningRunRecord | null): string {
+  if (!run) {
+    return '<div class="cl-empty">尚未确认清洗 · 当前展示原始只读审计结果<br>调整规则后点击「确认并清洗」才会生成派生结果</div>'
+  }
+  const r = run.results
+  const overall = String(r.gates?.overall ?? '—')
+  const tone = overall.toUpperCase() === 'PASS' ? 'ok' : overall === '—' ? 'info' : 'warn'
+  return `<div class="cl-run-grid">
+      <div><span>保留行</span><b>${fmtInt(r.rowsOut)} / ${fmtInt(r.rowsIn)}</b></div>
+      <div><span>填充缺失</span><b>${fmtInt(r.filled)}</b></div>
+      <div><span>异常截断</span><b>${fmtInt(r.clipped)}</b></div>
+      <div><span>质量门禁</span><b class="tone-${tone}">${esc(overall)}</b></div>
+    </div>
+    <div class="cl-run-rule">${esc(cleaningRuleSummary(run.rules))}</div>
+    <div class="cl-trace-line"><span class="${run.input.unchanged ? 'cl-ok' : 'cl-bad'}">${run.input.unchanged ? '原始文件未改动 · SHA 前后一致' : '警告：原始文件哈希变化'}</span></div>
+    <div class="cl-trace-path" title="${esc(run.artifacts.dir)}">run ${esc(run.id)} · ${esc(clockTime(run.createdAt))}<br>${esc(run.artifacts.dir)}</div>`
+}
+
+function renderCleaner(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
+  if (!host) return
+  const st = cleaningState
+  if (!st) {
+    const msg = cleaningError || '正在读取同源清洗规则…'
+    host.innerHTML = `<div class="cl-head"><div class="cl-title"><span class="cl-ico">✦</span><div><b>数据清洗规则面板</b><span class="cl-sub">只读审计 · 确认后才清洗</span></div></div></div>
+      <div class="cl-loading">${esc(msg)}</div>`
+    cleaningLastRenderKey = `empty:${msg}`
+    return
+  }
+  const draft = st.draft
+  const cols = st.availableColumns
+  const presetOptions = st.presets.map((preset) => optionHtml(preset.id, `${preset.name}${preset.builtin ? '' : ' · 已保存'}`, st.draftPresetId === preset.id)).join('')
+  const selectedPreset = st.presets.find((preset) => preset.id === st.draftPresetId) ?? null
+  const canDelete = Boolean(selectedPreset && !selectedPreset.builtin)
+  const status = cleanerStatus(st)
+  const dirty = cleanerIsDirty(st)
+  const disabled = cleaningBusy || st.running || !st.input.exists || cols.length === 0
+  const colChecks = cols.map((col) => `<label class="cl-check"><input type="checkbox" data-clean-field="column" value="${esc(col)}" ${draft.valueColumns.includes(col) ? 'checked' : ''}><span>${esc(col)}</span></label>`).join('')
+  const fillOptions = FILL_STRATEGIES.map((strategy) => optionHtml(strategy, FILL_LABELS[strategy] ?? strategy, draft.fillStrategy === strategy)).join('')
+  const outlierOptions = OUTLIER_METHODS.map((method) => optionHtml(method, OUTLIER_LABELS[method] ?? method, draft.outlierMethod === method)).join('')
+  const paramHidden = (method: string): string => (draft.outlierMethod === method ? '' : ' hidden')
+  host.innerHTML = `
+    <div class="cl-head">
+      <div class="cl-title">
+        <span class="cl-ico">✦</span>
+        <div><b>数据清洗规则面板</b><span class="cl-sub">只读审计 · 两侧同步 · 确认后才清洗</span></div>
+      </div>
+      <span class="chip cl-chip" title="${esc(st.defaultsSource)}">同源 demo.yaml</span>
+    </div>
+    <div class="cl-body">
+      <section class="cl-sec">
+        <div class="cl-label">规则预置 <span class="cl-hint">内置默认与对话调用同源</span></div>
+        <div class="cl-preset-row">
+          <select class="cl-select" data-clean-field="preset" aria-label="选择清洗规则预置">
+            ${st.draftPresetId === null ? '<option value="" selected disabled>自定义（未保存）</option>' : ''}
+            ${presetOptions}
+          </select>
+          <button type="button" class="cl-mini" data-act="cleaning-delete" ${canDelete && !cleaningBusy ? '' : 'disabled'} title="删除当前已保存规则">删除</button>
+        </div>
+        <div class="cl-save-row">
+          <input class="cl-input" data-role="cleaner-name" type="text" maxlength="40" placeholder="命名并保存当前规则…" value="${esc(cleaningName)}" aria-label="清洗规则名称">
+          <button type="button" class="cl-mini cl-save" data-act="cleaning-save" ${cleaningBusy ? 'disabled' : ''}>保存规则</button>
+        </div>
+      </section>
+
+      <section class="cl-sec">
+        <div class="cl-label">目标列 <span class="cl-hint">数值列 · 至少 1 个${st.input.exists ? ` · ${st.input.name}` : ' · 数据不可用'}</span></div>
+        <div class="cl-checks" data-role="cleaner-columns">${colChecks || '<span class="cl-empty-inline">未发现可用数值列</span>'}</div>
+      </section>
+
+      <section class="cl-sec cl-fields">
+        <label class="cl-field">
+          <span>缺失值填充策略</span>
+          <select class="cl-select" data-clean-field="fillStrategy">${fillOptions}</select>
+        </label>
+        <label class="cl-field" data-fill-group="constant"${draft.fillStrategy === 'constant' ? '' : ' hidden'}>
+          <span>常数填充值</span>
+          <input class="cl-input" type="number" step="any" data-clean-field="fillValue" value="${esc(draft.fillValue)}">
+        </label>
+        <label class="cl-field">
+          <span>异常值处理方法</span>
+          <select class="cl-select" data-clean-field="outlierMethod">${outlierOptions}</select>
+        </label>
+        <label class="cl-field cl-param" data-param-group="iqr"${paramHidden('iqr')}>
+          <span>IQR 系数 k</span>
+          <input class="cl-input" type="number" step="0.1" min="0.1" data-clean-field="iqrK" value="${esc(draft.iqrK)}">
+        </label>
+        <label class="cl-field cl-param" data-param-group="mad"${paramHidden('mad')}>
+          <span>MAD 系数 k</span>
+          <input class="cl-input" type="number" step="0.1" min="0.1" data-clean-field="madK" value="${esc(draft.madK)}">
+        </label>
+        <label class="cl-field cl-param" data-param-group="zscore"${paramHidden('zscore')}>
+          <span>Z-score 系数 k</span>
+          <input class="cl-input" type="number" step="0.1" min="0.1" data-clean-field="zscoreK" value="${esc(draft.zscoreK)}">
+        </label>
+        <div class="cl-field cl-percentile" data-param-group="percentile"${paramHidden('percentile')}>
+          <span>分位数范围 (%)</span>
+          <div class="cl-pair">
+            <input class="cl-input" type="number" step="0.5" min="0" max="100" data-clean-field="percentileLow" value="${esc(draft.percentileLow)}" aria-label="低分位">
+            <i>–</i>
+            <input class="cl-input" type="number" step="0.5" min="0" max="100" data-clean-field="percentileHigh" value="${esc(draft.percentileHigh)}" aria-label="高分位">
+          </div>
+        </div>
+      </section>
+
+      <div class="cl-status-row">
+        <span class="pill pill-${status.tone}" data-role="cleaner-pill"><i></i>${esc(status.text)}</span>
+        <span class="cl-sync" data-role="cleaner-sync">${dirty ? '未确认 · 结果未刷新' : '两侧面板规则同步'}</span>
+      </div>
+      <div class="cl-actions">
+        <button type="button" class="cl-btn ghost" data-act="cleaning-reset" ${cleaningBusy ? 'disabled' : ''}>恢复默认</button>
+        <button type="button" class="cl-btn primary" data-act="cleaning-confirm" ${disabled ? 'disabled' : ''} title="只有点击确认后才触发 Python Core 1.0.4 清洗并刷新两侧面板">${cleaningBusy || st.running ? '正在清洗…' : '确认并清洗'}</button>
+      </div>
+      <div class="cl-note">不点「确认」不会自动清洗；原始文件与配置只读不改；结果写入独立派生目录并留痕可追溯。Python 核心 1.0.4。</div>
+      <section class="cl-sec cl-run">
+        <div class="cl-label">最近一次确认结果 <span class="cl-hint">${st.input.exists ? `输入 ${fmtInt(st.rowCount)} 行 · 每行 ${esc(st.defaultsConfig)}` : '数据不可用'}</span></div>
+        ${renderCleanerRun(st.lastRun)}
+      </section>
+    </div>`
+  cleaningLastRenderKey = cleaningRenderKey(st)
+}
+
+function cleaningRenderKey(st: CleaningStatePayload): string {
+  return JSON.stringify({
+    presets: st.presets.map((p) => [p.id, p.name, p.updatedAt]),
+    draft: st.draft,
+    presetId: st.draftPresetId,
+    cols: st.availableColumns,
+    last: st.lastRun?.id ?? null,
+    running: st.running,
+    error: st.error,
+    inputExists: st.input.exists,
+    presetClient: st.draftClientId,
+  })
+}
+
+function updateCleanerMeta(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
+  const st = cleaningState
+  if (!host || !st) return
+  const status = cleanerStatus(st)
+  const pill = host.querySelector<HTMLElement>('[data-role="cleaner-pill"]')
+  if (pill) {
+    pill.className = `pill pill-${status.tone}`
+    pill.innerHTML = `<i></i>${esc(status.text)}`
+  }
+  const sync = host.querySelector<HTMLElement>('[data-role="cleaner-sync"]')
+  if (sync) sync.textContent = cleanerIsDirty(st) ? '未确认 · 结果未刷新' : '两侧面板规则同步'
+  const confirm = host.querySelector<HTMLButtonElement>('[data-act="cleaning-confirm"]')
+  if (confirm) {
+    confirm.disabled = cleaningBusy || st.running || !st.input.exists || st.availableColumns.length === 0
+    confirm.textContent = cleaningBusy || st.running ? '正在清洗…' : '确认并清洗'
+  }
+}
+
+function syncCleanerParamVisibility(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
+  const st = cleaningState
+  if (!host || !st) return
+  host.querySelectorAll<HTMLElement>('[data-param-group]').forEach((node) => {
+    node.hidden = node.dataset.paramGroup !== st.draft.outlierMethod
+  })
+  host.querySelectorAll<HTMLElement>('[data-fill-group]').forEach((node) => {
+    node.hidden = node.dataset.fillGroup !== st.draft.fillStrategy
+  })
+}
+
+function applyCleaningState(next: CleaningStatePayload | null, options: { force?: boolean } = {}): void {
+  if (!next || next.ok !== true || !next.draft || !next.defaults) return
+  const prev = cleaningState
+  const remoteDraft = next.draftClientId !== CLEANER_CLIENT_ID
+  const structural = !prev
+    || remoteDraft
+    || next.draftPresetId !== prev.draftPresetId
+    || next.running !== prev.running
+    || next.error !== prev.error
+    || next.availableColumns.join('|') !== prev.availableColumns.join('|')
+    || next.lastRun?.id !== prev.lastRun?.id
+    || next.lastRun?.createdAt !== prev.lastRun?.createdAt
+    || next.presets.length !== prev.presets.length
+    || JSON.stringify(next.presets) !== JSON.stringify(prev.presets)
+    || JSON.stringify(next.defaults) !== JSON.stringify(prev.defaults)
+  cleaningState = next
+  if (options.force || structural) renderCleaner()
+  else {
+    cleaningLastRenderKey = cleaningRenderKey(next)
+    updateCleanerMeta()
+  }
+}
+
+async function fetchCleaningState(force = false): Promise<void> {
+  if (cleaningFetching) return
+  cleaningFetching = true
+  try {
+    const response = await fetch('/api/cleaning/state', { cache: 'no-store' })
+    if (!response.ok) {
+      cleaningError = `清洗规则服务不可用 (${response.status})`
+      renderCleaner()
+      return
+    }
+    const parsed = (await response.json()) as CleaningStatePayload
+    cleaningError = null
+    applyCleaningState(parsed, { force })
+  } catch {
+    cleaningError = '清洗规则服务连接失败'
+    if (!cleaningState) renderCleaner()
+  } finally {
+    cleaningFetching = false
+  }
+}
+
+async function postCleaning(path: string, body: Record<string, unknown>): Promise<{ ok: boolean; status: number; data: AnyRec }> {
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    let data: AnyRec = {}
+    try { data = rec(await response.json()) } catch { data = {} }
+    return { ok: response.ok, status: response.status, data }
+  } catch (error) {
+    return { ok: false, status: 0, data: { error: error instanceof Error ? error.message : String(error) } }
+  }
+}
+
+function scheduleCleaningDraft(rules: CleaningRules, presetId: string | null): void {
+  if (!cleaningState) return
+  cleaningState = { ...cleaningState, draft: rules, draftPresetId: presetId }
+  cleaningError = null
+  cleaningPendingRules = rules
+  cleaningPendingPresetId = presetId
+  updateCleanerMeta()
+  if (cleaningDraftTimer !== null) window.clearTimeout(cleaningDraftTimer)
+  cleaningDraftTimer = window.setTimeout(() => { void flushCleaningDraft() }, 140)
+}
+
+async function flushCleaningDraft(): Promise<void> {
+  if (cleaningDraftTimer !== null) {
+    window.clearTimeout(cleaningDraftTimer)
+    cleaningDraftTimer = null
+  }
+  const rules = cleaningPendingRules
+  if (!rules) return
+  const presetId = cleaningPendingPresetId
+  cleaningPendingRules = null
+  cleaningPendingPresetId = null
+  const result = await postCleaning('/api/cleaning/draft', { rules, presetId, clientId: CLEANER_CLIENT_ID })
+  if (result.ok && result.data?.ok) {
+    cleaningError = null
+    applyCleaningState(result.data as unknown as CleaningStatePayload)
+  } else {
+    cleaningError = String(result.data?.error ?? `同步规则失败 (${result.status})`)
+    updateCleanerMeta()
+  }
+}
+
+async function selectCleaningPreset(presetId: string): Promise<void> {
+  if (!cleaningState || !presetId) return
+  const result = await postCleaning('/api/cleaning/presets/select', { presetId, clientId: CLEANER_CLIENT_ID })
+  if (result.ok && result.data?.ok) {
+    cleaningError = null
+    applyCleaningState(result.data as unknown as CleaningStatePayload, { force: true })
+    flash('已载入清洗规则预置（未执行清洗）')
+  } else {
+    cleaningError = String(result.data?.error ?? '载入规则失败')
+    renderCleaner()
+  }
+}
+
+async function saveCleaningPreset(): Promise<void> {
+  if (!cleaningState) return
+  const input = root?.querySelector<HTMLInputElement>('[data-role="cleaner-name"]')
+  const name = (input?.value ?? cleaningName).trim()
+  cleaningName = name
+  if (!name) {
+    cleaningError = '请先输入规则名称'
+    updateCleanerMeta()
+    input?.focus()
+    return
+  }
+  const result = await postCleaning('/api/cleaning/presets', { name, rules: cleaningState.draft, clientId: CLEANER_CLIENT_ID })
+  if (result.ok && result.data?.ok) {
+    cleaningError = null
+    cleaningName = ''
+    applyCleaningState(result.data as unknown as CleaningStatePayload, { force: true })
+    flash('清洗规则已保存，两侧面板均可选择复用')
+  } else {
+    cleaningError = String(result.data?.error ?? '保存规则失败')
+    renderCleaner()
+  }
+}
+
+async function deleteCleaningPreset(): Promise<void> {
+  if (!cleaningState) return
+  const preset = cleaningState.presets.find((item) => item.id === cleaningState?.draftPresetId)
+  if (!preset || preset.builtin) return
+  const result = await postCleaning('/api/cleaning/presets/delete', { presetId: preset.id })
+  if (result.ok && result.data?.ok) {
+    cleaningError = null
+    applyCleaningState(result.data as unknown as CleaningStatePayload, { force: true })
+    flash('已删除保存的规则')
+  } else {
+    cleaningError = String(result.data?.error ?? '删除规则失败')
+    renderCleaner()
+  }
+}
+
+function resetCleaningDefaults(): void {
+  if (!cleaningState) return
+  scheduleCleaningDraft(cleaningState.defaults, 'builtin-default')
+  renderCleaner()
+  updateCleanerMeta()
+}
+
+async function confirmCleaning(): Promise<void> {
+  if (!cleaningState || cleaningBusy || cleaningState.running) return
+  await flushCleaningDraft()
+  const draft = cleaningState.draft
+  cleaningBusy = true
+  cleaningError = null
+  renderCleaner()
+  const result = await postCleaning('/api/cleaning/confirm', {
+    rules: draft,
+    presetId: cleaningState.draftPresetId,
+    clientId: CLEANER_CLIENT_ID,
+  })
+  cleaningBusy = false
+  if (result.ok && result.data?.ok) {
+    cleaningError = null
+    if (result.data.state) applyCleaningState(result.data.state as unknown as CleaningStatePayload, { force: true })
+    await fetchSnapshot()
+    const run = rec(result.data.run)
+    const r = rec(run.results)
+    const gates = rec(r.gates)
+    flash(`已确认清洗 · 保留 ${fmtInt(r.rowsOut)} 行 · 填充 ${fmtInt(r.filled)} · 截断 ${fmtInt(r.clipped)} · 门禁 ${String(gates.overall ?? '—')}`)
+    renderCleaner()
+  } else {
+    cleaningError = String(result.data?.error ?? `清洗失败 (${result.status})`)
+    if (result.data?.state) cleaningState = result.data.state as unknown as CleaningStatePayload
+    renderCleaner()
+  }
+}
+
+function onCleaningChange(event: Event): void {
+  const target = event.target as HTMLInputElement | HTMLSelectElement | null
+  if (!target || !cleaningState) return
+  const field = target.dataset.cleanField
+  if (!field) return
+  if (field === 'preset') {
+    if (target.value) void selectCleaningPreset(target.value)
+    return
+  }
+  const st = cleaningState
+  let draft: CleaningRules = st.draft
+  if (field === 'column') {
+    const input = target as HTMLInputElement
+    const col = input.value
+    const current = [...draft.valueColumns]
+    const next = input.checked ? [...current.filter((c) => c !== col), col] : current.filter((c) => c !== col)
+    // Keep the canonical dataset column order for stable sync/hash comparison.
+    const ordered = st.availableColumns.filter((name) => next.includes(name))
+    if (ordered.length === 0) {
+      input.checked = true
+      cleaningError = '至少选择 1 个目标列'
+      updateCleanerMeta()
+      return
+    }
+    draft = { ...draft, valueColumns: ordered }
+  } else if (field === 'fillStrategy') {
+    draft = { ...draft, fillStrategy: target.value as CleaningRules['fillStrategy'] }
+  } else if (field === 'outlierMethod') {
+    draft = { ...draft, outlierMethod: target.value as CleaningRules['outlierMethod'] }
+  } else {
+    const value = Number(target.value)
+    const candidate: Record<string, unknown> = { ...draft }
+    const map: Record<string, keyof CleaningRules> = {
+      fillValue: 'fillValue', iqrK: 'iqrK', madK: 'madK', zscoreK: 'zscoreK',
+      percentileLow: 'percentileLow', percentileHigh: 'percentileHigh',
+    }
+    const key = map[field]
+    if (!key) return
+    ;(candidate as AnyRec)[key] = value
+    const parsed = parseCleaningRules(candidate, { availableColumns: st.availableColumns })
+    if (!parsed.ok || !parsed.rules) {
+      cleaningError = parsed.error ?? '参数无效'
+      target.value = String(draft[key])
+      updateCleanerMeta()
+      return
+    }
+    draft = parsed.rules
+  }
+  cleaningError = null
+  scheduleCleaningDraft(draft, null)
+  syncCleanerParamVisibility()
 }
 
 function renderAll(): void {
@@ -2035,10 +2482,18 @@ function connectEvents(): void {
   const source = new EventSource('/api/events')
   eventSource = source
   source.onopen = () => { state.sse = 'live'; renderTitlebar(); renderStatusbar() }
-  source.addEventListener('hello', () => { state.sse = 'live'; renderTitlebar(); renderStatusbar() })
+  source.addEventListener('hello', () => { state.sse = 'live'; renderTitlebar(); renderStatusbar(); void fetchCleaningState(true) })
   source.addEventListener('update', () => {
     state.sse = 'live'
     void fetchSnapshot()
+  })
+  source.addEventListener('cleaning', (event: MessageEvent) => {
+    state.sse = 'live'
+    let payload: AnyRec = {}
+    try { payload = rec(JSON.parse(String(event.data ?? '{}'))) } catch { payload = {} }
+    if (payload.action === 'draft' && payload.clientId === CLEANER_CLIENT_ID) return
+    void fetchCleaningState(true)
+    if (payload.action === 'confirmed') void fetchSnapshot()
   })
   source.onerror = () => {
     state.sse = 'offline'
@@ -2081,6 +2536,7 @@ function setCollapsed(collapsed: boolean): void {
   } else {
     connectEvents()
     void fetchSnapshot()
+    void fetchCleaningState(true)
   }
   renderControlsDisabled()
   renderTitlebar()
@@ -2203,6 +2659,10 @@ function onClick(event: Event): void {
     renderCards()
     return
   }
+  if (act === 'cleaning-save') { void saveCleaningPreset(); return }
+  if (act === 'cleaning-delete') { void deleteCleaningPreset(); return }
+  if (act === 'cleaning-reset') { resetCleaningDefaults(); return }
+  if (act === 'cleaning-confirm') { void confirmCleaning(); return }
   if (act === 'insp-toggle') { toggleInspector(); return }
   if (act === 'filter') { setFilter(String(node.dataset.value ?? 'all') as ItemType | 'all'); return }
   if (act === 'sort') { setSort(String(node.dataset.value ?? 'type') as 'type' | 'name' | 'status'); return }
@@ -2236,7 +2696,12 @@ function onPointerOut(event: Event): void {
 
 function onInput(event: Event): void {
   const target = event.target as HTMLInputElement | null
-  if (!target || target.dataset.role !== 'search') return
+  if (!target) return
+  if (target.dataset.role === 'cleaner-name') {
+    cleaningName = target.value
+    return
+  }
+  if (target.dataset.role !== 'search') return
   state.query = target.value
   state.activeIndex = 0
   refreshCaches()
@@ -2245,8 +2710,17 @@ function onInput(event: Event): void {
   renderList()
 }
 
+function onChange(event: Event): void {
+  const target = event.target as HTMLElement | null
+  if (!target || typeof target.closest !== 'function' || !target.closest('[data-region="cleaner"]')) return
+  onCleaningChange(event)
+}
+
 function onKeyDown(event: KeyboardEvent): void {
   const target = event.target as HTMLElement | null
+  const active = document.activeElement as HTMLElement | null
+  const insideCleaner = (node: HTMLElement | null): boolean => Boolean(node && typeof node.closest === 'function' && node.closest('[data-region="cleaner"]'))
+  if (insideCleaner(target) || insideCleaner(active)) return
   const inSearch = target?.id === 'sd-search'
   if (event.key === 'Escape') {
     if (inSearch && state.query !== '') {
@@ -2306,6 +2780,7 @@ function shellHtml(): string {
   return `<div class="win" data-role="win">
     <header class="titlebar" data-region="titlebar" data-act="drag"></header>
     <div class="win-body">
+      <aside class="cleaner" id="sd-cleaner" data-region="cleaner" aria-label="数据清洗规则面板"></aside>
       <main class="content" data-role="scroll">
         <section class="kpis" data-region="kpis" aria-label="实时只读审计 KPI"></section>
         <section class="cards" data-region="cards"></section>
@@ -2331,6 +2806,8 @@ export function bootFloatingApp(container?: HTMLElement): void {
   root.classList.add('sd-root')
   root.innerHTML = shellHtml()
   renderAll()
+  renderCleaner()
+  void fetchCleaningState(true)
 
   const view = webview()
   view?.addEventListener('message', (event) => handleHostMessage(event.data))
@@ -2339,6 +2816,7 @@ export function bootFloatingApp(container?: HTMLElement): void {
   document.addEventListener('mouseover', onPointerOver)
   document.addEventListener('mouseout', onPointerOut)
   document.addEventListener('input', onInput)
+  document.addEventListener('change', onChange)
   document.addEventListener('keydown', onKeyDown)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
@@ -2347,6 +2825,7 @@ export function bootFloatingApp(container?: HTMLElement): void {
     } else {
       connectEvents()
       if (state.snapshot) void fetchSnapshot()
+      void fetchCleaningState(true)
     }
     renderTitlebar()
     renderStatusbar()

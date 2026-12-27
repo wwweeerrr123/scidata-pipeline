@@ -90,6 +90,7 @@ export interface FloatingHostOptions {
   readonly auditDir?: string
   readonly pluginRoot?: string
   readonly stateDir?: string
+  readonly pythonPath?: string
   readonly platform?: NodeJS.Platform
   readonly dashboardData?: JsonRecord
   readonly version?: string
@@ -114,6 +115,7 @@ interface ResolvedContext {
   auditDir: string
   pluginRoot: string
   stateDir: string
+  pythonPath: string | null
   version: string
   dashboardData: JsonRecord
   spawnImpl: SpawnLike | null
@@ -234,6 +236,7 @@ function resolveContext(options: FloatingHostOptions): ResolvedContext {
     auditDir,
     pluginRoot,
     stateDir: options.stateDir ? resolvePath(options.stateDir) : resolveFloatingStateDir(env),
+    pythonPath: (options.pythonPath ?? env.SCIDATA_PYTHON ?? '').trim() || null,
     version: options.version ?? builtinVersion(),
     dashboardData: options.dashboardData ?? builtinDashboardData(),
     spawnImpl: options.spawnImpl ?? null,
@@ -400,6 +403,7 @@ export async function ensureFloatingServer(
     '--assets-dir', dirName(paths.serverScript),
     '--media-dir', paths.mediaDir,
   ]
+  if (ctx.pythonPath) args.push('--python', ctx.pythonPath)
   if (seed) args.push('--seed', paths.seedFile)
   const child = await doSpawn(ctx, process.execPath, args, {
     detached: true,

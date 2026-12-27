@@ -1072,6 +1072,137 @@ describe('client.js video data panel (0.3.14)', () => {
     }
   })
 
+  it('0.3.15: embeds the shared cleaning-rule panel beside the video and only cleans after explicit 确认并清洗', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
+    const defaults = {
+      valueColumns: ['value'], costColumn: 'cost_ms', idColumns: ['sim_id', 'step'],
+      fillStrategy: 'median', fillValue: 0, outlierMethod: 'iqr', iqrK: 1.5, madK: 3, zscoreK: 3, percentileLow: 1, percentileHigh: 99,
+    }
+    const state: Record<string, any> = {
+      ok: true, schema: 'scidata-cleaning-state/v1', pluginVersion: '0.3.15', readonly: true,
+      defaults, defaultsSource: 'configs/demo.yaml + Python Core 1.0.4 PipelineConfig defaults', defaultsConfig: 'configs/demo.yaml',
+      defaultsConfigSha256: 'a'.repeat(64), availableColumns: ['value', 'cost_ms'], numericColumns: ['value', 'cost_ms'],
+      idColumns: ['sim_id', 'step'], rowCount: 30,
+      input: { path: 'C:/repo/examples/sample_raw.csv', name: 'sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64) },
+      presets: [{ id: 'builtin-default', name: '内置默认（与对话同源）', builtin: true, rules: defaults, createdAt: null, updatedAt: null }],
+      draft: { ...defaults }, draftPresetId: 'builtin-default', draftClientId: null, draftUpdatedAt: null,
+      running: false, error: null, lastRun: null, history: [],
+    }
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, init })
+      if (url.endsWith('/api/media')) return { ok: true, status: 200, json: async () => ({ ok: true, count: 1, media: [{ name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4' }] }) }
+      if (url.endsWith('/api/cleaning/state')) return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
+      if (url.endsWith('/api/cleaning/draft')) {
+        const body = JSON.parse(String(init?.body || '{}'))
+        state.draft = body.rules
+        state.draftPresetId = body.presetId || null
+        state.draftClientId = body.clientId
+        state.draftUpdatedAt = '2026-12-27T05:00:00.000Z'
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
+      }
+      if (url.endsWith('/api/cleaning/presets')) {
+        const body = JSON.parse(String(init?.body || '{}'))
+        const preset = { id: 'preset-test', name: body.name, builtin: false, rules: body.rules, createdAt: '2026-12-27T05:01:00.000Z', updatedAt: '2026-12-27T05:01:00.000Z' }
+        state.presets = [...state.presets.filter((p: Record<string, any>) => p.name !== body.name), preset]
+        state.draft = body.rules
+        state.draftPresetId = preset.id
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
+      }
+      if (url.endsWith('/api/cleaning/confirm')) {
+        const body = JSON.parse(String(init?.body || '{}'))
+        const run = {
+          id: 'clean-20261227050200-abcdef', schema: 'scidata-cleaning-trace/v1', createdAt: '2026-12-27T05:02:00.000Z', triggeredBy: 'explicit-confirm',
+          rules: body.rules, presetId: body.presetId || null, presetName: '内置默认（与对话同源）',
+          input: { path: state.input.path, name: 'sample_raw.csv', sha256Before: 'b'.repeat(64), sha256After: 'b'.repeat(64), bytesBefore: 800, bytesAfter: 800, unchanged: true },
+          config: { path: 'state/run/config.yaml', sha256: 'c'.repeat(64) },
+          artifacts: { dir: 'state/cleaning-runs/clean-20261227050200-abcdef', config: 'state/run/config.yaml', cleaned: 'state/run/cleaned.csv', summary: 'state/run/summary.json', manifest: 'state/run/manifest.json', validation: null, trace: 'state/run/trace.json' },
+          python: { executable: 'python', exitCode: 0 }, validationExitCode: 0, durationMs: 42,
+          results: { rowsIn: 30, rowsOut: 30, rowsDropped: 0, missingCells: 1, missingRate: 0.033333, retainedRatio: 1, filled: 1, clipped: 1, fillStrategy: body.rules.fillStrategy, outlierMethod: body.rules.outlierMethod, gates: { schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' }, fingerprint: 'sha256:abc', samples: 30, primaryMetric: 'value', primaryMean: 100.66 },
+        }
+        state.draft = body.rules
+        state.draftClientId = body.clientId
+        state.lastRun = run
+        state.history = [run]
+        return { ok: true, status: 200, json: async () => ({ ok: true, revision: 2, cleaningRevision: 1, liveCheckedAt: run.createdAt, state: JSON.parse(JSON.stringify(state)), run }) }
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false, error: 'not found' }) }
+    })
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch
+    ;(globalThis as { fetch?: unknown }).fetch = fetchMock
+    try {
+      const mounted = mountDock(execute)
+      await resetRoot()
+      renderVideoView(mounted)
+      await flush(60)
+      const shell = find('.dsh-sd-dashboard-shell')
+      const cleaner = find('.dsh-sd-cleaner')
+      const main = find('.dsh-sd-dashboard-main')
+      const page = find('.dsh-sd-video-page')
+      expect(shell.children[0]).toBe(cleaner)
+      expect(shell.children[1]).toBe(main)
+      expect(main.contains(page)).toBe(true)
+      expect(page.querySelectorAll('button, a, input, [role="button"]')).toHaveLength(0)
+      expect(cleaner.getAttribute('data-cleaning-panel')).toBe('true')
+      expect(cleaner.textContent).toContain('数据清洗规则面板')
+      expect(cleaner.textContent).toContain('只读审计 · 两侧同步 · 确认后才清洗')
+      const checks = Array.from(cleaner.querySelectorAll<HTMLInputElement>('.dsh-sd-cl-check input[type="checkbox"]'))
+      expect(checks.map((c) => c.checked)).toEqual([true, false])
+      expect(cleaner.querySelector<HTMLSelectElement>('[data-clean-field="fillStrategy"]')?.value).toBe('median')
+      expect(cleaner.querySelector<HTMLSelectElement>('[data-clean-field="outlierMethod"]')?.value).toBe('iqr')
+      const confirmBtn = cleaner.querySelector<HTMLButtonElement>('[data-cleaning-confirm="true"]')!
+      expect(confirmBtn.textContent).toBe('确认并清洗')
+      expect(confirmBtn.disabled).toBe(false)
+      // Loading / rendering the panel never confirms.
+      expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(0)
+      expect(cleaner.querySelector('[data-cleaning-last-run]')).toBeNull()
+      expect(cleaner.textContent).toContain('尚未确认清洗')
+
+      // Explicit confirm triggers the cleaning API and renders the result summary.
+      await React.act(async () => { confirmBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flush(30)
+      const confirmCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))
+      expect(confirmCalls).toHaveLength(1)
+      const confirmBody = JSON.parse(String(confirmCalls[0]!.init?.body))
+      expect(confirmBody.rules.fillStrategy).toBe('median')
+      expect(confirmBody.rules.valueColumns).toEqual(['value'])
+      expect(confirmBody.clientId).toMatch(/^embed-/)
+      const lastRun = cleaner.querySelector('[data-cleaning-last-run]')!
+      expect(lastRun.getAttribute('data-cleaning-last-run')).toBe('clean-20261227050200-abcdef')
+      expect(lastRun.textContent).toContain('30 / 30')
+      expect(lastRun.textContent).toContain('PASS')
+      expect(lastRun.textContent).toContain('原始文件未改动 · SHA 前后一致')
+      expect(cleaner.querySelector('[data-cleaning-notice]')?.textContent).toContain('两侧已同步')
+
+      // Changing a rule syncs only the draft (debounced) — it does not confirm/clean.
+      const fillSelect = cleaner.querySelector<HTMLSelectElement>('[data-clean-field="fillStrategy"]')!
+      setNativeValue(fillSelect, 'mean')
+      React.act(() => { fillSelect.dispatchEvent(new Event('change', { bubbles: true })) })
+      await flush(220)
+      const draftCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/draft'))
+      expect(draftCalls.length).toBeGreaterThanOrEqual(1)
+      expect(JSON.parse(String(draftCalls[draftCalls.length - 1]!.init?.body)).rules.fillStrategy).toBe('mean')
+      expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(1)
+      expect(cleaner.textContent).toContain('有未确认修改 · 不会自动清洗')
+
+      // Saving a named preset reuses the shared preset store (both panels read it).
+      const nameInput = cleaner.querySelector<HTMLInputElement>('input[aria-label="清洗规则名称"]')!
+      setNativeValue(nameInput, '均值规则')
+      React.act(() => { nameInput.dispatchEvent(new Event('input', { bubbles: true })) })
+      await flush(10)
+      const saveBtn = cleaner.querySelector<HTMLButtonElement>('.dsh-sd-cl-mini.is-save')!
+      await React.act(async () => { saveBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flush(20)
+      const saveCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/presets'))
+      expect(saveCalls).toHaveLength(1)
+      expect(JSON.parse(String(saveCalls[0]!.init?.body)).name).toBe('均值规则')
+      expect(cleaner.textContent).toContain('清洗规则已保存，两个面板均可复用')
+      expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(1)
+    } finally {
+      ;(globalThis as { fetch?: unknown }).fetch = originalFetch
+    }
+  })
+
   it('removes legacy in-tab dashboard code/data and styles the video page with host tokens only', () => {
     const source = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
     for (const legacy of [

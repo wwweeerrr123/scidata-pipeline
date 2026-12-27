@@ -1,6 +1,6 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门禁、实时面板与悬浮窗；只审计不改数。Python 核心 1.0.4。
+SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门禁、实时面板、悬浮窗与双面板同步清洗规则；只审计不改数，确认后才清洗。Python 核心 1.0.4。
 
 ![0.3.13 已发布真实界面：系统级独立悬浮窗（1800×1200，深色，12 卡 / 6 KPI / 66 项逐项详情默认打开）](assets/screenshot-13-floating-window.png)
 
@@ -14,7 +14,17 @@ SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门
 
 ![0.3.13 已发布真实界面：逐项详情浏览器关闭后点击恢复胶囊完整恢复](assets/screenshot-20-inspector-reopened.png)
 
-## 0.3.14：插件市场展示页与卡片优化（当前版本，本地验证通过，合并 main 后发布 npm 0.3.14）
+## 0.3.15：双面板同步「数据清洗规则面板」（当前版本，本地验证通过，合并 main 后发布 npm 0.3.15）
+
+- **版本顺延说明**：用户本轮表述“升级到 0.3.14”，但 npm `dsh-scidata-plugin@0.3.14` 上一轮已经发布占用，按版本顺延规则本轮实际发布 **0.3.15**。
+- **两个面板左侧都新增「数据清洗规则面板」**：DSH 顶部「数据面板」内嵌页左侧 + 系统级独立悬浮窗面板左侧均新增同一套只读交互规则控件：规则预置选择/命名保存/删除、目标列多选（`value` / `cost_ms`）、缺失值填充策略（`median` / `mean` / `ffill` / `bfill` / `constant` + 常数填充值）、异常值处理方法（`iqr` + `iqrK`、`mad` + `madK`、`zscore` + `zscoreK`、`percentile` + `percentileLow/High`）、恢复默认与主按钮「确认并清洗」。
+- **默认规则与对话调用同源一致**：内置默认规则直接取自 `configs/demo.yaml`（对话 `scidata_demo` / `scidata_run` 默认配置），缺失项按 Python 核心 1.0.4 `PipelineConfig` 默认补齐并记录配置 SHA-256；两侧面板都从同一 detached loopback 服务读取同一 `defaults/defaultsSource/availableColumns/presets/draft/lastRun`，不存在两套默认值。
+- **保存与跨面板复用**：用户可将当前规则命名保存为自定义预置（同名更新、可删除、内置默认不可删），预置持久化在 `stateDir/cleaning-state.json`；内嵌面板与独立悬浮窗打开/刷新即读取同一份预置，SSE `cleaning` 事件 + 轮询让两侧规则草稿与确认结果保持同步。
+- **只有明确点击「确认并清洗」才执行清洗**：打开面板、加载默认规则/列/预置/历史、修改草稿均只读，不触发清洗；仅 `POST /api/cleaning/confirm` 才调用既有 Python 核心 1.0.4 CLI（`python -m scidata_pipeline clean --config <派生 config>`，随后 `validate` 生成质量门禁报告）。原始样本 CSV 与原始配置只读取并做清洗前后 SHA-256 比对（不一致即报错中止，不改原始文件）；派生 cleaned.csv / summary / manifest / validation / trace.json 写入独立 `cleaning-runs/<runId>/` 目录并保留 20 条历史，trace 记录 `triggeredBy: "explicit-confirm"`、规则快照、输入/配置哈希、产物路径，可复现可追溯。
+- **结果刷新**：确认成功后悬浮窗的只读快照切到已确认清洗派生审计结果并广播 `update` + `cleaning`，内嵌面板与悬浮窗同步刷新；悬浮窗手动刷新优先重读上次已确认 run 产物，无确认 run 才回退原始只读 baseline audit；重启服务只恢复上次已确认 run 的派生结果，不会自动清洗。
+- **其余全部不变**：只读复述/审计/验证/可视化定位、普通对话不显式调用不自动清洗、不隐式修改原始文件、Python 核心 1.0.4（Python 代码未改）、旧入口/旧 tag、demo 输出（填充缺失 1、截断异常 1、样本数 30）、视频展示与底部任务面板叠加几何锁、右侧逐项详情浏览器、系统悬浮窗拖动/缩放/停靠/置顶/最大化/折叠/记忆/关闭主窗仍运行等能力均保持。
+
+## 0.3.14：插件市场展示页与卡片优化（历史版本，已发布 npm 0.3.14）
 
 - **简介精简为两三行**：`package.json` description、`locale/en.json` 与 `locale/zh.json` 的 `meta.description`、社区市场条目 `description.en/zh` 统一改为核心定位简介（中文约 2 行、英文约 3 行）：只读审计插件，按显式配置清洗并校验 CSV，提供可复现摘要、质量/漂移门禁、实时数据面板与系统级悬浮窗；只复述、审计、验证与可视化，不自动改数；Python 核心 1.0.4。不再在简介里堆叠历史版本细节（历史细节保留在下方各版本章节与 CHANGELOG）。
 - **简介下展示代表性截图**：之前 `screenshots.json` 声明了 17 张图片，超过社区市场 `probe-screenshots.mjs` 的 1–8 张上限被判定为无效声明并回退到 README 抽取，且 dsh-market 客户端最多展示 6 张；0.3.14 改为 6 张此前 0.3.13 已发布的代表性真实截图（顺序：真实原生悬浮窗、深色数据面板视频页、浅色悬浮窗、浅色数据面板视频页、底部任务面板叠加、逐项详情恢复）。README 顶部在简介后直接展示同一组 6 张截图。

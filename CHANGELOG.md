@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.15（`dsh-scidata-plugin`，2026-12-27，配合 Python 核心 1.0.4）
+
+- **版本说明**：用户本轮原话要求升到 0.3.14，但 npm `dsh-scidata-plugin@0.3.14` 已是 latest（上一轮已发布、不可重发），按顺延规则本轮实际版本为 `0.3.15`。
+- **两个面板左侧新增同步「数据清洗规则面板」**：DSH 顶部「数据面板」内嵌面板与系统级独立悬浮窗左侧都提供目标列多选（value/cost_ms）、缺失值填充策略（median/mean/ffill/bfill/constant + 常数填充值）、异常值方法（iqr/mad/zscore/percentile + 对应参数）控件与内置默认规则；默认规则与 `configs/demo.yaml` / Python Core 1.0.4 `PipelineConfig` 默认值同源一致（`value:['value']`、`cost_ms`、`id_columns:['sim_id','step']`、median、iqr k=1.5）。支持命名保存自定义规则、选择/复用与删除（内置默认不可删），草稿与预置经回环服务持久化到 `stateDir/cleaning-state.json`，两侧通过 SSE `/api/events`（`cleaning`/`update`）与状态接口实时同步。
+- **必须显式确认才清洗，只读不改原文件**：修改规则/草稿/预置只更新规则状态，不运行 Python、不改面板结果；只有用户在任一面板调好规则并点击「确认并清洗」后，服务才在 `<stateDir>/cleaning-runs/<run-id>/` 写出派生 `config.yaml` 并调用真实 Python 核心 1.0.4 的 `clean` 与 `validate --baseline`，清洗前后比对原始输入与源配置 SHA-256/字节（不一致则拒绝并返回 `INPUT_CHANGED`），生成只读 live 快照、校验输出与 `trace.json`（`triggeredBy:'explicit-confirm'`、规则快照、输入/配置哈希、输出目录），刷新并同步两个面板的结果卡片。历史保留最近 20 条，重启只恢复上次确认结果、不自动重跑；普通对话不显式调用插件、或只打开面板不点确认时绝不触发清洗。Python 解释器自动探测并补充 `.pydeps` 搜索路径以兼容真实运行时依赖。
+- **保留与不回退**：只读复述/审计/不自动改数原则、Python 核心 1.0.4（本轮未改 Python 代码）、旧入口/旧 tag、demo 输出（填充缺失 1、截断异常 1、样本数 30）、数据面板视频播放/边缘效果/任务面板几何锁、系统级悬浮窗全部能力、右侧逐项详情浏览器及恢复入口均保留；运行时依赖仍仅 `yaml@2.9.1`。
+- **真实对比与验证**：TS **269/269**（9 文件，新增 `tests/cleaning.test.ts` 7 项并扩展 client/floating 同步与确认测试）、Python **96/96**、三套 `tsc --noEmit`、`node --check client.js`、真实 Python 核心 1.0.4 默认与 3 组替代规则（constant+percentile、ffill+zscore、bfill+mad）授权确认清洗成功且原始输入/配置 SHA 不变、demo 输出不变；`bench/interaction-0.3.15.json` 冷导航 47→43 ms、DOM 1340→1416（新增左侧清洗规则面板的 76 个真实控件节点；12 卡 / 66 项 / 6 KPI / 图表结构不变）、筛选 1.0 / 固定 2.6 / 搜索 0.4（真实 3 项命中）/ 排序 0.9 / 键盘 9.8 / 恢复详情 4.3 ms、0 错误；`bench/results-load-0.3.15.json`（15 进程交错 A/B，0.3.14 registry 包 vs 0.3.15 包）import 42.04→41.40 ms、create 3.50→3.42 ms、import 堆增量 3,259,920→3,264,648 B（+4.7 KB）、RSS 增量 6,103,040→6,062,080 B（−40.9 KB），导出 74 / 工具 4 不变；`bench/package-stats-0.3.15.json` 记录最终 tarball 精确字节。合并 main 后立即发布 npm 0.3.15 并同步 awesome-dsh-plugin 社区条目/索引。
+
 ### DSH Plugin 0.3.14（`dsh-scidata-plugin`，2026-12-27，配合 Python 核心 1.0.4）
 
 - **只改插件市场展示页/卡片（简介与截图）**：简介精简为两三行，只保留核心定位；英文简介（`package.json` description、`locale/en.json`）与中文简介（`locale/zh.json`、README 顶部）不再堆叠历史版本细节。`screenshots.json` 从 17 张（超出 awesome-dsh-plugin 1–8 张上限）收敛为 6 张 0.3.13 已发布真实界面截图（dsh-market 客户端上限 6 张、卡片取前 3 张）：真实原生悬浮窗、深色数据面板视频页、浅色悬浮窗、浅色数据面板视频页、底部任务面板叠加、逐项详情浏览器恢复；README 顶部在短简介后直接展示同一组 6 张截图。新增 `tests/market.test.ts` 3 项测试锁定简介长度/单行/无历史细节、截图数量与存在性及 README 顺序。
