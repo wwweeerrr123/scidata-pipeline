@@ -1,6 +1,6 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门禁、实时面板、悬浮窗与双面板同步清洗规则；只审计不改数，确认后才清洗。Python 核心 1.0.4。
+SciData-Pipeline 的 DSH 只读审计插件：内嵌数据面板专注纯视频展示，系统悬浮窗提供只读审计、质量门禁、实时面板与确认后才执行的清洗规则；只审计不改数。Python 核心 1.0.4。
 
 ![0.3.13 已发布真实界面：系统级独立悬浮窗（1800×1200，深色，12 卡 / 6 KPI / 66 项逐项详情默认打开）](assets/screenshot-13-floating-window.png)
 
@@ -14,6 +14,15 @@ SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门
 
 ![0.3.13 已发布真实界面：逐项详情浏览器关闭后点击恢复胶囊完整恢复](assets/screenshot-20-inspector-reopened.png)
 
+## 0.3.18：明确区分两个数据面板职责（当前版本，本地验证通过，合并 main 后发布 npm 0.3.18）
+
+- **DSH 顶部内嵌「数据面板」恢复纯视频展示**：移除内嵌 `EmbeddedCleaningPanel` 及其 `.dsh-sd-cleaner` CSS/数据源控件/清洗 API 调用，`.dsh-sd-dashboard-shell[data-panel-mode="video-only"]` 只包含 `.dsh-sd-dashboard-main → .dsh-sd-video-page`，规则面板不再挤占或把视频推到一边；0.3.11/0.3.12/0.3.13 已认可的清晰完整 16:9 满幅视频、四边窄羽化融入背景、无大空隙/脏边/光斑/硬框、7 段视频播完自动随机瞬时切换（`transition: 0s`）、0.3.7 底部任务面板叠加几何锁全部保留，`STYLES_VERSION='0.3.18'`。
+- **系统级独立悬浮窗保留完整审计 + 清洗规则功能**：左侧「数据清洗规则面板」（目标列、缺失值填充策略/参数、异常值方法/参数、预置选择/保存/删除、恢复默认、明确「确认并清洗」）、右侧只读审计卡片/逐项详情/只读快照与视频背景完整保留；默认规则仍与对话调用同源（`configs/demo.yaml` + Python 核心 1.0.4 defaults），仍只有打开面板、调节规则并点击「确认并清洗」或对话明确调用才执行清洗，普通对话面板未确认不清洗，原始文件只读不改、结果/历史/`trace.json` 可追溯。
+- **悬浮窗默认自动绑定当前工作区/会话最新产出的 CSV/JSONL/Parquet 数据**：新增只读元数据扫描 `discoverLatestWorkspaceData`（有界深度/条目上限；跳过 VCS/依赖/构建/临时目录、插件派生 `cleaning-sources`/`cleaning-runs`/stateDir、以及会话工作区中嵌套的仓库源码/fixture/examples 目录；保留 `outputs`/`exports`/`results` 等产出目录，按 mtime 选最新非空文件），`CleaningManager` 新增 `autoSource` 与 `source.kind='auto'`（`auto:true`、`format`）；无产出文件时回退同源 demo 默认源；支持手动绑定 CSV / JSONL / NDJSON / JSON / Parquet 路径或粘贴 CSV 覆盖（`source.kind='file'|'pasted'`），「恢复自动/默认源」清除手动覆盖后重新按最新产出→同源默认解析。
+- **多格式只读列识别与确认清洗**：CSV 沿用只读表头/数值列识别；JSONL/NDJSON/JSON 由 TS 只读解析列、数值列与行数；Parquet 由只读 Python 元数据检查（`pyarrow.parquet.ParquetFile` schema/行数/首批样本，不写文件、不执行清洗；未安装 `pyarrow` 时返回可操作 `readError`/`sourceHint`，确认返回 `409 SOURCE_UNREADABLE`，不崩溃），`pyarrow` 为可选依赖（Python 核心 1.0.4 原有 extra）；绑定/打开仅只读审计识别列，不自动清洗；用户点击「确认并清洗」后 Python 核心 1.0.4 `clean` + `validate --baseline` 读取所选 CSV/JSONL/Parquet，派生输出写入 `stateDir/cleaning-runs/<runId>/`，清洗前后输入/配置 SHA-256 校验一致，`trace.json` 记录 `source`（含 `auto/format`）与 `configBeforeSha256`。
+- **真实隔离 DSH Web UAT（最终构建，main/float errors 0）**：内嵌「数据面板」`shell=main=page: 280,76 1153×652`、`fit=video: 280,78 1153×649`、`shellChildren=['dsh-sd-dashboard-main']`、`cleanerCount=0`、`buttons=0`、`cleaningRequests=[]`、`data-video-count=7`、`videoState=playing`、`objectFit=contain`；`ended` 后随机瞬时切到 `dashboard-07.mp4`、`transitionDuration=0s`；截图 `tmp/uat-0318/embedded-video-only.png`、`embedded-video-after-switch.png`。DSH 启动的悬浮窗真实页 `v0.3.18`、左侧数据源 `sample_raw.csv` 同源默认（30 行 / `value,cost_ms`）、12 卡 / 6 KPI / 66 项详情 / 2 折线图、默认详情浏览器打开，截图 `tmp/uat-0318/floating-dsh-default.png`。独立悬浮窗真实工作区 `tmp/uat-workspace-0318`（`outputs/older.csv`、`records.jsonl`、`latest.parquet`）自动绑定最新 `latest.parquet`（`source.kind=auto`、`format=parquet`、4 行、列 `sim_id,step,amount,latency`、可用数值列 `amount,latency`、打开零清洗）；UI 点击「确认并清洗」生成 `clean-20261227110823-fb5893`（4 行 → 4 行、填充 1、截断 1、输入 SHA 不变、`trace.source.kind=auto`、`trace.input.unchanged=true`），截图 `floating-auto-parquet.png`、`floating-auto-parquet-confirmed.png`；另实测手动绑定 `outputs/records.jsonl` 成功识别并在显式确认后清洗（4 行 → 4 行、填充 1、截断 1、`trace.source.kind=file`），Python 核心 1.0.4 未改。
+- **测试与真实对比**：TS **278/278**（9 文件；`cleaning.test.ts` 新增自动选择最新输出/JSONL 列识别/仓库 fixture 排除、Parquet 只读检查、缺 pyarrow 可操作提示 3 项；`client.test.ts` 改为内嵌纯视频/无清洗面板/无清洗请求断言）；Python **96/96**；三套 `tsc --noEmit`、`node --check client.js`、`audit --check` **21/21**、`sync-dashboard --check` 通过。浮窗交互（`bench/interaction-0.3.18.json`，Chrome headless/CDP 7 轮中位、1200×800@1.5、真实 0.3.18 最终回环服务）：冷导航 **52 → 46 ms**、DOM **1426 不变**、12 卡 / 66 项 / 6 KPI / charts（donut 1、treemap 4、line 2、bubble 1、cmp 6）不变、筛选 0.9 / 固定 2.5 / 搜索 0.4 / 排序 0.8 / 主题 0.1 / 离线基准折叠 1.7 / 键盘 9.9 / 恢复详情 5.3 ms（节点变化 0、关闭/恢复均 true）/ `POST /api/refresh` 5.7 ms、0 错误。加载/内存（`bench/results-load-0.3.18.json`，21 个新 Node 进程交错 A/B，0.3.16 包 vs 0.3.18 最终构建）：import **42.01 → 53.51 ms**（同机波动，如实记录）、create **3.56 → 3.65 ms**、import 堆增量 **3,313,544 → 3,264,752 B**、RSS 增量 **6,225,920 → 6,176,768 B**、导出 74 / 工具 4 不变。包体（`bench/package-stats-0.3.18.json`，本地 pack 统计）：**46 文件、约 80.4 MB（本地 pack 实测，详见 `bench/package-stats-0.3.18.json`）**（uncompressed 约 81.9 MB；PNG 7,741,467 B；JS 约 470.7 KB；lib 约 465.1 KB；client 80,765 B），无新增运行时依赖（仍仅 `yaml@2.9.1`）；Python 核心 1.0.4、只读复述/审计/不自动改数、旧入口/旧 tag、demo 输出（填充缺失 1、截断异常 1、样本数 30）与既有视频/悬浮窗/详情/任务面板叠加功能不回退。
+
 ## 0.3.15：双面板同步「数据清洗规则面板」（历史版本，已发布 npm 0.3.15）
 
 - **版本顺延说明**：用户本轮表述“升级到 0.3.14”，但 npm `dsh-scidata-plugin@0.3.14` 上一轮已经发布占用，按版本顺延规则本轮实际发布 **0.3.15**。
@@ -24,7 +33,7 @@ SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门
 - **结果刷新**：确认成功后悬浮窗的只读快照切到已确认清洗派生审计结果并广播 `update` + `cleaning`，内嵌面板与悬浮窗同步刷新；悬浮窗手动刷新优先重读上次已确认 run 产物，无确认 run 才回退原始只读 baseline audit；重启服务只恢复上次已确认 run 的派生结果，不会自动清洗。
 - **其余全部不变**：只读复述/审计/验证/可视化定位、普通对话不显式调用不自动清洗、不隐式修改原始文件、Python 核心 1.0.4（Python 代码未改）、旧入口/旧 tag、demo 输出（填充缺失 1、截断异常 1、样本数 30）、视频展示与底部任务面板叠加几何锁、右侧逐项详情浏览器、系统悬浮窗拖动/缩放/停靠/置顶/最大化/折叠/记忆/关闭主窗仍运行等能力均保持。
 
-## 0.3.16：修复内嵌数据面板样式/视频与规则面板数据源绑定（当前版本，本地验证通过，合并 main 后发布 npm 0.3.16）
+## 0.3.16：修复内嵌数据面板样式/视频与规则面板数据源绑定（历史版本，已发布 npm 0.3.16）
 
 - **内嵌「数据面板」恢复可视化与视频背景**：真实 DSH 热更新会保留旧 `<style id="dsh-sd-styles">`，0.3.15 的 `ensureStyles()` 只在 id 不存在时注入，导致新增的 `dashboard-shell/main/cleaner` CSS 缺失、内嵌页退化为裸文本且视频背景样式丢失（独立悬浮窗独立加载 CSS 所以正常）。`STYLES_VERSION` 改为 `0.3.16`，旧 style 存在时比对 `data-version` 与内容并刷新；`.dsh-sd-cleaner` 补 `box-sizing: border-box; min-height: 0`。内嵌页恢复“左侧规则面板 + 视频背景 + 右侧数据卡片/详情”，视频保持清晰完整、四边窄羽化、无明显空隙、播完随机瞬时切换，任务面板叠加时视频剖面大小/位置不变。
 - **修复规则面板数据源/列识别与绑定**：真实 DSH 插件进程 `projectRoot` 是 profile 目录（无 `configs/demo.yaml` / `examples/sample_raw.csv`），导致列/行数读取为空并误报“未发现可用数值列 / 数据不可用”。新增共享 `projectRoot` 解析器（`src/scidata/projectRoot.ts`）接入工具、悬浮窗 host/command/server，按会话 workspace 定位真实仓库；`CleaningManager` 新增 `workspaceDir`/`setWorkspace` 与 `sourceOverride`：支持同源默认 demo 源、当前 CSV 路径（只读校验）、粘贴 CSV（写入 `<stateDir>/cleaning-sources/pasted-*.csv` 派生副本，不改原始文件），绑定后自动识别数值列并规范化草稿；缺文件/无表头/无数值列时给出可操作 `sourceHint`。内嵌面板与独立悬浮窗均新增数据源区（文件名/行数、路径输入+绑定、粘贴 CSV、恢复默认源）。
