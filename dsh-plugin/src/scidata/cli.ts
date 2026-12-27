@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import type { PythonRunner, PythonRunResult } from '../runtime/pythonRunner.ts'
 import { DEFAULT_CONFIG_PATH, OUTLIER_METHODS, ScidataToolError, formatError } from './config.ts'
 import { isPathInside, resolveScidataPaths, type ResolvedScidataPaths } from './paths.ts'
+import { resolveScidataProjectRootSync } from './projectRoot.ts'
 
 /** Resolved runtime knobs for one plugin instance. */
 export interface ScidataRuntime {
@@ -178,9 +179,26 @@ export class SciDataCli {
     return runner.run({ executable: pythonPath, args, cwd, timeoutMs, signal, env })
   }
 
-  private paths(args: { workdir?: string; configPath?: string }, defaultConfigPath?: string): Promise<ResolvedScidataPaths> {
+  private effectiveProjectRoot(workspaceDir?: string | null): string {
+    const ws = typeof workspaceDir === 'string' && workspaceDir.trim() !== '' ? workspaceDir.trim() : null
+    // Preserve the legacy configured projectRoot when the caller supplies no
+    // session workspace (tests and custom roots must stay authoritative).
+    if (!ws) return this.runtime.projectRoot
+    return resolveScidataProjectRootSync({
+      explicit: this.runtime.projectRoot,
+      env: this.runtime.env,
+      cwd: process.cwd(),
+      workspaceDir: ws,
+    })
+  }
+
+  private paths(
+    args: { workdir?: string; configPath?: string },
+    defaultConfigPath?: string,
+    projectRoot?: string,
+  ): Promise<ResolvedScidataPaths> {
     return resolveScidataPaths({
-      projectRoot: this.runtime.projectRoot,
+      projectRoot: projectRoot ?? this.runtime.projectRoot,
       ...(args.workdir !== undefined ? { workdir: args.workdir } : {}),
       ...(args.configPath !== undefined ? { configPath: args.configPath } : {}),
       ...(defaultConfigPath !== undefined ? { defaultConfigPath } : {}),
@@ -251,8 +269,9 @@ export class SciDataCli {
    * legacy `src/run_batch.py --config <config>` entry. A non-default configPath
    * is only meaningful through the legacy entry.
    */
-  async demo(args: DemoArgs, signal: AbortSignal): Promise<RunOutcome> {
-    const paths = await this.paths(args, DEFAULT_CONFIG_PATH)
+  async demo(args: DemoArgs, signal: AbortSignal, workspaceDir?: string | null): Promise<RunOutcome> {
+    const projectRoot = this.effectiveProjectRoot(workspaceDir)
+    const paths = await this.paths(args, DEFAULT_CONFIG_PATH, projectRoot)
     const defaultConfigReal = await realpath(resolve(paths.projectRoot, DEFAULT_CONFIG_PATH)).catch(() => null)
     const useNativeDemo = defaultConfigReal !== null && paths.configPath === defaultConfigReal
     if (!useNativeDemo) {
@@ -286,8 +305,8 @@ export class SciDataCli {
    * a temporary derived YAML file; `cleanup()` removes it after the caller has
    * read the outputs.
    */
-  async run(args: RunArgs, signal: AbortSignal): Promise<PreparedRun> {
-    const paths = await this.paths(args)
+  async run(args: RunArgs, signal: AbortSignal, workspaceDir?: string | null): Promise<PreparedRun> {
+    const paths = await this.paths(args, undefined, this.effectiveProjectRoot(workspaceDir))
     let tempConfig: string | undefined
     try {
       let effectiveConfig = paths.configPath
@@ -357,8 +376,8 @@ export class SciDataCli {
    * Ask the CLI to validate. When the CLI/subcommand is unavailable the caller
    * receives `kind: 'fallback'` and performs the explicit existence-only check.
    */
-  async validate(args: ValidateArgs, signal: AbortSignal): Promise<ValidateOutcome> {
-    const paths = await this.paths(args)
+  async validate(args: ValidateArgs, signal: AbortSignal, workspaceDir?: string | null): Promise<ValidateOutcome> {
+    const paths = await this.paths(args, undefined, this.effectiveProjectRoot(workspaceDir))
     if (this.caps.package === 'unsupported' || this.caps.validate === 'unsupported') {
       return { kind: 'fallback', paths, stderr: this.unsupportedStderr }
     }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-scidata-plugin",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "description": "Read-only SciData-Pipeline DSH plugin: CSV audit, quality gates, live dashboard, floating window and synchronized cleaning-rule confirm panel. Never edits data. Python 1.0.4.",
   "license": "MIT",
   "author": {

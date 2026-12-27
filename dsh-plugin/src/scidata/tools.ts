@@ -135,8 +135,20 @@ async function runValidateFallback(paths: ResolvedScidataPaths, stderr: string):
   }
 }
 
+/** Session workspace directory from the tool context (exec.cwd or agent session header). */
+function toolWorkspaceDir(exec: ToolRunContext): string | null {
+  try {
+    const raw = exec as unknown as { cwd?: unknown; agent?: { session?: { header?: { cwd?: unknown } } } }
+    if (typeof raw.cwd === 'string' && raw.cwd.trim() !== '') return raw.cwd.trim()
+    const fromSession = raw.agent?.session?.header?.cwd
+    return typeof fromSession === 'string' && fromSession.trim() !== '' ? fromSession.trim() : null
+  } catch {
+    return null
+  }
+}
+
 async function executeDemo(args: DemoArgs, exec: ToolRunContext, cli: SciDataCli): Promise<ScidataToolOutput> {
-  const { paths, run } = await cli.demo(args, exec.signal)
+  const { paths, run } = await cli.demo(args, exec.signal, toolWorkspaceDir(exec))
   return await finalizeRunOutput(run, paths.workdir, cli.runtime.timeoutMs)
 }
 
@@ -144,7 +156,7 @@ async function executeRun(args: RunArgs, exec: ToolRunContext, cli: SciDataCli):
   if (args.chunksize !== undefined && (!Number.isInteger(args.chunksize) || args.chunksize < 1)) {
     throw new ToolArgsError(['chunksize: must be a positive integer'])
   }
-  const attempt = await cli.run(args, exec.signal)
+  const attempt = await cli.run(args, exec.signal, toolWorkspaceDir(exec))
   try {
     return await finalizeRunOutput(attempt.run, attempt.paths.workdir, cli.runtime.timeoutMs)
   } finally {
@@ -153,7 +165,7 @@ async function executeRun(args: RunArgs, exec: ToolRunContext, cli: SciDataCli):
 }
 
 async function executeValidate(args: ValidateArgs, exec: ToolRunContext, cli: SciDataCli): Promise<ScidataToolOutput> {
-  const outcome = await cli.validate(args, exec.signal)
+  const outcome = await cli.validate(args, exec.signal, toolWorkspaceDir(exec))
   if (outcome.kind === 'fallback') {
     return await runValidateFallback(outcome.paths, outcome.stderr)
   }

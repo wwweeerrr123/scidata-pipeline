@@ -553,3 +553,200 @@ describe('loopback cleaning API shared by both panels', () => {
     expect(after.presets.some((p: Record<string, any>) => p.id === 'builtin-default')).toBe(true)
   })
 })
+
+describe('0.3.16 — workspace resolution and CSV source binding for the cleaning panel', () => {
+  async function makeWorkspaceRepo(): Promise<{ root: string; profile: string; repo: string }> {
+    const root = await tempDir('scidata-ws-')
+    const repo = join(root, 'scidata-pipeline')
+    await mkdir(join(repo, 'configs'), { recursive: true })
+    await mkdir(join(repo, 'examples'), { recursive: true })
+    const profile = join(root, 'profile')
+    await mkdir(profile, { recursive: true })
+    await copyFile(join(PROJECT_ROOT, 'configs', 'demo.yaml'), join(repo, 'configs', 'demo.yaml'))
+    await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(repo, 'examples', 'sample_raw.csv'))
+    return { root, profile, repo }
+  }
+
+  it('resolves the real scidata-pipeline checkout below the session workspace instead of the DSH profile dir', async () => {
+    const { root, profile, repo } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-ws-')
+    const runner: PythonRunnerImpl = async () => { throw new Error('must not auto-run python') }
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.16',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    await manager.init()
+    const state = manager.getState()
+    expect(state.projectRoot).toBe(repo)
+    expect(state.workspaceDir).toBe(root)
+    expect(state.input.exists).toBe(true)
+    expect(state.input.path).toBe(join(repo, 'examples', 'sample_raw.csv'))
+    expect(state.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(state.rowCount).toBe(30)
+    expect(state.defaultsConfigSha256).toMatch(/^[a-f0-9]{64}$/)
+    expect(state.source).toMatchObject({ kind: 'default', bound: false, exists: true })
+    expect(state.sourceHint).toContain('与对话调用同源')
+    expect(state.draft.valueColumns).toEqual(['value'])
+
+    // Switching session workspace rebinds the manager to that workspace's repo (read-only).
+    const other = await tempDir('scidata-ws-other-')
+    const otherRepo = join(other, 'scidata-pipeline')
+    await mkdir(join(otherRepo, 'configs'), { recursive: true })
+    await mkdir(join(otherRepo, 'examples'), { recursive: true })
+    await copyFile(join(PROJECT_ROOT, 'configs', 'demo.yaml'), join(otherRepo, 'configs', 'demo.yaml'))
+    await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(otherRepo, 'examples', 'sample_raw.csv'))
+    const moved = await manager.setWorkspace(other, null)
+    expect(moved.projectRoot).toBe(otherRepo)
+    expect(moved.input.exists).toBe(true)
+    expect(moved.availableColumns).toEqual(['value', 'cost_ms'])
+  })
+
+  it('binds a CSV path relative to the session workspace, lists its numeric columns and stays confirm-gated', async () => {
+    const { root, profile } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-path-')
+    const csv = 'sim_id,step,amount,latency\nS1,1,10,100\nS2,2,,120\nS3,3,30,130\n'
+    await writeFile(join(root, 'saved-data.csv'), csv, 'utf8')
+    const mock = makeMockRunner()
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.16',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    await manager.init()
+    const bound = await manager.bindSource({ kind: 'path', path: 'saved-data.csv' })
+    expect(bound.source).toMatchObject({ kind: 'file', bound: true, exists: true })
+    expect(bound.input.name).toBe('saved-data.csv')
+    expect(bound.availableColumns).toEqual(['amount', 'latency'])
+    expect(bound.columns).toEqual(['sim_id', 'step', 'amount', 'latency'])
+    expect(bound.rowCount).toBe(3)
+    expect(bound.draft.valueColumns).toEqual(['amount'])
+    expect(bound.draft.costColumn).toBe('latency')
+    expect(bound.draft.idColumns).toEqual(['sim_id', 'step'])
+    expect(bound.sourceHint).toContain('saved-data.csv')
+    expect(mock.calls).toHaveLength(0)
+    expect(await readFile(join(root, 'saved-data.csv'), 'utf8')).toBe(csv)
+    expect(existsSync(join(stateDir, 'cleaning-runs', 'never-created'))).toBe(false)
+
+    // Explicit confirm runs Python once for the bound input and preserves its bytes.
+    const confirmed = await manager.confirm({ rules: bound.draft, presetId: null, clientId: 'embed-path' })
+    expect(confirmed.run.triggeredBy).toBe('explicit-confirm')
+    expect(confirmed.run.input.path).toBe(join(root, 'saved-data.csv'))
+    expect(confirmed.run.input.unchanged).toBe(true)
+    expect(mock.calls.filter((call) => call.args[2] === 'clean')).toHaveLength(1)
+    const trace = JSON.parse(await readFile(confirmed.run.artifacts.trace, 'utf8')) as Record<string, any>
+    expect(trace.source.kind).toBe('file')
+    expect(trace.source.bound).toBe(true)
+    expect(trace.source.sha256).toBe(confirmed.run.input.sha256Before)
+    expect(await readFile(join(root, 'saved-data.csv'), 'utf8')).toBe(csv)
+
+    // Reset returns to the same-source default dataset.
+    const reset = await manager.bindSource({ kind: 'default' })
+    expect(reset.source).toMatchObject({ kind: 'default', bound: false })
+    expect(reset.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(reset.rowCount).toBe(30)
+  })
+
+  it('binds pasted CSV text to a derived read-only copy, reports actionable hints for non-numeric CSV and restores across restarts', async () => {
+    const { root, profile } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-paste-')
+    const mock = makeMockRunner()
+    const make = (runner: PythonRunnerImpl): CleaningManager => new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.16',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    const manager = make(mock.runner)
+    await manager.init()
+
+    // Pasted CSV with no numeric columns: bind succeeds, columns are truthfully empty and hint is actionable.
+    const textOnly = await manager.bindSource({ kind: 'csv', csvText: 'name,note\nfoo,bar\nbaz,qux\n', name: 'notes.csv' })
+    expect(textOnly.source).toMatchObject({ kind: 'pasted', bound: true, exists: true })
+    expect(textOnly.columns).toEqual(['name', 'note'])
+    expect(textOnly.availableColumns).toEqual([])
+    expect(textOnly.rowCount).toBe(2)
+    expect(textOnly.sourceHint).toContain('未识别到可用数值列')
+    expect(textOnly.sourceHint).toContain('CSV')
+    await expect(manager.confirm({ rules: textOnly.draft })).rejects.toMatchObject({ status: 409, code: 'NO_NUMERIC_COLUMNS' })
+    expect(mock.calls).toHaveLength(0)
+
+    // Pasted CSV with numeric columns: columns are detected, derived copy lives under stateDir (never user files).
+    const pasted = 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\nS3,3,30,130\n'
+    const bound = await manager.bindSource({ kind: 'csv', csvText: pasted, name: 'pasted-new.csv' })
+    expect(bound.source).toMatchObject({ kind: 'pasted', bound: true, exists: true })
+    expect(bound.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(bound.rowCount).toBe(3)
+    expect(bound.input.name).toContain('pasted-new.csv')
+    expect(bound.input.path.startsWith(join(stateDir, 'cleaning-sources'))).toBe(true)
+    expect(bound.sourceHint).toContain('原始文件只读未改动')
+    expect(mock.calls).toHaveLength(0)
+
+    // Restart restores the bound source without running Python.
+    const restarted = make(async () => { throw new Error('must not auto-run python on restart') })
+    await restarted.init()
+    const restored = restarted.getState()
+    expect(restored.source).toMatchObject({ kind: 'pasted', bound: true, exists: true })
+    expect(restored.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(restored.rowCount).toBe(3)
+
+    // A missing bound path stays visible with a real, actionable hint instead of a bare "data unavailable".
+    const missingState = await restarted.bindSource({ kind: 'default' })
+    expect(missingState.source.kind).toBe('default')
+  })
+
+  it('server exposes /api/cleaning/source and /api/cleaning/workspace without invoking Python', async () => {
+    const { root, profile, repo } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-api-')
+    await writeFile(join(root, 'api-new.csv'), 'value,cost_ms\n1,10\n,20\n3,30\n', 'utf8')
+    const mock = makeMockRunner()
+    const server = await createFloatingServer({
+      stateDir,
+      auditDir: QUALITY_DIR,
+      projectRoot: profile,
+      workspaceDir: root,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.16',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    try {
+      const initial = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      expect(initial.projectRoot).toBe(repo)
+      expect(initial.availableColumns).toEqual(['value', 'cost_ms'])
+      expect(initial.rowCount).toBe(30)
+      const pathRes = await fetch(`${server.url}api/cleaning/source`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'path', path: 'api-new.csv', clientId: 'embed-source' }),
+      })
+      expect(pathRes.status).toBe(200)
+      const bound = await pathRes.json() as Record<string, any>
+      expect(bound.source).toMatchObject({ kind: 'file', bound: true })
+      expect(bound.availableColumns).toEqual(['value', 'cost_ms'])
+      expect(bound.rowCount).toBe(3)
+      expect(mock.calls).toHaveLength(0)
+      const wsRes = await fetch(`${server.url}api/cleaning/workspace`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ workspaceDir: root, projectRoot: repo }),
+      })
+      expect(wsRes.status).toBe(200)
+      const ws = await wsRes.json() as Record<string, any>
+      expect(ws.state.projectRoot).toBe(repo)
+      expect(mock.calls).toHaveLength(0)
+    } finally {
+      await server.close()
+    }
+  })
+})

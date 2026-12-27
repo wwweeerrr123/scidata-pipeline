@@ -41,6 +41,8 @@ export interface FloatingServerOptions {
   readonly stateDir: string
   readonly auditDir?: string | null
   readonly projectRoot?: string | null
+  /** DSH conversation workspace directory (`agent.session.header.cwd`). */
+  readonly workspaceDir?: string | null
   readonly embedded?: JsonRecord
   readonly seedFile?: string | null
   readonly assets?: FloatingAssets
@@ -151,6 +153,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   const cleaning = new CleaningManager({
     stateDir,
     projectRoot: options.projectRoot ?? null,
+    workspaceDir: options.workspaceDir ?? null,
     auditDir,
     env,
     pythonPath: options.pythonPath ?? null,
@@ -536,6 +539,8 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           cleaningRevision,
           cleaningAvailable: true,
           cleaningDefaultsConfig: cleaning.getState().defaultsConfig,
+          cleaningProjectRoot: cleaning.getState().projectRoot,
+          cleaningWorkspaceDir: cleaning.getState().workspaceDir,
         })
         return
       }
@@ -572,6 +577,28 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         const state = await cleaning.deletePreset(body.presetId)
         announceCleaning('preset-deleted')
         sendJson(res, 200, state)
+        return
+      }
+      if (method === 'POST' && path === '/api/cleaning/source') {
+        const body = await readJsonObject(req)
+        const state = await cleaning.bindSource(
+          { kind: body.kind, path: body.path, csvText: body.csvText, name: body.name },
+          typeof body.clientId === 'string' ? body.clientId : null,
+        )
+        announceCleaning('source-bound', { sourceKind: state.source.kind })
+        sendJson(res, 200, state)
+        return
+      }
+      if (method === 'POST' && path === '/api/cleaning/workspace') {
+        const body = await readJsonObject(req)
+        const state = await cleaning.setWorkspace(
+          typeof body.workspaceDir === 'string' ? body.workspaceDir : null,
+          typeof body.projectRoot === 'string' ? body.projectRoot : null,
+        )
+        if (state.projectRoot !== options.projectRoot || state.workspaceDir !== (options.workspaceDir ?? null)) {
+          announceCleaning('workspace-updated')
+        }
+        sendJson(res, 200, { ok: true, state })
         return
       }
       if (method === 'POST' && path === '/api/cleaning/confirm') {
@@ -693,6 +720,7 @@ interface CliArgs {
   stateDir: string | null
   auditDir: string | null
   projectRoot: string | null
+  workspaceDir?: string | null
   port: number
   seedFile: string | null
   assetsDir: string | null
@@ -709,6 +737,7 @@ export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
     if (flag === '--state-dir') { out.stateDir = next(); i += 1 }
     else if (flag === '--audit-dir') { out.auditDir = next(); i += 1 }
     else if (flag === '--project-root') { out.projectRoot = next(); i += 1 }
+    else if (flag === '--workspace-dir') { out.workspaceDir = next(); i += 1 }
     else if (flag === '--port') { const parsed = Number(next()); out.port = Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0; i += 1 }
     else if (flag === '--seed') { out.seedFile = next(); i += 1 }
     else if (flag === '--assets-dir') { out.assetsDir = next(); i += 1 }
@@ -730,6 +759,7 @@ export async function runFloatingServerMain(argv: readonly string[]): Promise<Fl
     stateDir: parsed.stateDir,
     auditDir: parsed.auditDir,
     projectRoot: parsed.projectRoot,
+    workspaceDir: parsed.workspaceDir,
     seedFile: parsed.seedFile,
     assetsDir: parsed.assetsDir ?? undefined,
     mediaDir: parsed.mediaDir,

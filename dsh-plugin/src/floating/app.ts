@@ -1294,6 +1294,12 @@ let cleaningState: CleaningStatePayload | null = null
 let cleaningError: string | null = null
 let cleaningBusy = false
 let cleaningName = ''
+// 0.3.16: explicit CSV source binding controls (shared state on the server).
+let cleaningSourcePath = ''
+let cleaningPasteOpen = false
+let cleaningPasteText = ''
+let cleaningSourceName = ''
+let cleaningSourceBusy = false
 let cleaningFetching = false
 let cleaningDraftTimer: number | null = null
 let cleaningPendingRules: CleaningRules | null = null
@@ -1400,7 +1406,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.15')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.16')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1937,7 +1943,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${esc(flashText || `下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.15'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.16'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -2037,6 +2043,11 @@ function renderCleaner(): void {
   const status = cleanerStatus(st)
   const dirty = cleanerIsDirty(st)
   const disabled = cleaningBusy || st.running || !st.input.exists || cols.length === 0
+  const sourceInfo: AnyRec = rec(st.source)
+  const sourceBound = Boolean(sourceInfo.bound)
+  const sourceBad = !st.input.exists || cols.length === 0
+  const sourceKind = String(sourceInfo.kind ?? 'default')
+  const sourceHint = String(st.sourceHint ?? '')
   const colChecks = cols.map((col) => `<label class="cl-check"><input type="checkbox" data-clean-field="column" value="${esc(col)}" ${draft.valueColumns.includes(col) ? 'checked' : ''}><span>${esc(col)}</span></label>`).join('')
   const fillOptions = FILL_STRATEGIES.map((strategy) => optionHtml(strategy, FILL_LABELS[strategy] ?? strategy, draft.fillStrategy === strategy)).join('')
   const outlierOptions = OUTLIER_METHODS.map((method) => optionHtml(method, OUTLIER_LABELS[method] ?? method, draft.outlierMethod === method)).join('')
@@ -2047,9 +2058,29 @@ function renderCleaner(): void {
         <span class="cl-ico">✦</span>
         <div><b>数据清洗规则面板</b><span class="cl-sub">只读审计 · 两侧同步 · 确认后才清洗</span></div>
       </div>
-      <span class="chip cl-chip" title="${esc(st.defaultsSource)}">同源 demo.yaml</span>
+      <span class="chip cl-chip" title="${esc(st.defaultsSource)}">${sourceBound ? '已绑定 CSV' : '同源 demo.yaml'}</span>
     </div>
     <div class="cl-body">
+      <section class="cl-sec" data-cleaning-source-kind="${esc(sourceKind)}">
+        <div class="cl-label">数据源 <span class="cl-hint">${st.input.exists ? `${esc(st.input.name)} · ${fmtInt(st.rowCount)} 行` : '未找到数据文件'}</span></div>
+        <div class="cl-source-box${sourceBad ? ' is-bad' : sourceBound ? ' is-bound' : ''}" data-cleaning-source="true">
+          <div class="cl-preset-row">
+            <input class="cl-input" data-role="cleaner-source-path" type="text" placeholder="绑定当前 CSV 路径（相对会话目录或绝对路径）" value="${esc(cleaningSourcePath)}" aria-label="绑定当前 CSV 路径">
+            <button type="button" class="cl-mini cl-save" data-act="cleaning-source-path" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningSourceBusy ? '绑定中…' : '绑定'}</button>
+          </div>
+          <div class="cl-source-actions">
+            <button type="button" class="cl-mini" data-act="cleaning-source-paste-toggle" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningPasteOpen ? '收起粘贴 CSV' : '粘贴 CSV 内容'}</button>
+            ${sourceBound ? `<button type="button" class="cl-mini" data-act="cleaning-source-default" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>恢复默认源</button>` : ''}
+          </div>
+          ${cleaningPasteOpen ? `<div class="cl-source-paste" data-clean-source-paste="true">
+            <input class="cl-input" data-role="cleaner-source-name" type="text" maxlength="60" placeholder="来源名称（可选，如 pasted.csv）" value="${esc(cleaningSourceName)}" aria-label="粘贴 CSV 来源名称">
+            <textarea class="cl-input cl-textarea" data-role="cleaner-source-paste" placeholder="粘贴 CSV 文本（首行为表头，至少 1 行数据）…" aria-label="粘贴 CSV 内容">${esc(cleaningPasteText)}</textarea>
+            <button type="button" class="cl-mini cl-save" data-act="cleaning-source-csv" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningSourceBusy ? '绑定中…' : '绑定粘贴数据'}</button>
+          </div>` : ''}
+          ${sourceHint ? `<div class="cl-source-hint${sourceBad ? ' is-bad' : sourceBound ? ' is-ok' : ''}" data-role="cleaner-source-hint">${esc(sourceHint)}</div>` : ''}
+        </div>
+      </section>
+
       <section class="cl-sec">
         <div class="cl-label">规则预置 <span class="cl-hint">内置默认与对话调用同源</span></div>
         <div class="cl-preset-row">
@@ -2066,8 +2097,8 @@ function renderCleaner(): void {
       </section>
 
       <section class="cl-sec">
-        <div class="cl-label">目标列 <span class="cl-hint">数值列 · 至少 1 个${st.input.exists ? ` · ${st.input.name}` : ' · 数据不可用'}</span></div>
-        <div class="cl-checks" data-role="cleaner-columns">${colChecks || '<span class="cl-empty-inline">未发现可用数值列</span>'}</div>
+        <div class="cl-label">目标列 <span class="cl-hint">数值列 · 至少 1 个${st.input.exists ? ` · ${esc(st.input.name)}` : ' · 数据不可用'}</span></div>
+        <div class="cl-checks" data-role="cleaner-columns">${colChecks || `<span class="cl-empty-inline" data-clean-no-columns="true">${esc(sourceHint || '未发现可用数值列，请在「数据源」绑定 CSV 文件')}</span>`}</div>
       </section>
 
       <section class="cl-sec cl-fields">
@@ -2132,6 +2163,8 @@ function cleaningRenderKey(st: CleaningStatePayload): string {
     running: st.running,
     error: st.error,
     inputExists: st.input.exists,
+    inputKey: `${st.input.name}|${st.input.path}|${st.input.sha256 ?? ''}|${st.rowCount}|${st.columns?.join(',') ?? ''}`,
+    sourceKey: `${st.source?.kind ?? ''}|${st.source?.bound ?? false}|${st.sourceHint ?? ''}`,
     presetClient: st.draftClientId,
   })
 }
@@ -2177,6 +2210,12 @@ function applyCleaningState(next: CleaningStatePayload | null, options: { force?
     || next.running !== prev.running
     || next.error !== prev.error
     || next.availableColumns.join('|') !== prev.availableColumns.join('|')
+    || next.input.path !== prev.input.path
+    || next.input.exists !== prev.input.exists
+    || next.rowCount !== prev.rowCount
+    || next.source?.kind !== prev.source?.kind
+    || next.source?.bound !== prev.source?.bound
+    || next.sourceHint !== prev.sourceHint
     || next.lastRun?.id !== prev.lastRun?.id
     || next.lastRun?.createdAt !== prev.lastRun?.createdAt
     || next.presets.length !== prev.presets.length
@@ -2313,6 +2352,50 @@ function resetCleaningDefaults(): void {
   scheduleCleaningDraft(cleaningState.defaults, 'builtin-default')
   renderCleaner()
   updateCleanerMeta()
+}
+
+async function bindCleaningSource(kind: 'default' | 'path' | 'csv'): Promise<void> {
+  if (!cleaningState || cleaningSourceBusy || cleaningBusy) return
+  const body: Record<string, unknown> = { clientId: CLEANER_CLIENT_ID }
+  if (kind === 'path') {
+    const path = cleaningSourcePath.trim()
+    if (!path) {
+      cleaningError = '请输入要绑定的 CSV 文件路径（可相对当前会话目录）'
+      renderCleaner()
+      return
+    }
+    body.kind = 'path'
+    body.path = path
+  } else if (kind === 'csv') {
+    const csvText = cleaningPasteText.trim()
+    if (!csvText) {
+      cleaningError = '请粘贴包含表头和数据的 CSV 内容'
+      renderCleaner()
+      return
+    }
+    body.kind = 'csv'
+    body.csvText = csvText
+    if (cleaningSourceName.trim()) body.name = cleaningSourceName.trim()
+  } else {
+    body.kind = 'default'
+  }
+  cleaningSourceBusy = true
+  cleaningError = null
+  renderCleaner()
+  const result = await postCleaning('/api/cleaning/source', body)
+  cleaningSourceBusy = false
+  if (result.ok && result.data?.ok) {
+    cleaningError = null
+    if (kind === 'path') cleaningSourcePath = ''
+    if (kind === 'csv') { cleaningPasteText = ''; cleaningSourceName = ''; cleaningPasteOpen = false }
+    const state = result.data as unknown as CleaningStatePayload
+    applyCleaningState(state, { force: true })
+    const cols = state.availableColumns?.length ?? 0
+    flash(`已绑定数据源 · 保留只读 · ${fmtInt(state.rowCount)} 行 · ${cols} 个可用数值列 · 尚未清洗`)
+  } else {
+    cleaningError = String(result.data?.error ?? `绑定数据源失败 (${result.status})`)
+    renderCleaner()
+  }
 }
 
 async function confirmCleaning(): Promise<void> {
@@ -2663,6 +2746,14 @@ function onClick(event: Event): void {
   if (act === 'cleaning-delete') { void deleteCleaningPreset(); return }
   if (act === 'cleaning-reset') { resetCleaningDefaults(); return }
   if (act === 'cleaning-confirm') { void confirmCleaning(); return }
+  if (act === 'cleaning-source-path') { void bindCleaningSource('path'); return }
+  if (act === 'cleaning-source-default') { void bindCleaningSource('default'); return }
+  if (act === 'cleaning-source-csv') { void bindCleaningSource('csv'); return }
+  if (act === 'cleaning-source-paste-toggle') {
+    cleaningPasteOpen = !cleaningPasteOpen
+    renderCleaner()
+    return
+  }
   if (act === 'insp-toggle') { toggleInspector(); return }
   if (act === 'filter') { setFilter(String(node.dataset.value ?? 'all') as ItemType | 'all'); return }
   if (act === 'sort') { setSort(String(node.dataset.value ?? 'type') as 'type' | 'name' | 'status'); return }
@@ -2699,6 +2790,18 @@ function onInput(event: Event): void {
   if (!target) return
   if (target.dataset.role === 'cleaner-name') {
     cleaningName = target.value
+    return
+  }
+  if (target.dataset.role === 'cleaner-source-path') {
+    cleaningSourcePath = target.value
+    return
+  }
+  if (target.dataset.role === 'cleaner-source-name') {
+    cleaningSourceName = target.value
+    return
+  }
+  if (target.dataset.role === 'cleaner-source-paste') {
+    cleaningPasteText = target.value
     return
   }
   if (target.dataset.role !== 'search') return

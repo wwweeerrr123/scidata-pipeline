@@ -19,6 +19,7 @@ import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { buildAuditFromArtifacts, type JsonObject } from '../scidata/audit.ts'
+import { resolveScidataProjectRootSync } from '../scidata/projectRoot.ts'
 import {
   CLEANING_PRESETS_SCHEMA,
   CLEANING_TRACE_SCHEMA,
@@ -96,6 +97,17 @@ export interface CleaningRunRecord {
   readonly results: CleaningRunResults
 }
 
+export interface CleaningSourceInfo {
+  /** `default` = configs/demo.yaml + its input; `file` = user-bound CSV path; `pasted` = derived copy of pasted CSV. */
+  readonly kind: 'default' | 'file' | 'pasted'
+  readonly label: string
+  readonly path: string
+  readonly exists: boolean
+  readonly bytes: number
+  readonly sha256: string | null
+  readonly bound: boolean
+}
+
 export interface CleaningStatePayload {
   readonly ok: true
   readonly schema: typeof CLEANING_STATE_SCHEMA
@@ -105,11 +117,17 @@ export interface CleaningStatePayload {
   readonly defaultsSource: string
   readonly defaultsConfig: string
   readonly defaultsConfigSha256: string | null
+  readonly projectRoot: string
+  readonly workspaceDir: string | null
+  readonly columns: string[]
   readonly availableColumns: string[]
   readonly numericColumns: string[]
   readonly idColumns: string[]
   readonly rowCount: number
   readonly input: { readonly path: string; readonly name: string; readonly exists: boolean; readonly bytes: number; readonly sha256: string | null }
+  readonly source: CleaningSourceInfo
+  /** Actionable explanation when data/columns are unavailable (never a bare "data unavailable"). */
+  readonly sourceHint: string
   readonly presets: CleaningPreset[]
   readonly draft: CleaningRules
   readonly draftPresetId: string | null
@@ -135,6 +153,8 @@ export class CleaningError extends Error {
 export interface CleaningManagerOptions {
   readonly stateDir: string
   readonly projectRoot?: string | null
+  /** Session workspace directory used to locate the real repository / bound CSV files. */
+  readonly workspaceDir?: string | null
   readonly auditDir?: string | null
   readonly env?: NodeJS.ProcessEnv
   readonly pythonPath?: string | null
@@ -142,6 +162,12 @@ export interface CleaningManagerOptions {
   readonly runPython?: PythonRunnerImpl
   readonly timeoutMs?: number
   readonly now?: () => Date
+}
+
+interface SourceOverride {
+  readonly kind: 'file' | 'pasted'
+  readonly path: string
+  readonly name?: string
 }
 
 interface PersistedState {
@@ -152,6 +178,7 @@ interface PersistedState {
   draftClientId: string | null
   draftUpdatedAt: string | null
   history: CleaningRunRecord[]
+  sourceOverride?: SourceOverride | null
 }
 
 interface BaseConfigInfo {
@@ -171,6 +198,8 @@ interface DatasetInfo {
   readonly rowCount: number
   readonly input: { path: string; name: string; exists: boolean; bytes: number; sha256: string | null }
 }
+
+const MAX_PASTED_CSV_BYTES = 5 * 1024 * 1024
 
 const MAX_HISTORY = 20
 const MAX_PYTHON_OUTPUT = 16 * 1024
@@ -324,9 +353,16 @@ function normalizePresetName(input: unknown): string {
   return name
 }
 
+function availableRulesMatch(rules: CleaningRules, draft: CleaningRules, availableColumns: readonly string[]): boolean {
+  if (!sameCleaningRules(rules, draft)) return false
+  return rules.valueColumns.every((col) => availableColumns.includes(col))
+}
+
 export class CleaningManager {
   private readonly stateDir: string
-  private readonly projectRoot: string
+  private readonly explicitProjectRoot: string
+  private projectRoot: string
+  private workspaceDir: string | null
   private readonly auditDir: string | null
   private readonly env: NodeJS.ProcessEnv
   private readonly explicitPython: string | null
@@ -336,7 +372,10 @@ export class CleaningManager {
   private readonly now: () => Date
   private readonly stateFile: string
   private readonly runsDir: string
-  private readonly defaultsConfigPath: string
+  private readonly sourcesDir: string
+  private defaultsConfigPath: string
+  private sourceOverride: SourceOverride | null = null
+  private baseConfigFound = false
 
   private defaults: CleaningRules = DEFAULT_CLEANING_RULES
   private defaultsConfigSha256: string | null = null
@@ -359,9 +398,18 @@ export class CleaningManager {
 
   constructor(options: CleaningManagerOptions) {
     this.stateDir = options.stateDir
-    this.projectRoot = resolve(options.projectRoot ?? process.cwd())
-    this.auditDir = options.auditDir ? resolve(options.auditDir) : null
     this.env = { ...(options.env ?? process.env) }
+    this.workspaceDir = typeof options.workspaceDir === 'string' && options.workspaceDir.trim() !== ''
+      ? resolve(options.workspaceDir.trim())
+      : null
+    this.explicitProjectRoot = resolve(options.projectRoot ?? process.cwd())
+    this.projectRoot = resolveScidataProjectRootSync({
+      explicit: this.explicitProjectRoot,
+      env: this.env,
+      cwd: process.cwd(),
+      workspaceDir: this.workspaceDir,
+    })
+    this.auditDir = options.auditDir ? resolve(options.auditDir) : null
     this.explicitPython = options.pythonPath?.trim() || this.env.SCIDATA_PYTHON?.trim() || null
     this.pluginVersion = options.pluginVersion
     this.runPythonImpl = options.runPython ?? defaultRunPython
@@ -369,26 +417,66 @@ export class CleaningManager {
     this.now = options.now ?? (() => new Date())
     this.stateFile = join(this.stateDir, 'cleaning-state.json')
     this.runsDir = join(this.stateDir, 'cleaning-runs')
+    this.sourcesDir = join(this.stateDir, 'cleaning-sources')
     this.defaultsConfigPath = join(this.projectRoot, 'configs', 'demo.yaml')
   }
 
   /** Load defaults, dataset metadata, presets and the last confirmed run (read-only; never runs Python). */
   async init(): Promise<void> {
     await mkdir(this.runsDir, { recursive: true })
+    await this.restoreSourceOverride()
     await this.loadSources(true)
     await this.loadPersistedState()
+  }
+
+  /** Re-resolve the repository/workspace when the host opens a session from another folder. */
+  async setWorkspace(workspaceDir: string | null, projectRoot?: string | null): Promise<CleaningStatePayload> {
+    const nextWorkspace = typeof workspaceDir === 'string' && workspaceDir.trim() !== '' ? resolve(workspaceDir.trim()) : null
+    const explicitRoot = typeof projectRoot === 'string' && projectRoot.trim() !== '' ? resolve(projectRoot.trim()) : this.explicitProjectRoot
+    const nextRoot = resolveScidataProjectRootSync({
+      explicit: explicitRoot,
+      env: this.env,
+      cwd: process.cwd(),
+      workspaceDir: nextWorkspace,
+    })
+    if (nextRoot === this.projectRoot && nextWorkspace === this.workspaceDir) return this.getState()
+    this.workspaceDir = nextWorkspace
+    this.projectRoot = nextRoot
+    this.defaultsConfigPath = join(this.projectRoot, 'configs', 'demo.yaml')
+    await this.loadSources(false)
+    this.normalizeDraftForDataset()
+    await this.persist()
+    return this.getState()
+  }
+
+  private async restoreSourceOverride(): Promise<void> {
+    const raw = await readJsonRecord(this.stateFile)
+    const candidate = raw && typeof raw.sourceOverride === 'object' && raw.sourceOverride !== null && !Array.isArray(raw.sourceOverride)
+      ? (raw.sourceOverride as Record<string, unknown>)
+      : null
+    if (!candidate) { this.sourceOverride = null; return }
+    const kind = candidate.kind === 'pasted' ? 'pasted' : candidate.kind === 'file' ? 'file' : null
+    const path = typeof candidate.path === 'string' && candidate.path.trim() !== '' ? candidate.path.trim() : ''
+    if (!kind || !path) { this.sourceOverride = null; return }
+    this.sourceOverride = {
+      kind,
+      path: isAbsolute(path) ? path : resolve(this.projectRoot, path),
+      name: typeof candidate.name === 'string' ? candidate.name : undefined,
+    }
   }
 
   private async loadSources(initializePanels: boolean): Promise<void> {
     // Same source as conversation calls: `configs/demo.yaml` read by Python
     // Core 1.0.4 (`scidata_demo` / `scidata_run` default config path).
     this.baseConfig = null
+    this.baseConfigFound = false
     const configText = await readTextOrNull(this.defaultsConfigPath)
     if (configText !== null) {
       try {
         const parsed = parseYaml(configText) as unknown
         if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
           const raw = parsed as Record<string, unknown>
+          this.baseConfigFound = true
           this.baseConfig = {
             path: this.defaultsConfigPath,
             text: configText,
@@ -404,6 +492,9 @@ export class CleaningManager {
       this.defaults = this.baseConfig.rules
       this.defaultsConfigSha256 = this.baseConfig.sha256
     } else {
+      // The installed plugin package does not ship configs/demo.yaml itself;
+      // keep the exact same default rules and build a derived config from them
+      // when a user binds a CSV (or the repo could not be located).
       this.defaults = {
         ...DEFAULT_CLEANING_RULES,
         valueColumns: [...DEFAULT_CLEANING_RULES.valueColumns],
@@ -411,8 +502,19 @@ export class CleaningManager {
       }
       this.defaultsConfigSha256 = null
     }
-    const inputPath = this.baseConfig?.inputPath ?? join(this.projectRoot, 'examples', 'sample_raw.csv')
-    this.dataset = await this.readDatasetInfo(inputPath, this.defaults.idColumns)
+    const defaultInputPath = this.baseConfig?.inputPath ?? join(this.projectRoot, 'examples', 'sample_raw.csv')
+    const activeInputPath = this.sourceOverride?.path ?? defaultInputPath
+    // Every explicit confirm still derives from configs/demo.yaml-shaped fields;
+    // when the file is absent we synthesize those same default fields in memory.
+    this.baseConfig = {
+      path: this.defaultsConfigPath,
+      text: this.baseConfig?.text ?? stringifyYaml({ input: defaultInputPath, ...rulesToConfigFields(this.defaults) }),
+      sha256: this.baseConfig?.sha256 ?? sha256Text(stringifyYaml({ input: defaultInputPath, ...rulesToConfigFields(this.defaults) })),
+      raw: this.baseConfig?.raw ?? { input: defaultInputPath, ...rulesToConfigFields(this.defaults) },
+      rules: this.baseConfig?.rules ?? this.defaults,
+      inputPath: activeInputPath,
+    }
+    this.dataset = await this.readDatasetInfo(activeInputPath, this.defaults.idColumns)
     // The built-in default preset must always exist and point at the same rules.
     const builtin = this.builtinPreset()
     this.presets = this.presets.some((preset) => preset.builtin)
@@ -475,7 +577,9 @@ export class CleaningManager {
         const id = typeof item.id === 'string' ? item.id.trim() : ''
         const name = typeof item.name === 'string' ? item.name.trim() : ''
         if (!id || !name || id === 'builtin-default' || loadedPresets.some((p) => p.id === id || p.name === name)) continue
-        const parsed = parseCleaningRules(item.rules, { availableColumns: this.availableColumns() })
+        // Saved presets stay available across data-source switches: validate
+        // their structure, and enforce current numeric columns only on use.
+        const parsed = parseCleaningRules(item.rules)
         if (!parsed.ok || !parsed.rules) continue
         loadedPresets.push({
           id,
@@ -496,8 +600,13 @@ export class CleaningManager {
       const preset = wantedPreset ? this.presets.find((p) => p.id === wantedPreset && sameCleaningRules(p.rules, this.draft)) : null
       this.draftPresetId = preset ? preset.id : (sameCleaningRules(this.draft, this.defaults) ? 'builtin-default' : null)
     } else {
-      this.draft = this.defaults
-      this.draftPresetId = 'builtin-default'
+      // Bound source or dataset changed since the draft was persisted: keep
+      // the persisted draft values that still apply and normalize columns for
+      // the current dataset (never silently runs cleaning).
+      const structural = parseCleaningRules(raw.draft, { base: this.defaults })
+      this.draft = structural.ok && structural.rules ? structural.rules : this.defaults
+      this.draftPresetId = null
+      this.normalizeDraftForDataset()
     }
     this.draftClientId = typeof raw.draftClientId === 'string' ? raw.draftClientId : null
     this.draftUpdatedAt = typeof raw.draftUpdatedAt === 'string' ? raw.draftUpdatedAt : null
@@ -594,6 +703,7 @@ export class CleaningManager {
       draftClientId: this.draftClientId,
       draftUpdatedAt: this.draftUpdatedAt,
       history: this.history,
+      sourceOverride: this.sourceOverride,
     }
     await writeFileAtomic(this.stateFile, `${JSON.stringify(persisted, null, 2)}\n`)
   }
@@ -617,6 +727,161 @@ export class CleaningManager {
     return this.defaults
   }
 
+  /** Keep the draft valid for the currently bound dataset after a source/workspace change. */
+  private normalizeDraftForDataset(): void {
+    const avail = this.dataset.availableColumns
+    const current = this.draft
+    const nextCols = current.valueColumns.filter((col) => avail.includes(col))
+    const valueColumns = nextCols.length > 0 ? nextCols : (avail.length > 0 ? [avail[0]] : [])
+    const columnsSet = new Set(this.dataset.columns)
+    let costColumn = current.costColumn
+    if (costColumn && !columnsSet.has(costColumn)) {
+      costColumn = avail.find((col) => !valueColumns.includes(col)) ?? ''
+    }
+    const idColumns = current.idColumns.filter((col) => columnsSet.has(col))
+    const candidate = parseCleaningRules({
+      ...current,
+      valueColumns: valueColumns.length > 0 ? valueColumns : current.valueColumns,
+      costColumn,
+      idColumns,
+    }, { availableColumns: avail.length > 0 ? avail : undefined })
+    if (candidate.ok && candidate.rules) {
+      this.draft = candidate.rules
+    } else {
+      this.draft = {
+        ...this.defaults,
+        valueColumns: valueColumns.length > 0 ? valueColumns : this.defaults.valueColumns,
+        costColumn,
+        idColumns,
+      }
+    }
+    const match = this.presets.find((preset) => availableRulesMatch(preset.rules, this.draft, avail))
+    this.draftPresetId = match ? match.id : (sameCleaningRules(this.draft, this.defaults) && avail.length > 0 ? 'builtin-default' : null)
+    if (this.draftClientId === null) this.draftClientId = null
+  }
+
+  private currentSourceInfo(): CleaningSourceInfo {
+    const kind: CleaningSourceInfo['kind'] = this.sourceOverride
+      ? this.sourceOverride.kind === 'pasted' ? 'pasted' : 'file'
+      : 'default'
+    const label = kind === 'pasted'
+      ? `粘贴 CSV（${this.sourceOverride?.name || this.dataset.input.name}）`
+      : kind === 'file'
+        ? `当前数据文件（${this.dataset.input.name}）`
+        : this.baseConfigFound
+          ? `默认数据源（${this.dataset.input.name}）`
+          : `内置默认数据源（${this.dataset.input.name}）`
+    return {
+      kind,
+      label,
+      path: this.dataset.input.path,
+      exists: this.dataset.input.exists,
+      bytes: this.dataset.input.bytes,
+      sha256: this.dataset.input.sha256,
+      bound: Boolean(this.sourceOverride),
+    }
+  }
+
+  private currentSourceHint(): string {
+    if (!this.dataset.input.exists) {
+      const where = this.workspaceDir ? `当前会话目录：${this.workspaceDir}` : `当前项目目录：${this.projectRoot}`
+      return `未找到输入数据文件（${this.dataset.input.path || '未配置'}）。请在下方绑定当前 CSV 路径或粘贴 CSV 内容；${where}。原始文件只读，不会自动修改。`
+    }
+    if (this.dataset.availableColumns.length === 0) {
+      const cols = this.dataset.columns.length > 0 ? this.dataset.columns.join('、') : '（未解析到表头）'
+      return `已读取 ${this.dataset.input.name}（${this.dataset.rowCount} 行，列：${cols}），但未识别到可用数值列。请确认目标列包含数值，或绑定包含数值列的 CSV。`
+    }
+    if (this.sourceOverride) {
+      return `已绑定${this.sourceOverride.kind === 'pasted' ? '粘贴 CSV' : '当前数据文件'}：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；原始文件只读未改动。`
+    }
+    return `默认数据源与对话调用同源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。`
+  }
+
+  /**
+   * Explicitly bind a CSV source to the cleaning panel (never runs cleaning).
+   * - `default`: revert to configs/demo.yaml + its input file.
+   * - `path`: bind an existing CSV file (relative paths resolve against the
+   *   session workspace first, then the project root); the file is read-only.
+   * - `csv`: write a derived read-only copy under `<stateDir>/cleaning-sources/`
+   *   for CSV text pasted in the conversation, then bind that copy.
+   */
+  async bindSource(
+    input: { kind?: unknown; path?: unknown; csvText?: unknown; name?: unknown },
+    clientId?: string | null,
+  ): Promise<CleaningStatePayload> {
+    const kind = typeof input.kind === 'string' ? input.kind.trim().toLowerCase() : ''
+    if (kind === 'default') {
+      this.sourceOverride = null
+      await this.loadSources(false)
+      this.normalizeDraftForDataset()
+      this.lastError = null
+      this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
+      this.draftUpdatedAt = this.now().toISOString()
+      await this.persist()
+      return this.getState()
+    }
+    if (kind === 'path') {
+      const rawPath = typeof input.path === 'string' ? input.path.trim().replace(/^["']|["']$/g, '') : ''
+      if (!rawPath) throw new CleaningError(400, 'INVALID_SOURCE_PATH', '请输入要绑定的 CSV 文件路径')
+      const candidates: string[] = []
+      if (isAbsolute(rawPath)) candidates.push(resolve(rawPath))
+      else {
+        if (this.workspaceDir) candidates.push(resolve(this.workspaceDir, rawPath))
+        candidates.push(resolve(this.projectRoot, rawPath))
+      }
+      let found: string | null = null
+      for (const candidate of candidates) {
+        const info = await stat(candidate).catch(() => null)
+        if (info?.isFile()) { found = candidate; break }
+      }
+      if (!found) {
+        throw new CleaningError(404, 'SOURCE_NOT_FOUND', `未找到 CSV 文件：${rawPath}${this.workspaceDir ? `（已尝试会话目录 ${this.workspaceDir} 与项目目录 ${this.projectRoot}）` : ''}`)
+      }
+      const size = await fileBytes(found)
+      if (size === 0) throw new CleaningError(400, 'SOURCE_EMPTY', `CSV 文件为空：${found}`)
+      const previous = this.sourceOverride
+      this.sourceOverride = { kind: 'file', path: found, name: basename(found) }
+      await this.loadSources(false)
+      if (!this.dataset.input.exists) {
+        this.sourceOverride = previous
+        await this.loadSources(false)
+        throw new CleaningError(400, 'SOURCE_UNREADABLE', `无法读取 CSV 文件：${found}`)
+      }
+      this.normalizeDraftForDataset()
+      this.lastError = null
+      this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
+      this.draftUpdatedAt = this.now().toISOString()
+      await this.persist()
+      return this.getState()
+    }
+    if (kind === 'csv') {
+      const rawText = typeof input.csvText === 'string' ? input.csvText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim() : ''
+      if (!rawText) throw new CleaningError(400, 'INVALID_SOURCE_CSV', '请粘贴包含表头和数据的 CSV 内容')
+      if (Buffer.byteLength(rawText, 'utf8') > MAX_PASTED_CSV_BYTES) {
+        throw new CleaningError(413, 'SOURCE_TOO_LARGE', '粘贴的 CSV 超过 5 MB 上限，请保存为文件后使用路径绑定')
+      }
+      const lines = rawText.split('\n').filter((line) => line.trim() !== '')
+      if (lines.length < 2) throw new CleaningError(400, 'INVALID_SOURCE_CSV', 'CSV 至少需要表头行和 1 行数据')
+      const header = parseCsvLine(lines[0])
+      if (header.length === 0 || header.every((col) => col === '')) throw new CleaningError(400, 'INVALID_SOURCE_CSV', 'CSV 表头为空')
+      const baseNameRaw = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : 'pasted.csv'
+      const safeName = basename(baseNameRaw).replace(/[^\w.\-\u4e00-\u9fff]+/g, '-').replace(/^-+|-+$/g, '') || 'pasted'
+      const storedName = `${safeName.toLowerCase().endsWith('.csv') ? safeName : `${safeName}.csv`}`
+      const storedPath = join(this.sourcesDir, `pasted-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}-${storedName}`)
+      await mkdir(this.sourcesDir, { recursive: true })
+      await writeFile(storedPath, `${rawText}\n`, 'utf8')
+      this.sourceOverride = { kind: 'pasted', path: storedPath, name: safeName }
+      await this.loadSources(false)
+      this.normalizeDraftForDataset()
+      this.lastError = null
+      this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
+      this.draftUpdatedAt = this.now().toISOString()
+      await this.persist()
+      return this.getState()
+    }
+    throw new CleaningError(400, 'INVALID_SOURCE_KIND', '未知的数据源绑定方式（支持 default / path / csv）')
+  }
+
   getState(): CleaningStatePayload {
     return {
       ok: true,
@@ -627,11 +892,16 @@ export class CleaningManager {
       defaultsSource: DEFAULT_CLEANING_SOURCE,
       defaultsConfig: 'configs/demo.yaml',
       defaultsConfigSha256: this.defaultsConfigSha256,
+      projectRoot: this.projectRoot,
+      workspaceDir: this.workspaceDir,
+      columns: this.dataset.columns,
       availableColumns: this.dataset.availableColumns,
       numericColumns: this.dataset.numericColumns,
       idColumns: this.dataset.idColumns,
       rowCount: this.dataset.rowCount,
       input: this.dataset.input,
+      source: this.currentSourceInfo(),
+      sourceHint: this.currentSourceHint(),
       presets: this.presets,
       draft: this.draft,
       draftPresetId: this.draftPresetId,
@@ -658,7 +928,10 @@ export class CleaningManager {
 
   private ensureDatasetReady(): void {
     if (!this.dataset.input.exists) {
-      throw new CleaningError(409, 'INPUT_UNAVAILABLE', `找不到输入数据文件：${this.dataset.input.path || '未配置'}`)
+      throw new CleaningError(409, 'INPUT_UNAVAILABLE', this.currentSourceHint())
+    }
+    if (this.dataset.availableColumns.length === 0) {
+      throw new CleaningError(409, 'NO_NUMERIC_COLUMNS', this.currentSourceHint())
     }
     if (!this.baseConfig) {
       throw new CleaningError(409, 'CONFIG_UNAVAILABLE', `找不到与对话同源的配置文件：${this.defaultsConfigPath}`)
@@ -683,7 +956,13 @@ export class CleaningManager {
     const id = typeof presetId === 'string' ? presetId.trim() : ''
     const preset = this.presets.find((item) => item.id === id)
     if (!preset) throw new CleaningError(404, 'PRESET_NOT_FOUND', '找不到所选清洗规则')
-    this.draft = preset.rules
+    const parsed = parseCleaningRules(preset.rules, {
+      availableColumns: this.availableColumns().length > 0 ? this.availableColumns() : undefined,
+    })
+    if (!parsed.ok || !parsed.rules) {
+      throw new CleaningError(400, 'PRESET_INCOMPATIBLE', `该预置不适用于当前数据源：${parsed.error ?? '规则无效'}`)
+    }
+    this.draft = parsed.rules
     this.draftPresetId = preset.id
     this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
     this.draftUpdatedAt = this.now().toISOString()
@@ -1027,6 +1306,7 @@ export class CleaningManager {
         readonlySource: true,
         note: '仅在面板点击「确认并清洗」后由 Python Core 1.0.4 生成派生结果；原始输入/配置只读且哈希前后一致。',
         ...record,
+        source: this.currentSourceInfo(),
         configBeforeSha256: configBeforeSha,
         live,
       }

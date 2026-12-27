@@ -14,6 +14,7 @@
  */
 import type { ChildProcess } from 'node:child_process'
 import { loadAuditSnapshot } from '../scidata/audit.ts'
+import { resolveScidataProjectRootSync } from '../scidata/projectRoot.ts'
 import {
   FLOATING_WINDOW_TITLE,
   isValidLiveAudit,
@@ -87,6 +88,8 @@ function moduleDir(): string {
 export interface FloatingHostOptions {
   readonly env?: NodeJS.ProcessEnv
   readonly projectRoot?: string
+  /** DSH session workspace directory (`agent.session.header.cwd`); used to locate the repo/CSV. */
+  readonly workspaceDir?: string
   readonly auditDir?: string
   readonly pluginRoot?: string
   readonly stateDir?: string
@@ -112,6 +115,7 @@ interface ResolvedContext {
   env: NodeJS.ProcessEnv
   platform: NodeJS.Platform
   projectRoot: string
+  workspaceDir: string | null
   auditDir: string
   pluginRoot: string
   stateDir: string
@@ -227,12 +231,25 @@ export function floatingPaths(options: Pick<FloatingHostOptions, 'env' | 'plugin
 function resolveContext(options: FloatingHostOptions): ResolvedContext {
   const env = { ...process.env, ...(options.env ?? {}) }
   const pluginRoot = options.pluginRoot ?? resolvePluginRoot()
-  const projectRoot = options.projectRoot ?? env.SCIDATA_PROJECT_ROOT ?? process.cwd()
+  const workspaceDir = typeof options.workspaceDir === 'string' && options.workspaceDir.trim() !== ''
+    ? resolvePath(options.workspaceDir.trim())
+    : null
+  // 0.3.16: DSH runs the plugin from the profile directory, which has no
+  // configs/demo.yaml. Resolve the real checkout below the session workspace
+  // so the cleaning panel sees the same default source as conversation calls.
+  const projectRoot = resolveScidataProjectRootSync({
+    explicit: options.projectRoot ?? env.SCIDATA_PROJECT_ROOT ?? process.cwd(),
+    env,
+    cwd: process.cwd(),
+    workspaceDir,
+    pluginRoot,
+  })
   const auditDir = options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? joinPath(projectRoot, 'bench', 'quality')
   return {
     env,
     platform: options.platform ?? process.platform,
     projectRoot,
+    workspaceDir,
     auditDir,
     pluginRoot,
     stateDir: options.stateDir ? resolvePath(options.stateDir) : resolveFloatingStateDir(env),
@@ -404,6 +421,7 @@ export async function ensureFloatingServer(
     '--media-dir', paths.mediaDir,
   ]
   if (ctx.pythonPath) args.push('--python', ctx.pythonPath)
+  if (ctx.workspaceDir) args.push('--workspace-dir', ctx.workspaceDir)
   if (seed) args.push('--seed', paths.seedFile)
   const child = await doSpawn(ctx, process.execPath, args, {
     detached: true,
@@ -612,6 +630,14 @@ export async function openFloatingWindow(options: FloatingHostOptions = {}): Pro
 
   const server = await ensureFloatingServer(ctx, seed)
   await httpJson(ctx, `http://127.0.0.1:${server.info.port}/api/reload`, { method: 'POST', body: seed, timeoutMs: 1500 })
+  // A reused loopback server may have been started from another session
+  // folder; rebind its cleaning source to this session's workspace/repo. The
+  // route is read-only (re-reads metadata, never runs Python).
+  await httpJson(ctx, `http://127.0.0.1:${server.info.port}/api/cleaning/workspace`, {
+    method: 'POST',
+    body: { workspaceDir: ctx.workspaceDir, projectRoot: ctx.projectRoot },
+    timeoutMs: 2500,
+  })
 
   if (!supported) {
     const status = await getFloatingStatus(options)
