@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SciData Pipeline 数据清洗与反馈",
-    "description": "SciData-Pipeline 的 DSH 只读审计插件：按显式配置清洗并校验 CSV 日志，输出可复现摘要、质量/漂移门禁，并提供实时数据面板与系统级悬浮窗。只复述、审计、验证与可视化，不自动改数；Python 核心 1.0.4。"
+    "description": "SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门禁、实时面板与悬浮窗；只审计不改数。Python 核心 1.0.4。"
   }
 }

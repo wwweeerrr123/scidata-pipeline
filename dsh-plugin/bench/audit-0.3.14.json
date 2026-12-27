@@ -2,7 +2,7 @@
   "schema": "scidata-audit/v1",
   "pluginVersion": "0.3.14",
   "algorithm": "sha256",
-  "generatedAt": "2026-12-27T02:25:42.298Z",
+  "generatedAt": "2026-12-27T02:46:23.474Z",
   "checked": 21,
   "total": 21,
   "ok": true,
@@ -151,8 +151,8 @@
     {
       "path": "dsh-plugin/package.json",
       "label": "插件 manifest 0.3.14",
-      "sha256": "a3cc5cdf1c03b796f11f8e42ec331017c2f5d277fbe21e53b84b5284bfde2dac",
-      "bytes": 4019,
+      "sha256": "c9f7ba0855a6cd920d9eb44ca5f9944fc6b4f3dba1ab14931f3c38019f4a0073",
+      "bytes": 3856,
       "verified": true
     }
   ]

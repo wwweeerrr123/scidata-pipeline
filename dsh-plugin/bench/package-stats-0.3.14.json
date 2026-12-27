@@ -1,8 +1,8 @@
 {
- "tarball": "C:\\Users\\admin\\Desktop\\Deepseek_2\\tmp\\pack-0314-3\\dsh-scidata-plugin-0.3.14.tgz",
- "tarball_bytes": 80362803,
+ "tarball": "C:\\Users\\admin\\Desktop\\Deepseek_2\\tmp\\pack-0314-5\\dsh-scidata-plugin-0.3.14.tgz",
+ "tarball_bytes": 80365070,
  "files": 46,
- "uncompressed_bytes": 81733936,
+ "uncompressed_bytes": 81741293,
  "largest": [
   {
    "path": "package/floating/media/dashboard-02.mp4",
@@ -57,5 +57,5 @@
  "js_bytes": 359197,
  "lib_bytes": 280078,
  "client_bytes": 79119,
- "docs_bytes": 351002
+ "docs_bytes": 358798
 }

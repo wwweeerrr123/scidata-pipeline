@@ -617,7 +617,7 @@
       "rssImportMB": 6.148
     },
     "size": {
-      "tarballBytes": 80362496,
+      "tarballBytes": 80365568,
       "previousTarballBytes": 80364965,
       "previousVersion": "0.3.13",
       "libBytes": 280078,
@@ -686,7 +686,7 @@
     "checked": 21,
     "total": 21,
     "algorithm": "sha256",
-    "generatedAt": "2026-12-27T02:25:42.298Z",
+    "generatedAt": "2026-12-27T02:46:23.474Z",
     "note": "哈希在本地由 scripts/audit.mjs 核对；同一输入 + 配置 + 版本可复现同一运行指纹。审计只读，不修改数据。",
     "files": [
       {
@@ -832,8 +832,8 @@
       {
         "path": "package.json",
         "label": "插件 manifest 0.3.14",
-        "sha256": "a3cc5cdf1c03b796f11f8e42ec331017c2f5d277fbe21e53b84b5284bfde2dac",
-        "bytes": 4019,
+        "sha256": "c9f7ba0855a6cd920d9eb44ca5f9944fc6b4f3dba1ab14931f3c38019f4a0073",
+        "bytes": 3856,
         "verified": true
       }
     ]
