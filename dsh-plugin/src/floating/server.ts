@@ -545,6 +545,12 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         return
       }
       if (method === 'GET' && path === '/api/cleaning/state') {
+        // 0.3.19: metadata-only rescan so opening/polling the panel switches to
+        // a newer workspace/session output without ever running cleaning.
+        if (await cleaning.rescanAutoSource()) {
+          const state = cleaning.getState()
+          announceCleaning('source-auto', { sourceKind: state.source.kind, path: state.input.path })
+        }
         sendJson(res, 200, cleaning.getState())
         return
       }
@@ -591,12 +597,15 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       }
       if (method === 'POST' && path === '/api/cleaning/workspace') {
         const body = await readJsonObject(req)
+        const before = cleaning.getState()
         const state = await cleaning.setWorkspace(
           typeof body.workspaceDir === 'string' ? body.workspaceDir : null,
           typeof body.projectRoot === 'string' ? body.projectRoot : null,
         )
         if (state.projectRoot !== options.projectRoot || state.workspaceDir !== (options.workspaceDir ?? null)) {
           announceCleaning('workspace-updated')
+        } else if (state.input.path !== before.input.path || state.source.kind !== before.source.kind) {
+          announceCleaning('source-auto', { sourceKind: state.source.kind, path: state.input.path })
         }
         sendJson(res, 200, { ok: true, state })
         return
@@ -626,6 +635,10 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       }
       if (method === 'GET' && path === '/api/snapshot') { sendJson(res, 200, cached); return }
       if (method === 'POST' && path === '/api/refresh') {
+        if (await cleaning.rescanAutoSource()) {
+          const state = cleaning.getState()
+          announceCleaning('source-auto', { sourceKind: state.source.kind, path: state.input.path })
+        }
         const result = await refresh()
         sendJson(res, result.ok ? 200 : 503, result)
         return

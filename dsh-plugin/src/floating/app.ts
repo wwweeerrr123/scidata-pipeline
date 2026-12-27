@@ -1301,6 +1301,7 @@ let cleaningPasteText = ''
 let cleaningSourceName = ''
 let cleaningSourceBusy = false
 let cleaningFetching = false
+let autoScanTimer: number | null = null
 let cleaningDraftTimer: number | null = null
 let cleaningPendingRules: CleaningRules | null = null
 let cleaningPendingPresetId: string | null = null
@@ -1406,7 +1407,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.18')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.19')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1943,7 +1944,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${esc(flashText || `下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.18'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.19'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -2551,6 +2552,24 @@ function closeEvents(): void {
   }
 }
 
+// 0.3.19: while the panel is visible, metadata-only poll picks up workspace
+// outputs written after the panel opened (server re-scans auto source).
+function startAutoScanPolling(): void {
+  if (autoScanTimer !== null || typeof window === 'undefined' || typeof window.setInterval !== 'function') return
+  autoScanTimer = window.setInterval(() => {
+    if (document.visibilityState === 'hidden' || state.collapsed) return
+    if (cleaningFetching || cleaningPendingRules !== null || cleaningDraftTimer !== null) return
+    void fetchCleaningState(false)
+  }, 4000)
+}
+
+function stopAutoScanPolling(): void {
+  if (autoScanTimer !== null && typeof window !== 'undefined' && typeof window.clearInterval === 'function') {
+    window.clearInterval(autoScanTimer)
+  }
+  autoScanTimer = null
+}
+
 function connectEvents(): void {
   if (state.collapsed || document.visibilityState === 'hidden') {
     state.sse = 'paused'
@@ -2597,6 +2616,7 @@ async function manualRefresh(): Promise<void> {
     const response = await fetch('/api/refresh', { method: 'POST' })
     if (response.ok) {
       await fetchSnapshot()
+      await fetchCleaningState(false)
       flash('已只读重读审计产物')
     } else {
       flash('刷新失败：审计产物暂不可用（保留当前快照）')
@@ -2911,6 +2931,7 @@ export function bootFloatingApp(container?: HTMLElement): void {
   renderAll()
   renderCleaner()
   void fetchCleaningState(true)
+  startAutoScanPolling()
 
   const view = webview()
   view?.addEventListener('message', (event) => handleHostMessage(event.data))
@@ -2933,7 +2954,7 @@ export function bootFloatingApp(container?: HTMLElement): void {
     renderTitlebar()
     renderStatusbar()
   })
-  window.addEventListener('beforeunload', () => { closeEvents() })
+  window.addEventListener('beforeunload', () => { stopAutoScanPolling(); closeEvents() })
   const titlebar = root.querySelector<HTMLElement>('[data-region="titlebar"]')
   titlebar?.addEventListener('dblclick', (event) => {
     if ((event.target as HTMLElement).closest('button')) return
