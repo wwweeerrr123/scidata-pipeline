@@ -207,7 +207,7 @@ describe('floating server (detached loopback)', () => {
 
   it('parses CLI args and shuts down cleanly (server.json removed)', async () => {
     const parsed = parseFloatingServerArgs(['--state-dir', 'C:\\x', '--audit-dir', 'a', '--project-root', 'p', '--port', '1234', '--seed', 's', '--assets-dir', 'd', '--media-dir', 'media', '--media', 'm.mp4'])
-    expect(parsed).toEqual({ stateDir: 'C:\\x', auditDir: 'a', projectRoot: 'p', port: 1234, seedFile: 's', assetsDir: 'd', mediaDir: 'media', mediaFile: 'm.mp4' })
+    expect(parsed).toEqual({ stateDir: 'C:\\x', auditDir: 'a', projectRoot: 'p', port: 1234, seedFile: 's', assetsDir: 'd', mediaDir: 'media', mediaFile: 'm.mp4', pythonPath: null })
     expect(parseFloatingServerArgs(['--port', 'oops']).port).toBe(0)
     expect(parseFloatingServerArgs(['--port', 'oops']).mediaFile).toBeNull()
     expect(parseFloatingServerArgs(['--port', 'oops']).mediaDir).toBeNull()
@@ -715,6 +715,24 @@ describe('floating app (jsdom DOM behaviour)', () => {
     close() { this.closed = true }
   }
 
+  const cleanDefaults = {
+    valueColumns: ['value'], costColumn: 'cost_ms', idColumns: ['sim_id', 'step'],
+    fillStrategy: 'median', fillValue: 0, outlierMethod: 'iqr', iqrK: 1.5, madK: 3, zscoreK: 3, percentileLow: 1, percentileHigh: 99,
+  }
+  const cleanState: Record<string, any> = {
+    ok: true, schema: 'scidata-cleaning-state/v1', pluginVersion: '0.3.15', readonly: true,
+    defaults: cleanDefaults, defaultsSource: 'configs/demo.yaml + Python Core 1.0.4 PipelineConfig defaults', defaultsConfig: 'configs/demo.yaml',
+    defaultsConfigSha256: 'a'.repeat(64), availableColumns: ['value', 'cost_ms'], numericColumns: ['value', 'cost_ms'],
+    idColumns: ['sim_id', 'step'], rowCount: 30,
+    input: { path: 'C:/repo/examples/sample_raw.csv', name: 'sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64) },
+    presets: [{ id: 'builtin-default', name: '内置默认（与对话同源）', builtin: true, rules: cleanDefaults, createdAt: null, updatedAt: null }],
+    draft: { ...cleanDefaults }, draftPresetId: 'builtin-default', draftClientId: null, draftUpdatedAt: null,
+    running: false, error: null, lastRun: null, history: [],
+  }
+  const cleaningPosts: Array<{ url: string; body: Record<string, any> }> = []
+  let cleanSeq = 0
+  const cleanJson = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
+
   beforeAll(async () => {
     ;(Element.prototype as any).scrollIntoView = () => {}
     Object.defineProperty(window, 'chrome', {
@@ -725,6 +743,54 @@ describe('floating app (jsdom DOM behaviour)', () => {
       const url = String(input)
       if (url.endsWith('/api/snapshot')) return new Response(JSON.stringify(snapshot), { status: 200, headers: { 'content-type': 'application/json' } })
       if (url.endsWith('/api/refresh')) return new Response(JSON.stringify({ ok: true, revision: 8, liveCheckedAt: snapshot.floating.liveCheckedAt }), { status: 200 })
+      if (url.endsWith('/api/cleaning/state')) return cleanJson(cleanState)
+      if (url.endsWith('/api/cleaning/draft')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        cleaningPosts.push({ url, body })
+        cleanState.draft = body.rules
+        cleanState.draftPresetId = body.presetId ?? null
+        cleanState.draftClientId = body.clientId ?? null
+        cleanState.draftUpdatedAt = '2026-12-27T05:10:00.000Z'
+        return cleanJson(cleanState)
+      }
+      if (url.endsWith('/api/cleaning/presets')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        cleaningPosts.push({ url, body })
+        const preset = { id: `preset-${++cleanSeq}`, name: body.name, builtin: false, rules: body.rules, createdAt: '2026-12-27T05:11:00.000Z', updatedAt: '2026-12-27T05:11:00.000Z' }
+        cleanState.presets = [...cleanState.presets.filter((p: Record<string, any>) => p.name !== body.name), preset]
+        cleanState.draft = body.rules
+        cleanState.draftPresetId = preset.id
+        cleanState.draftClientId = body.clientId ?? null
+        return cleanJson(cleanState)
+      }
+      if (url.endsWith('/api/cleaning/presets/select')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        cleaningPosts.push({ url, body })
+        const preset = cleanState.presets.find((p: Record<string, any>) => p.id === body.presetId)
+        if (!preset) return cleanJson({ ok: false, error: 'not found' }, 404)
+        cleanState.draft = preset.rules
+        cleanState.draftPresetId = preset.id
+        cleanState.draftClientId = body.clientId ?? null
+        return cleanJson(cleanState)
+      }
+      if (url.endsWith('/api/cleaning/confirm')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        cleaningPosts.push({ url, body })
+        const run = {
+          id: `clean-20261227051200-00000${++cleanSeq}`, schema: 'scidata-cleaning-trace/v1', createdAt: '2026-12-27T05:12:00.000Z', triggeredBy: 'explicit-confirm',
+          rules: body.rules, presetId: body.presetId ?? null, presetName: '内置默认（与对话同源）',
+          input: { path: cleanState.input.path, name: 'sample_raw.csv', sha256Before: 'b'.repeat(64), sha256After: 'b'.repeat(64), bytesBefore: 800, bytesAfter: 800, unchanged: true },
+          config: { path: 'state/run/config.yaml', sha256: 'c'.repeat(64) },
+          artifacts: { dir: `state/cleaning-runs/clean-20261227051200-00000${cleanSeq}`, config: 'state/run/config.yaml', cleaned: 'state/run/cleaned.csv', summary: 'state/run/summary.json', manifest: 'state/run/manifest.json', validation: null, trace: 'state/run/trace.json' },
+          python: { executable: 'python', exitCode: 0 }, validationExitCode: 0, durationMs: 35,
+          results: { rowsIn: 30, rowsOut: 30, rowsDropped: 0, missingCells: 1, missingRate: 0.033333, retainedRatio: 1, filled: 1, clipped: 1, fillStrategy: body.rules.fillStrategy, outlierMethod: body.rules.outlierMethod, gates: { schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' }, fingerprint: 'sha256:abc', samples: 30, primaryMetric: 'value', primaryMean: 100.66 },
+        }
+        cleanState.draft = body.rules
+        cleanState.draftClientId = body.clientId ?? null
+        cleanState.lastRun = run
+        cleanState.history = [run, ...cleanState.history]
+        return cleanJson({ ok: true, revision: 9, cleaningRevision: 1, liveCheckedAt: run.createdAt, state: cleanState, run })
+      }
       return new Response('{}', { status: 404 })
     }) as typeof fetch
     ;(globalThis as any).EventSource = FakeEventSource
@@ -791,6 +857,89 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(ready).toBeTruthy()
     expect(typeof ready!.firstPaintMs).toBe('number')
     expect(ready!.version).toBe('0.3.4')
+  })
+
+  it('0.3.15: renders the shared cleaning-rule panel on the left, syncs draft and cleans only after explicit 确认并清洗', async () => {
+    const cleaner = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(cleaner).not.toBeNull()
+    expect(cleaner.getAttribute('data-region')).toBe('cleaner')
+    expect(cleaner.textContent).toContain('数据清洗规则面板')
+    expect(cleaner.textContent).toContain('只读审计 · 两侧同步 · 确认后才清洗')
+    expect(cleaner.textContent).toContain('同源 demo.yaml')
+    expect(cleaner.querySelectorAll('[data-clean-field="column"]')).toHaveLength(2)
+    expect(cleaner.querySelectorAll('[data-clean-field="column"]')[0]?.hasAttribute('checked')).toBe(true)
+    expect(cleaner.querySelector<HTMLSelectElement>('[data-clean-field="fillStrategy"]')?.value).toBe('median')
+    expect(cleaner.querySelector<HTMLSelectElement>('[data-clean-field="outlierMethod"]')?.value).toBe('iqr')
+    expect(cleaner.querySelector<HTMLElement>('[data-param-group="iqr"]')?.hidden).toBe(false)
+    expect(cleaner.querySelector<HTMLElement>('[data-param-group="mad"]')?.hidden).toBe(true)
+    expect(cleaner.querySelector<HTMLElement>('[data-fill-group="constant"]')?.hidden).toBe(true)
+    const confirmBtn = cleaner.querySelector<HTMLButtonElement>('[data-act="cleaning-confirm"]')!
+    expect(confirmBtn.textContent).toBe('确认并清洗')
+    expect(confirmBtn.disabled).toBe(false)
+    expect(cleaner.textContent).toContain('尚未确认清洗')
+    // The floating layout keeps all previous regions: cleaner left, content center, inspector right.
+    expect(container.querySelector('.win-body > .cleaner')).toBe(cleaner)
+    expect(container.querySelector('.win-body > .content')).not.toBeNull()
+    expect(container.querySelector('.win-body > .inspector')).not.toBeNull()
+    expect(cleaningPosts).toHaveLength(0)
+
+    // Confirm is the only action that calls /api/cleaning/confirm.
+    confirmBtn.click()
+    await new Promise((r) => setTimeout(r, 60))
+    const confirms = cleaningPosts.filter((p) => p.url.endsWith('/api/cleaning/confirm'))
+    expect(confirms).toHaveLength(1)
+    expect(confirms[0]!.body.rules.fillStrategy).toBe('median')
+    expect(confirms[0]!.body.clientId).toMatch(/^float-/)
+    const cleanerAfter = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(cleanerAfter.textContent).toContain('30 / 30')
+    expect(cleanerAfter.textContent).toContain('PASS')
+    expect(cleanerAfter.textContent).toContain('原始文件未改动 · SHA 前后一致')
+    expect(cleanerAfter.textContent).toContain('已确认 · 结果已同步两侧')
+    expect(cleanerAfter.querySelector('.cl-run')?.textContent).toContain('clean-20261227051200')
+
+    // Changing a rule only syncs the shared draft (debounced), never auto-cleans.
+    const fill = cleanerAfter.querySelector<HTMLSelectElement>('[data-clean-field="fillStrategy"]')!
+    fill.value = 'mean'
+    fill.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(cleanerAfter.querySelector<HTMLElement>('[data-role="cleaner-pill"]')?.textContent).toContain('有未确认修改 · 不会自动清洗')
+    await new Promise((r) => setTimeout(r, 220))
+    const drafts = cleaningPosts.filter((p) => p.url.endsWith('/api/cleaning/draft'))
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0]!.body.rules.fillStrategy).toBe('mean')
+    expect(cleaningPosts.filter((p) => p.url.endsWith('/api/cleaning/confirm'))).toHaveLength(1)
+
+    // Keyboard shortcuts from inside the cleaner must not steal the inspector controls.
+    const activeBefore = document.activeElement
+    cleanerAfter.querySelector<HTMLInputElement>('[data-role="cleaner-name"]')!.focus()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))
+    expect(container.querySelector('.insp-reopen')).toBeNull()
+    expect(container.querySelector('.win')?.classList.contains('is-inspector-closed')).toBe(false)
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    expect(activeBefore === document.activeElement || document.activeElement === document.body).toBe(true)
+
+    // Save a named preset: shared store returns it for reuse in both panels.
+    const nameInput = container.querySelector<HTMLInputElement>('[data-role="cleaner-name"]')!
+    nameInput.value = '浮窗均值规则'
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    container.querySelector<HTMLElement>('[data-act="cleaning-save"]')!.click()
+    await new Promise((r) => setTimeout(r, 60))
+    const saves = cleaningPosts.filter((p) => p.url.endsWith('/api/cleaning/presets') && !p.url.endsWith('/select'))
+    expect(saves).toHaveLength(1)
+    expect(saves[0]!.body.name).toBe('浮窗均值规则')
+    expect(saves[0]!.body.rules.fillStrategy).toBe('mean')
+    const afterSave = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(afterSave.textContent).toContain('浮窗均值规则 · 已保存')
+    expect(afterSave.querySelector<HTMLSelectElement>('[data-clean-field="preset"]')?.value).toMatch(/^preset-\d+$/)
+    expect(afterSave.querySelector<HTMLButtonElement>('[data-act="cleaning-delete"]')?.disabled).toBe(false)
+    expect(cleaningPosts.filter((p) => p.url.endsWith('/api/cleaning/confirm'))).toHaveLength(1)
+
+    // Switching outlier method reveals the matching parameter group.
+    const outlier = afterSave.querySelector<HTMLSelectElement>('[data-clean-field="outlierMethod"]')!
+    outlier.value = 'percentile'
+    outlier.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(afterSave.querySelector<HTMLElement>('[data-param-group="percentile"]')?.hidden).toBe(false)
+    expect(afterSave.querySelector<HTMLElement>('[data-param-group="iqr"]')?.hidden).toBe(true)
+    await new Promise((r) => setTimeout(r, 180))
   })
 
   it('closes the detail inspector with × and restores the whole panel from the right-edge tab or i without losing pinned state', () => {

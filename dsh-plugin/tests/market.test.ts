@@ -15,13 +15,13 @@ function sentences(text: string): string[] {
   return text.split(/(?<=[.!?])\s+|(?<=[。！？])/u).map((part) => part.trim()).filter(Boolean)
 }
 
-describe('marketplace presentation (0.3.14)', () => {
+describe('marketplace presentation (0.3.15)', () => {
   it('keeps every public intro short, single-line and focused on the core positioning', async () => {
     const pkg = await readJson('package.json') as { version: string; description: string }
     const en = await readJson('locale/en.json') as { meta: { description: string } }
     const zh = await readJson('locale/zh.json') as { meta: { description: string } }
 
-    expect(pkg.version).toBe('0.3.14')
+    expect(pkg.version).toBe('0.3.15')
     expect(PLUGIN_VERSION).toBe(pkg.version)
     const description = String(pkg.description)
     expect(description).not.toContain('\n')

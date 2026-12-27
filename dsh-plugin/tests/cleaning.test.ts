@@ -1,0 +1,555 @@
+// 0.3.15 — shared cleaning-rule model, confirm-gated CleaningManager and the
+// loopback API used by both the embedded data panel and the floating window.
+import { mkdtemp, readFile, rm, writeFile, mkdir, copyFile } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  DEFAULT_CLEANING_RULES,
+  cleaningRuleSummary,
+  parseCleaningRules,
+  rulesFromConfig,
+  rulesToConfigFields,
+  sameCleaningRules,
+} from '../src/cleaning/rules.ts'
+import { CleaningError, CleaningManager, type PythonRunnerImpl } from '../src/floating/cleaning.ts'
+import { createFloatingServer, type FloatingServerHandle } from '../src/floating/server.ts'
+
+const HERE = process.cwd()
+const PROJECT_ROOT = resolve(HERE, '..')
+const QUALITY_DIR = join(PROJECT_ROOT, 'bench', 'quality')
+const REAL_DATA = JSON.parse(readFileSync(join(HERE, 'bench', 'dashboard-data-0.3.5.json'), 'utf8')) as Record<string, any>
+
+function fixture(name: string): string {
+  return readFileSync(join(QUALITY_DIR, name), 'utf8')
+}
+
+function makeMockRunner(): { calls: Array<{ python: string; args: string[] }>; runner: PythonRunnerImpl } {
+  const calls: Array<{ python: string; args: string[] }> = []
+  const runner: PythonRunnerImpl = async (command) => {
+    calls.push({ python: command.python, args: [...command.args] })
+    if (command.args[0] === '-c') return { exitCode: 0, stdout: 'ok\n', stderr: '' }
+    if (command.args[2] === 'clean') {
+      const configPath = command.args[command.args.indexOf('--config') + 1]
+      const outDir = dirname(configPath)
+      await mkdir(outDir, { recursive: true })
+      await writeFile(join(outDir, 'cleaned.csv'), 'sim_id,step,value,cost_ms\nS01,1,101.2,118\n', 'utf8')
+      await writeFile(join(outDir, 'summary.json'), fixture('demo-summary.json'), 'utf8')
+      await writeFile(join(outDir, 'manifest.json'), fixture('demo-run-manifest.json'), 'utf8')
+      return { exitCode: 0, stdout: 'clean ok\n', stderr: '' }
+    }
+    if (command.args[2] === 'validate') {
+      const reportPath = command.args[command.args.indexOf('--report') + 1]
+      await writeFile(reportPath, fixture('validation-demo.json'), 'utf8')
+      return { exitCode: 0, stdout: '{}\n', stderr: '' }
+    }
+    return { exitCode: 1, stdout: '', stderr: 'unexpected command' }
+  }
+  return { calls, runner }
+}
+
+const tempDirs: string[] = []
+
+async function readSseUntil(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  decoder: TextDecoder,
+  predicate: (text: string) => boolean,
+  initial = '',
+): Promise<string> {
+  let text = initial
+  while (!predicate(text)) {
+    const next = await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`SSE wait timed out; got: ${text.slice(-300)}`)), 1500)),
+    ])
+    if (next.done) break
+    text += decoder.decode(next.value)
+  }
+  return text
+}
+
+async function tempDir(prefix: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+describe('shared cleaning rule model (0.3.15)', () => {
+  it('defaults are the same source as conversation calls: configs/demo.yaml + Python Core 1.0.4 PipelineConfig defaults', () => {
+    const demo = readFileSync(join(PROJECT_ROOT, 'configs', 'demo.yaml'), 'utf8')
+    expect(demo).toContain('value_columns:')
+    expect(demo).toContain('- value')
+    expect(demo).toContain('cost_column: cost_ms')
+    expect(demo).toContain('outlier_method: iqr')
+    expect(demo).toContain('fill_strategy: median')
+    expect(DEFAULT_CLEANING_RULES).toEqual({
+      valueColumns: ['value'],
+      costColumn: 'cost_ms',
+      idColumns: ['sim_id', 'step'],
+      fillStrategy: 'median',
+      fillValue: 0,
+      outlierMethod: 'iqr',
+      iqrK: 1.5,
+      madK: 3,
+      zscoreK: 3,
+      percentileLow: 1,
+      percentileHigh: 99,
+    })
+    const fromYaml = rulesFromConfig({
+      value_columns: ['value'],
+      cost_column: 'cost_ms',
+      id_columns: ['sim_id', 'step'],
+      iqr_k: 1.5,
+      outlier_method: 'iqr',
+      fill_strategy: 'median',
+    })
+    expect(sameCleaningRules(fromYaml, DEFAULT_CLEANING_RULES)).toBe(true)
+    expect(rulesToConfigFields(fromYaml)).toMatchObject({
+      value_columns: ['value'],
+      cost_column: 'cost_ms',
+      id_columns: ['sim_id', 'step'],
+      fill_strategy: 'median',
+      outlier_method: 'iqr',
+      iqr_k: 1.5,
+      mad_k: 3,
+      zscore_k: 3,
+      percentile: [1, 99],
+    })
+  })
+
+  it('validates strategies, parameters, target columns and never silently coerces invalid values', () => {
+    expect(parseCleaningRules({}).rules).toEqual(DEFAULT_CLEANING_RULES)
+    expect(parseCleaningRules({ valueColumns: [] }).ok).toBe(false)
+    expect(parseCleaningRules({ valueColumns: ['nope'] }, { availableColumns: ['value', 'cost_ms'] }).ok).toBe(false)
+    expect(parseCleaningRules({ fillStrategy: 'drop' }).ok).toBe(false)
+    expect(parseCleaningRules({ outlierMethod: 'magic' }).ok).toBe(false)
+    expect(parseCleaningRules({ iqrK: 0 }).ok).toBe(false)
+    expect(parseCleaningRules({ madK: -1 }).ok).toBe(false)
+    expect(parseCleaningRules({ zscoreK: 0 }).ok).toBe(false)
+    expect(parseCleaningRules({ percentileLow: 99, percentileHigh: 99 }).ok).toBe(false)
+    expect(parseCleaningRules({ percentileLow: -1, percentileHigh: 99 }).ok).toBe(false)
+    expect(parseCleaningRules({ fillValue: 'abc' }).ok).toBe(false)
+    const parsed = parseCleaningRules({
+      valueColumns: ['value', 'cost_ms'],
+      fillStrategy: 'constant',
+      fillValue: '2.5',
+      outlierMethod: 'percentile',
+      percentileLow: 5,
+      percentileHigh: 95,
+    })
+    expect(parsed.ok).toBe(true)
+    expect(parsed.rules).toMatchObject({
+      valueColumns: ['value', 'cost_ms'],
+      fillStrategy: 'constant',
+      fillValue: 2.5,
+      outlierMethod: 'percentile',
+      percentileLow: 5,
+      percentileHigh: 95,
+    })
+    expect(cleaningRuleSummary(parsed.rules!)).toContain('constant=2.5')
+    expect(cleaningRuleSummary(parsed.rules!)).toContain('分位 5–95%')
+  })
+})
+
+describe('CleaningManager (confirm-gated, read-only source)', () => {
+  it('loads defaults/columns/presets without running Python and persists presets across restarts', async () => {
+    const stateDir = await tempDir('scidata-clean-')
+    const mock = makeMockRunner()
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: PROJECT_ROOT,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.15',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    await manager.init()
+    expect(mock.calls).toHaveLength(0)
+    const initial = manager.getState()
+    expect(initial.ok).toBe(true)
+    expect(initial.readonly).toBe(true)
+    expect(initial.pluginVersion).toBe('0.3.15')
+    expect(initial.defaults).toEqual(DEFAULT_CLEANING_RULES)
+    expect(initial.defaultsConfig).toBe('configs/demo.yaml')
+    expect(initial.defaultsConfigSha256).toMatch(/^[0-9a-f]{64}$/)
+    expect(initial.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(initial.rowCount).toBe(30)
+    expect(initial.input.exists).toBe(true)
+    expect(initial.presets.map((p) => p.id)).toEqual(['builtin-default'])
+    expect(initial.lastRun).toBeNull()
+
+    const rules = parseCleaningRules({
+      ...initial.defaults,
+      fillStrategy: 'constant',
+      fillValue: 0,
+      outlierMethod: 'mad',
+      madK: 2.5,
+    }).rules!
+    await manager.setDraft(rules, 'embed-1')
+    expect(manager.getState().draft.fillStrategy).toBe('constant')
+    expect(manager.getState().draftPresetId).toBeNull()
+    const saved = await manager.savePreset({ name: '我的规则', rules }, 'embed-1')
+    const preset = saved.presets.find((p) => p.name === '我的规则')
+    expect(preset).toBeTruthy()
+    expect(saved.draftPresetId).toBe(preset!.id)
+
+    // Same-name save updates in place rather than duplicating.
+    const rulesB = parseCleaningRules({ ...rules, madK: 4 }).rules!
+    const updated = await manager.savePreset({ name: '我的规则', rules: rulesB })
+    expect(updated.presets.filter((p) => p.name === '我的规则')).toHaveLength(1)
+    expect(updated.draft.madK).toBe(4)
+
+    // Reload in a fresh manager: presets/draft restored, Python still never called.
+    const manager2 = new CleaningManager({
+      stateDir,
+      projectRoot: PROJECT_ROOT,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.15',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    await manager2.init()
+    expect(mock.calls).toHaveLength(0)
+    expect(manager2.getState().presets.some((p) => p.name === '我的规则')).toBe(true)
+    expect(manager2.getState().draft.madK).toBe(4)
+    expect(manager2.getState().lastRun).toBeNull()
+
+    // Selecting a preset is read-only too; builtin cannot be deleted.
+    const selected = await manager2.selectPreset('builtin-default', 'float-1')
+    expect(selected.draft).toEqual(DEFAULT_CLEANING_RULES)
+    expect(selected.draftPresetId).toBe('builtin-default')
+    expect(mock.calls).toHaveLength(0)
+    await expect(manager2.deletePreset('builtin-default')).rejects.toMatchObject({ code: 'BUILTIN_PRESET' })
+    await expect(manager2.selectPreset('missing')).rejects.toMatchObject({ code: 'PRESET_NOT_FOUND' })
+  })
+
+  it('confirm runs Python Core 1.0.4 on derived output only, keeps original input/config unchanged, writes trace and restores read-only', async () => {
+    const stateDir = await tempDir('scidata-clean-confirm-')
+    const inputPath = join(PROJECT_ROOT, 'examples', 'sample_raw.csv')
+    const configPath = join(PROJECT_ROOT, 'configs', 'demo.yaml')
+    const inputBefore = readFileSync(inputPath)
+    const configBefore = readFileSync(configPath)
+    const mock = makeMockRunner()
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: PROJECT_ROOT,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.15',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    await manager.init()
+    const rules = parseCleaningRules({
+      ...DEFAULT_CLEANING_RULES,
+      valueColumns: ['value', 'cost_ms'],
+      fillStrategy: 'ffill',
+      outlierMethod: 'zscore',
+      zscoreK: 2,
+    }).rules!
+    const result = await manager.confirm({ rules, clientId: 'float-2', presetId: 'builtin-default' })
+    expect(result.run.triggeredBy).toBe('explicit-confirm')
+    expect(result.run.input.unchanged).toBe(true)
+    expect(result.run.input.sha256Before).toBe(result.run.input.sha256After)
+    expect(result.run.python.exitCode).toBe(0)
+    expect(result.run.validationExitCode).toBe(0)
+    expect(result.run.results.rowsOut).toBeGreaterThan(0)
+    expect(result.run.results.gates.overall).toBeTruthy()
+    expect(result.run.config.path.startsWith(stateDir)).toBe(true)
+    expect(result.run.config.path).not.toBe(configPath)
+    expect(result.run.artifacts.dir.startsWith(join(stateDir, 'cleaning-runs'))).toBe(true)
+    expect(existsSync(result.run.artifacts.trace)).toBe(true)
+    expect(existsSync(result.run.artifacts.cleaned)).toBe(true)
+    const trace = JSON.parse(await readFile(result.run.artifacts.trace, 'utf8'))
+    expect(trace.triggeredBy).toBe('explicit-confirm')
+    expect(trace.readonlySource).toBe(true)
+    expect(trace.rules).toEqual(rules)
+    expect(trace.configBeforeSha256).toMatch(/^[0-9a-f]{64}$/)
+    expect(trace.live.source).toBe('cleaning-run')
+    // Original files untouched byte-for-byte.
+    expect(readFileSync(inputPath).equals(inputBefore)).toBe(true)
+    expect(readFileSync(configPath).equals(configBefore)).toBe(true)
+    // Derived config carried the chosen rules.
+    const derived = await readFile(result.run.artifacts.config, 'utf8')
+    expect(derived).toContain('fill_strategy: ffill')
+    expect(derived).toContain('outlier_method: zscore')
+    expect(derived).toContain('zscore_k: 2')
+    expect(derived).toContain('cost_ms')
+    expect(derived).toContain(result.run.artifacts.cleaned)
+    // Confirm called Python twice: clean + validate.
+    expect(mock.calls.filter((c) => c.args[2] === 'clean')).toHaveLength(1)
+    expect(mock.calls.filter((c) => c.args[2] === 'validate')).toHaveLength(1)
+    expect(mock.calls[0]?.args[0]).toBe('-m')
+    expect(mock.calls[0]?.args[1]).toBe('scidata_pipeline')
+    // Latest live snapshot is readonly and points at the derived run.
+    const live = manager.getLastRunLive()!
+    expect(live.readonly).toBe(true)
+    expect(live.source).toBe('cleaning-run')
+    expect((live.cleaningRun as Record<string, unknown>).triggeredBy).toBe('explicit-confirm')
+
+    // Restart with a runner that would fail if invoked: restoring lastRun is read-only.
+    const forbidden: PythonRunnerImpl = async () => { throw new Error('must not run python on restore') }
+    const manager2 = new CleaningManager({
+      stateDir,
+      projectRoot: PROJECT_ROOT,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.15',
+      pythonPath: 'mock-python',
+      runPython: forbidden,
+    })
+    await manager2.init()
+    expect(manager2.getState().lastRun?.id).toBe(result.run.id)
+    expect(manager2.getState().lastRun?.input.unchanged).toBe(true)
+    expect(manager2.getLastRunLive()?.source).toBe('cleaning-run')
+    const refresh = await manager2.refreshConfirmedLive()
+    expect(refresh?.source).toBe('cleaning-run')
+  })
+
+  it('reports Python failures cleanly and keeps the previous confirmed run', async () => {
+    const stateDir = await tempDir('scidata-clean-fail-')
+    const mock = makeMockRunner()
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: PROJECT_ROOT,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.15',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    await manager.init()
+    const ok = await manager.confirm({ rules: DEFAULT_CLEANING_RULES })
+    expect(ok.run.results.rowsOut).toBeGreaterThan(0)
+
+    const failing = new CleaningManager({
+      stateDir,
+      projectRoot: PROJECT_ROOT,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.15',
+      pythonPath: 'mock-python',
+      runPython: async (command) => {
+        if (command.args[0] === '-c') return { exitCode: 0, stdout: 'ok', stderr: '' }
+        return { exitCode: 2, stdout: '', stderr: 'boom cleaning failed' }
+      },
+    })
+    await failing.init()
+    const previous = failing.getState().lastRun
+    await expect(failing.confirm({
+      rules: parseCleaningRules({ ...DEFAULT_CLEANING_RULES, fillStrategy: 'mean' }).rules!,
+    })).rejects.toBeInstanceOf(CleaningError)
+    const after = failing.getState()
+    expect(after.lastRun?.id).toBe(previous?.id)
+    expect(after.error).toContain('boom cleaning failed')
+    expect(after.running).toBe(false)
+  })
+})
+
+describe('loopback cleaning API shared by both panels', () => {
+  let server: FloatingServerHandle | null = null
+
+  afterEach(async () => {
+    if (server) {
+      await server.close()
+      server = null
+    }
+  })
+
+  it('serves state, syncs draft/presets, runs only on explicit confirm and broadcasts SSE', async () => {
+    const stateDir = await tempDir('scidata-clean-srv-')
+    const mock = makeMockRunner()
+    server = await createFloatingServer({
+      stateDir,
+      auditDir: QUALITY_DIR,
+      projectRoot: PROJECT_ROOT,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.15',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    const base = server.url
+    expect(mock.calls).toHaveLength(0)
+
+    const health = await (await fetch(`${base}api/health`)).json() as Record<string, any>
+    expect(health.version).toBe('0.3.15')
+    expect(health.cleaningAvailable).toBe(true)
+    expect(health.cleaningDefaultsConfig).toBe('configs/demo.yaml')
+    expect(health.cleaningRevision).toBe(0)
+
+    const stateRes = await fetch(`${base}api/cleaning/state`)
+    expect(stateRes.headers.get('access-control-allow-origin')).toBe('*')
+    const state = await stateRes.json() as Record<string, any>
+    expect(state.ok).toBe(true)
+    expect(state.readonly).toBe(true)
+    expect(state.defaults).toEqual(DEFAULT_CLEANING_RULES)
+    expect(state.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(state.lastRun).toBeNull()
+    expect(mock.calls).toHaveLength(0)
+
+    const sseController = new AbortController()
+    const sse = await fetch(`${base}api/events`, { signal: sseController.signal })
+    const reader = sse.body!.getReader()
+    const decoder = new TextDecoder()
+    let sseBuffer = decoder.decode((await reader.read()).value)
+    expect(sseBuffer).toContain('event: hello')
+
+    // Opening / loading / draft / preset save/select never runs Python.
+    const draftRules = parseCleaningRules({
+      ...DEFAULT_CLEANING_RULES,
+      valueColumns: ['value', 'cost_ms'],
+      fillStrategy: 'constant',
+      fillValue: 7,
+      outlierMethod: 'percentile',
+      percentileLow: 2,
+      percentileHigh: 98,
+    }).rules!
+    const draftRes = await fetch(`${base}api/cleaning/draft`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rules: draftRules, clientId: 'embed-a' }),
+    })
+    const draftState = await draftRes.json() as Record<string, any>
+    expect(draftState.draft.fillStrategy).toBe('constant')
+    expect(draftState.draftClientId).toBe('embed-a')
+    expect(draftState.lastRun).toBeNull()
+    sseBuffer = await readSseUntil(reader, decoder, (text) => text.includes('"action":"draft"'), sseBuffer)
+    expect(sseBuffer).toContain('event: cleaning')
+
+    const saveRes = await fetch(`${base}api/cleaning/presets`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: '跨面板规则', rules: draftRules, clientId: 'embed-a' }),
+    })
+    const saved = await saveRes.json() as Record<string, any>
+    const savedPreset = saved.presets.find((p: Record<string, any>) => p.name === '跨面板规则')
+    expect(savedPreset).toBeTruthy()
+    expect(saved.draftPresetId).toBe(savedPreset.id)
+    sseBuffer = await readSseUntil(reader, decoder, (text) => text.includes('"action":"preset-saved"'), sseBuffer)
+    expect(mock.calls).toHaveLength(0)
+
+    // Both panels read the same state (the floating window sees the embedded panel's saved preset).
+    const shared = await (await fetch(`${base}api/cleaning/state`)).json() as Record<string, any>
+    expect(shared.presets.some((p: Record<string, any>) => p.id === savedPreset.id)).toBe(true)
+    expect(shared.draft).toEqual(draftRules)
+
+    const selectRes = await fetch(`${base}api/cleaning/presets/select`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ presetId: 'builtin-default', clientId: 'float-b' }),
+    })
+    const selected = await selectRes.json() as Record<string, any>
+    expect(selected.draft).toEqual(DEFAULT_CLEANING_RULES)
+    expect(selected.draftClientId).toBe('float-b')
+    sseBuffer = await readSseUntil(reader, decoder, (text) => text.includes('"action":"preset-selected"'), sseBuffer)
+    expect(mock.calls).toHaveLength(0)
+
+    // Invalid rules produce a clean 400 without invoking Python.
+    const badRes = await fetch(`${base}api/cleaning/confirm`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rules: { ...draftRules, fillStrategy: 'drop' } }),
+    })
+    expect(badRes.status).toBe(400)
+    const bad = await badRes.json() as Record<string, any>
+    expect(bad.ok).toBe(false)
+    expect(bad.code).toBe('INVALID_CLEANING_RULES')
+    expect(mock.calls).toHaveLength(0)
+
+    const beforeSnap = await (await fetch(`${base}api/snapshot`)).json() as Record<string, any>
+    expect(beforeSnap.live.source).not.toBe('cleaning-run')
+
+    // Explicit confirm is the only path that invokes Python.
+    const confirmRes = await fetch(`${base}api/cleaning/confirm`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rules: draftRules, presetId: savedPreset.id, clientId: 'embed-a' }),
+    })
+    expect(confirmRes.status).toBe(200)
+    const confirmed = await confirmRes.json() as Record<string, any>
+    expect(confirmed.ok).toBe(true)
+    expect(confirmed.run.triggeredBy).toBe('explicit-confirm')
+    expect(confirmed.run.input.unchanged).toBe(true)
+    expect(confirmed.state.lastRun.id).toBe(confirmed.run.id)
+    expect(confirmed.state.history).toHaveLength(1)
+    expect(mock.calls.filter((c) => c.args[2] === 'clean')).toHaveLength(1)
+    sseBuffer = await readSseUntil(reader, decoder, (text) => text.includes('"action":"confirmed"') && text.includes('event: update'), sseBuffer)
+    expect(sseBuffer).toContain('event: update')
+    expect(sseBuffer).toContain('event: cleaning')
+
+    const afterSnap = await (await fetch(`${base}api/snapshot`)).json() as Record<string, any>
+    expect(afterSnap.live.source).toBe('cleaning-run')
+    expect(afterSnap.live.readonly).toBe(true)
+    expect(afterSnap.live.dir).toBe(confirmed.run.artifacts.dir)
+    expect(afterSnap.live.cleaningRun.id).toBe(confirmed.run.id)
+    expect(afterSnap.floating.source).toBe('refresh')
+
+    // Manual refresh re-reads the confirmed derived artifacts and never reruns Python.
+    const runsBeforeRefresh = mock.calls.length
+    const refreshRes = await fetch(`${base}api/refresh`, { method: 'POST' })
+    expect(refreshRes.status).toBe(200)
+    expect(mock.calls.length).toBe(runsBeforeRefresh)
+    expect(server.snapshot().live?.source).toBe('cleaning-run')
+
+    // Shutdown, restart on the same stateDir: last confirmed run is restored, Python never auto-runs.
+    sseController.abort()
+    await server.close()
+    server = null
+    const forbidden: PythonRunnerImpl = async () => { throw new Error('must not auto-run python on restart') }
+    server = await createFloatingServer({
+      stateDir,
+      auditDir: QUALITY_DIR,
+      projectRoot: PROJECT_ROOT,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.15',
+      pythonPath: 'mock-python',
+      runPython: forbidden,
+    })
+    const restoredState = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+    expect(restoredState.lastRun.id).toBe(confirmed.run.id)
+    expect(restoredState.draft.fillStrategy).toBe('constant')
+    expect(restoredState.presets.some((p: Record<string, any>) => p.id === savedPreset.id)).toBe(true)
+    expect(server.snapshot().live?.source).toBe('cleaning-run')
+    expect(server.snapshot().live?.readonly).toBe(true)
+  })
+
+  it('CORS preflight allows the embedded panel and delete removes custom presets only', async () => {
+    const stateDir = await tempDir('scidata-clean-cors-')
+    server = await createFloatingServer({
+      stateDir,
+      auditDir: QUALITY_DIR,
+      projectRoot: PROJECT_ROOT,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.15',
+      pythonPath: 'mock-python',
+      runPython: makeMockRunner().runner,
+    })
+    const preflight = await fetch(`${server.url}api/cleaning/confirm`, { method: 'OPTIONS' })
+    expect(preflight.status).toBe(204)
+    expect(preflight.headers.get('access-control-allow-origin')).toBe('*')
+    expect(preflight.headers.get('access-control-allow-methods')).toContain('POST')
+    expect(preflight.headers.get('access-control-allow-headers')).toContain('Range')
+
+    const saved = await (await fetch(`${server.url}api/cleaning/presets`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: '临时规则', rules: DEFAULT_CLEANING_RULES }),
+    })).json() as Record<string, any>
+    const preset = saved.presets.find((p: Record<string, any>) => p.name === '临时规则')
+    expect(preset).toBeTruthy()
+    const delBuiltin = await fetch(`${server.url}api/cleaning/presets/delete`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ presetId: 'builtin-default' }),
+    })
+    expect(delBuiltin.status).toBe(400)
+    const delCustom = await fetch(`${server.url}api/cleaning/presets/delete`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ presetId: preset.id }),
+    })
+    expect(delCustom.status).toBe(200)
+    const after = await delCustom.json() as Record<string, any>
+    expect(after.presets.some((p: Record<string, any>) => p.id === preset.id)).toBe(false)
+    expect(after.presets.some((p: Record<string, any>) => p.id === 'builtin-default')).toBe(true)
+  })
+})

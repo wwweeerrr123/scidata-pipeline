@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.15 — 2026-12-27
+
+- **版本说明**：用户要求升到 0.3.14，但 npm `dsh-scidata-plugin@0.3.14` 已是 latest（上一轮发布），本轮按顺延实际发布 `0.3.15`。
+- **双面板同步「数据清洗规则面板」**：在系统级独立悬浮窗左侧（`aside#sd-cleaner[data-region="cleaner"]`）与 DSH 顶部「数据面板」内嵌面板左侧（`.dsh-sd-cleaner`）新增同一套清洗规则面板：预置选择/删除、命名保存、目标列 `value`/`cost_ms` 多选、缺失值策略 median/mean/ffill/bfill/constant（含常数填充值）、异常值方法 iqr/mad/zscore/percentile（按方法显示对应参数）、状态 pill、恢复默认与主按钮「确认并清洗」；默认规则与 `configs/demo.yaml` + Python Core 1.0.4 `PipelineConfig` 默认值同源一致。
+- **持久化与显式确认门控**：新增共享规则模型 `src/cleaning/rules.ts` 与后端 `CleaningManager`（`src/floating/cleaning.ts`）；stateDir 下 `cleaning-state.json` 保存预置/草稿/历史，run 产物写入 `cleaning-runs/<run-id>/`（派生 `config.yaml`、`cleaned.csv`、`summary.json`、`manifest.json`、`validation.json`、`trace.json`）。`init()` 只读加载默认规则、样本列（`value`/`cost_ms`、30 行）与上次确认结果，不运行 Python；draft/preset 操作不触发清洗；只有用户点击「确认并清洗」才执行 `scidata_pipeline clean` 与 `validate --baseline`，清洗前后比对输入/源配置 SHA-256 与字节（不一致拒绝 `INPUT_CHANGED`），刷新只读 live 快照并广播 SSE `cleaning`/`update` 同步两侧结果。普通对话未显式调用或面板未确认时不会清洗、不修改原始文件，结果与 trace 可追溯；重启只恢复不重跑。
+- **服务/宿主接入**：新增 `GET /api/cleaning/state`、`POST /api/cleaning/draft|presets|presets/select|presets/delete|confirm` 与 CORS；`/api/health` 增加 `cleaningRevision/cleaningAvailable/cleaningDefaultsConfig`；`/api/refresh` 优先重读最近确认 run。Python 解释器自动探测（`--python`/`SCIDATA_PYTHON`/venv/runtime 路径/`python`/`python3`）并补充项目 `.pydeps` 搜索路径以兼容 PyYAML/pandas。
+- **真实对比与验证**：TS **269/269**（9 文件；新增 `tests/cleaning.test.ts` 7 项）、Python **96/96**、三套 `tsc --noEmit`、`node --check client.js`、真实 Python 1.0.4 四组规则确认清洗成功且原始输入/配置 SHA 不变、demo 输出不变（填充缺失 1、截断异常 1、样本数 30）；`bench/interaction-0.3.15.json` 冷导航 47→43 ms、DOM 1340→1416（新增规则面板控件，+76 节点）、12 卡 / 66 项 / 6 KPI / 图表不变、筛选 1.0 / 固定 2.6 / 搜索 0.4 / 排序 0.9 / 键盘 9.8 / 恢复详情 4.3 / refresh 6.4 ms、0 错误；`bench/results-load-0.3.15.json`（0.3.14 vs 0.3.15，15 进程交错 A/B）import 42.04→41.40 ms、create 3.50→3.42 ms、import 堆增量 3,259,920→3,264,648 B、RSS 增量 6,103,040→6,062,080 B、导出 74 / 工具 4 不变；`bench/package-stats-0.3.15.json` 记录最终 tarball 字节；运行时依赖仍仅 `yaml@2.9.1`，Python 核心 1.0.4 与 0.3.4–0.3.14 既有功能不回退。
+
 ## 0.3.14 — 2026-12-27
 
 - **只改插件市场展示页/卡片（简介与截图）**：简介精简为两三行，只保留核心定位。英文简介（`package.json` description、`locale/en.json`）：`Read-only SciData-Pipeline DSH plugin: CSV audit, quality gates, live dashboard, floating window. Never edits data. Python 1.0.4.`；中文简介（`locale/zh.json`、README 顶部）：`SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门禁、实时面板与悬浮窗；只审计不改数。Python 核心 1.0.4。` 不再在简介里堆叠历史版本细节。

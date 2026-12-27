@@ -14,6 +14,7 @@ import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadAuditSnapshot } from '../scidata/audit.ts'
+import { CleaningError, CleaningManager, type PythonRunnerImpl } from './cleaning.ts'
 import { renderFloatingHtml } from './template.ts'
 import {
   FLOATING_WINDOW_TITLE,
@@ -53,6 +54,10 @@ export interface FloatingServerOptions {
   readonly port?: number
   readonly env?: NodeJS.ProcessEnv
   readonly now?: () => Date
+  /** Python interpreter used only when a human clicks 「确认并清洗」 in a panel. */
+  readonly pythonPath?: string | null
+  /** Test seam for the confirm-gated Python run; defaults to spawning `python -m scidata_pipeline`. */
+  readonly runPython?: PythonRunnerImpl
 }
 
 export interface FloatingServerHandle {
@@ -63,6 +68,7 @@ export interface FloatingServerHandle {
   snapshot: () => FloatingSnapshot
   refresh: () => Promise<{ ok: boolean; revision: number; liveCheckedAt: string | null; error?: string }>
   reload: (snapshot: unknown) => { ok: boolean; revision: number; error?: string }
+  cleaning: () => CleaningManager
   close: () => Promise<void>
 }
 
@@ -82,6 +88,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown, extraHeade
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
+    'access-control-allow-origin': '*',
     ...extraHeaders,
   })
   res.end(text)
@@ -140,6 +147,19 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   const version = options.version ?? builtinVersion()
   const stateDir = options.stateDir
   await mkdir(stateDir, { recursive: true })
+  const auditDir = options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null
+  const cleaning = new CleaningManager({
+    stateDir,
+    projectRoot: options.projectRoot ?? null,
+    auditDir,
+    env,
+    pythonPath: options.pythonPath ?? null,
+    pluginVersion: version,
+    runPython: options.runPython,
+    now,
+  })
+  // Read-only load: defaults/presets/columns + prior confirmed artifacts, never runs Python.
+  await cleaning.init()
 
   const embedded = options.embedded && Object.keys(options.embedded).length > 0 ? options.embedded : builtinEmbedded()
   const assets: FloatingAssets = options.assets ?? {
@@ -149,6 +169,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   const html = renderFloatingHtml({ css: assets.css, js: assets.js, title: FLOATING_WINDOW_TITLE, version })
 
   let revision = 0
+  let cleaningRevision = 0
   let source: 'embedded' | 'seed' | 'host' | 'refresh' = 'embedded'
   let liveRefreshError: string | null = null
   const startedAt = now().toISOString()
@@ -164,6 +185,14 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       currentLive = seed.live as JsonRecord
       source = 'seed'
     }
+  }
+  // A previously confirmed panel cleaning run is restored read-only (no new
+  // cleaning happens until the user clicks 「确认并清洗」 again).
+  const restoredLive = cleaning.getLastRunLive()
+  if (restoredLive) {
+    currentLive = restoredLive
+    source = 'refresh'
+    liveRefreshError = null
   }
 
   function buildSnapshot(): FloatingSnapshot {
@@ -347,6 +376,17 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   heartbeat.unref?.()
 
   async function refresh(): Promise<{ ok: boolean; revision: number; liveCheckedAt: string | null; error?: string }> {
+    // If the user already confirmed a panel cleaning run, manual refresh
+    // re-reads that run's derived artifacts instead of reverting to baseline.
+    const confirmed = await cleaning.refreshConfirmedLive()
+    if (confirmed) {
+      currentLive = { ...confirmed, checkedAt: now().toISOString() }
+      source = 'refresh'
+      liveRefreshError = null
+      bump()
+      broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+      return { ok: true, revision, liveCheckedAt: cached.floating.liveCheckedAt }
+    }
     const dir = options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null
     if (!dir && !options.projectRoot) {
       liveRefreshError = 'no audit dir configured'
@@ -391,6 +431,31 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     return { ok: true, revision }
   }
 
+  async function readJsonObject(req: IncomingMessage): Promise<Record<string, unknown>> {
+    const raw = await readBody(req)
+    let parsed: unknown
+    try {
+      parsed = raw.trim() ? JSON.parse(raw) : {}
+    } catch {
+      throw new CleaningError(400, 'INVALID_JSON', '请求体不是有效 JSON')
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new CleaningError(400, 'INVALID_JSON', '请求体必须是 JSON 对象')
+    }
+    return parsed as Record<string, unknown>
+  }
+
+  function announceCleaning(action: string, extra: Record<string, unknown> = {}): void {
+    cleaningRevision += 1
+    broadcast('cleaning', {
+      revision: cleaningRevision,
+      action,
+      running: cleaning.getState().running,
+      updatedAt: now().toISOString(),
+      ...extra,
+    })
+  }
+
   const server = createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -403,8 +468,8 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       if (method === 'OPTIONS') {
         res.writeHead(204, {
           'access-control-allow-origin': '*',
-          'access-control-allow-methods': 'GET, HEAD, OPTIONS',
-          'access-control-allow-headers': 'Range',
+          'access-control-allow-methods': 'GET, HEAD, POST, OPTIONS',
+          'access-control-allow-headers': 'Range, Content-Type',
           'access-control-max-age': '600',
         })
         res.end()
@@ -468,6 +533,67 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           auditDir: options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null,
           mediaAvailable: mediaList.length > 0,
           mediaCount: mediaList.length,
+          cleaningRevision,
+          cleaningAvailable: true,
+          cleaningDefaultsConfig: cleaning.getState().defaultsConfig,
+        })
+        return
+      }
+      if (method === 'GET' && path === '/api/cleaning/state') {
+        sendJson(res, 200, cleaning.getState())
+        return
+      }
+      if (method === 'POST' && path === '/api/cleaning/draft') {
+        const body = await readJsonObject(req)
+        const state = await cleaning.setDraft(body.rules ?? body, typeof body.clientId === 'string' ? body.clientId : null)
+        announceCleaning('draft', { clientId: state.draftClientId })
+        sendJson(res, 200, state)
+        return
+      }
+      if (method === 'POST' && path === '/api/cleaning/presets') {
+        const body = await readJsonObject(req)
+        const state = await cleaning.savePreset(
+          { name: body.name, rules: body.rules },
+          typeof body.clientId === 'string' ? body.clientId : null,
+        )
+        announceCleaning('preset-saved', { presetId: state.draftPresetId })
+        sendJson(res, 200, state)
+        return
+      }
+      if (method === 'POST' && path === '/api/cleaning/presets/select') {
+        const body = await readJsonObject(req)
+        const state = await cleaning.selectPreset(body.presetId, typeof body.clientId === 'string' ? body.clientId : null)
+        announceCleaning('preset-selected', { presetId: state.draftPresetId })
+        sendJson(res, 200, state)
+        return
+      }
+      if (method === 'POST' && path === '/api/cleaning/presets/delete') {
+        const body = await readJsonObject(req)
+        const state = await cleaning.deletePreset(body.presetId)
+        announceCleaning('preset-deleted')
+        sendJson(res, 200, state)
+        return
+      }
+      if (method === 'POST' && path === '/api/cleaning/confirm') {
+        const body = await readJsonObject(req)
+        const result = await cleaning.confirm({
+          rules: body.rules,
+          clientId: typeof body.clientId === 'string' ? body.clientId : null,
+          presetId: typeof body.presetId === 'string' ? body.presetId : null,
+        })
+        currentLive = result.live
+        source = 'refresh'
+        liveRefreshError = null
+        bump()
+        broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+        announceCleaning('confirmed', { runId: result.run.id, liveRevision: revision })
+        sendJson(res, 200, {
+          ok: true,
+          revision,
+          cleaningRevision,
+          liveCheckedAt: cached.floating.liveCheckedAt,
+          state: result.state,
+          run: result.run,
         })
         return
       }
@@ -495,8 +621,9 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           'content-type': 'text/event-stream; charset=utf-8',
           'cache-control': 'no-store',
           connection: 'keep-alive',
+          'access-control-allow-origin': '*',
         })
-        res.write(`event: hello\ndata: ${JSON.stringify({ revision, liveCheckedAt: cached.floating.liveCheckedAt, source })}\n\n`)
+        res.write(`event: hello\ndata: ${JSON.stringify({ revision, cleaningRevision, liveCheckedAt: cached.floating.liveCheckedAt, source })}\n\n`)
         sseClients.add(res)
         req.on('close', () => { sseClients.delete(res) })
         return
@@ -504,8 +631,13 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       sendJson(res, 404, { ok: false, error: 'not found' })
     })().catch((error: unknown) => {
       try {
-        if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(error instanceof Error ? error.message : error) })
-        else res.end()
+        if (!res.headersSent) {
+          if (error instanceof CleaningError) {
+            sendJson(res, error.status, { ok: false, code: error.code, error: error.message, state: cleaning.getState() })
+          } else {
+            sendJson(res, 500, { ok: false, error: String(error instanceof Error ? error.message : error) })
+          }
+        } else res.end()
       } catch { /* socket already gone */ }
     })
   })
@@ -540,6 +672,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     snapshot: () => cached,
     refresh,
     reload,
+    cleaning: () => cleaning,
     close: async () => {
       if (closed) return
       closed = true
@@ -565,10 +698,11 @@ interface CliArgs {
   assetsDir: string | null
   mediaDir: string | null
   mediaFile: string | null
+  pythonPath: string | null
 }
 
 export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
-  const out: CliArgs = { stateDir: null, auditDir: null, projectRoot: null, port: 0, seedFile: null, assetsDir: null, mediaDir: null, mediaFile: null }
+  const out: CliArgs = { stateDir: null, auditDir: null, projectRoot: null, port: 0, seedFile: null, assetsDir: null, mediaDir: null, mediaFile: null, pythonPath: null }
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]
     const next = (): string | null => (i + 1 < argv.length ? argv[i + 1] ?? null : null)
@@ -580,6 +714,7 @@ export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
     else if (flag === '--assets-dir') { out.assetsDir = next(); i += 1 }
     else if (flag === '--media-dir') { out.mediaDir = next(); i += 1 }
     else if (flag === '--media') { out.mediaFile = next(); i += 1 }
+    else if (flag === '--python') { out.pythonPath = next(); i += 1 }
   }
   return out
 }
@@ -600,6 +735,7 @@ export async function runFloatingServerMain(argv: readonly string[]): Promise<Fl
     mediaDir: parsed.mediaDir,
     mediaFile: parsed.mediaFile,
     port: parsed.port,
+    pythonPath: parsed.pythonPath,
   })
   process.stdout.write(`floating-server listening on ${handle.url}\n`)
   const shutdown = (): void => { void handle.close().then(() => process.exit(0)) }

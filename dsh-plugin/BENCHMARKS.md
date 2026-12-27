@@ -1,10 +1,19 @@
 # BENCHMARKS — dsh-scidata-plugin
 
-本文件记录 `dsh-scidata-plugin` 的真实评测，所有数字由仓库内脚本在本机执行生成，不对结果取整放大或手填。原始 JSON 与复现命令一并列出。当前版本 **0.3.14**，历史基线包括 `0.2.7` / `0.2.8` / `0.3.0` / `0.3.1` / `0.3.2` / `0.3.3` / `0.3.4` / `0.3.5` / `0.3.6` / `0.3.7` / `0.3.8` / `0.3.9` / `0.3.10` / `0.3.11` / `0.3.12` / `0.3.13`（原始数据保留在 `bench/`）。
+本文件记录 `dsh-scidata-plugin` 的真实评测，所有数字由仓库内脚本在本机执行生成，不对结果取整放大或手填。原始 JSON 与复现命令一并列出。当前版本 **0.3.15**，历史基线包括 `0.2.7` / `0.2.8` / `0.3.0` / `0.3.1` / `0.3.2` / `0.3.3` / `0.3.4` / `0.3.5` / `0.3.6` / `0.3.7` / `0.3.8` / `0.3.9` / `0.3.10` / `0.3.11` / `0.3.12` / `0.3.13` / `0.3.14`（原始数据保留在 `bench/`）。
 
-本机环境：Windows 11、Node.js `v22.23.2`、pnpm `11.28.5`、Python `3.12.14`、pandas `2.3.3`、numpy `2.3.5`、PyYAML `6.0.5`、DSH CLI `0.3.0-rc.5`（0.3.3–0.3.14 UAT）/ `0.3.0-rc.4`（≤0.3.2 历史基线）。
+本机环境：Windows 11、Node.js `v22.23.2`、pnpm `11.28.5`、Python `3.12.14`、pandas `2.3.3`、numpy `2.3.5`、PyYAML `6.0.5`、DSH CLI `0.3.0-rc.5`（0.3.3–0.3.15 UAT）/ `0.3.0-rc.4`（≤0.3.2 历史基线）。
 
-## 0. 0.3.14 真实对比（当前版本，2026-12-27）
+## 0. 0.3.15 真实对比（当前版本，2026-12-27）
+
+- **功能与版本**：用户要求从 0.3.14 升级并新增双面板同步清洗规则面板；npm `0.3.14` 已是 latest 不可重发，本轮实际版本顺延为 **0.3.15**。系统级悬浮窗左侧与 DSH 顶部「数据面板」内嵌面板左侧均新增同源规则面板（目标列、缺失填充策略/参数、异常值方法/参数、内置默认规则、保存/选择/删除预置、恢复默认、明确「确认并清洗」按钮），默认规则与 `configs/demo.yaml` + Python Core 1.0.4 `PipelineConfig` 默认值一致；draft/preset 只持久化不跑 Python，只有显式确认才运行真实 `clean` + `validate --baseline`，清洗前后核对输入/源配置 SHA-256 与字节，输出只写 `stateDir/cleaning-runs/<run-id>/` 派生文件与 `trace.json`，刷新两个面板并保留最近结果；普通对话未显式调用/面板未确认不清洗、不改原始文件；重启只恢复不重跑。
+- **真实 Python 核心冒烟（Python 1.0.4，DSH runtime + `.pydeps` 自动探测）**：默认规则 `rowsIn=30, rowsOut=30, filled=1, clipped=1`、质量门禁 overall PASS、原始输入/配置 SHA 不变；替代规则 `constant+percentile(5,95)` clipped=8、`ffill+zscore(3)` 与 `bfill+mad(3)` 均 exit 0、validation exit 0、input unchanged，历史记录 4 条。
+- **浮窗交互（同表面 0.3.14 → 0.3.15）**（`bench/interaction-0.3.15.json`，Chrome headless/CDP 7 轮中位、1200×800@1.5、真实 0.3.15 回环服务）：冷导航 → 12 卡 **47 → 43 ms**（新增规则面板加载状态，但本轮实测未回退）、DOM **1340 → 1416**（新增左侧清洗规则面板的 76 个真实控件节点；既有 12 卡 / 66 项详情 / 6 KPI / 图表结构 donut 1、treemap 4、line 2、bubble 1、cmp 6 均不变）、筛选 1.0 ms、固定 2.6 ms、搜索 0.4 ms（`#sd-search` 真实过滤命中 3 项）、排序 0.9 ms、主题 0.0 ms、离线基准折叠 1.4 ms、键盘 9.8 ms、恢复详情 4.3 ms（节点变化 0、关闭/恢复均 true）、`POST /api/refresh` 6.4 ms、0 错误。说明：DOM 增加 76 个节点是新增可交互规则面板的必要成本，既有功能节点与指标未回退；不将其包装为性能提升。
+- **加载 / 内存（同路径 A/B）**（`bench/results-load-0.3.15.json`，15 个新 Node 进程、交错 A/B、0.3.14 registry 包 vs 0.3.15 provisional 包同一 `node_modules`）：import **42.04 → 41.40 ms**、create **3.50 → 3.42 ms**、import 堆增量 **3,259,920 → 3,264,648 B**（+4.7 KB）、import RSS 增量 **6,103,040 → 6,062,080 B**（−40.9 KB）；导出数 74、工具数 4 不变。
+- **包体与依赖**（`bench/package-stats-0.3.15.json`，最终 tarball 统计）：精确字节见 JSON；运行时依赖仍仅 `yaml@2.9.1`，无新增依赖；tarball 主体仍为 7 段随包视频与 PNG 截图。
+- **验证与可复现**：TS **269/269**（9 文件，新增 `tests/cleaning.test.ts` 7 项；client/floating 扩展双面板同步、草稿防抖、保存预置、确认与结果渲染测试）、Python **96/96**、三套 `tsc --noEmit`、`node --check client.js`、`audit-0.3.15.json` 核对 **21** 个真实输入文件 SHA-256、`sync-dashboard --check` 通过；demo 输出不变（填充缺失 1、截断异常 1、样本数 30）；真实回环服务启动恢复只读、无自动清洗。
+
+## 0. 0.3.14 真实对比（历史版本，2026-12-27）
 
 - **只改插件市场展示页/卡片（简介与截图）**：简介精简为两三行，只保留核心定位（英文 `package.json` description + `locale/en.json`，中文 `locale/zh.json` + README 顶部），去掉历史版本细节堆叠；`screenshots.json` 从 17 张（超出 awesome-dsh-plugin `probe-screenshots.mjs` 1–8 张上限而被判定无效、回退 README 抽图）收敛为 6 张 0.3.13 已发布真实界面截图（dsh-market 客户端上限 6 张、卡片取前 3 张）：`screenshot-13-floating-window.png`、`screenshot-15-dashboard-video.png`、`screenshot-14-floating-light.png`、`screenshot-16-dashboard-video-light.png`、`screenshot-21-task-overlay.png`、`screenshot-20-inspector-reopened.png`；README 顶部在短简介后直接展示同一组 6 张截图。新增 `tests/market.test.ts` 3 项测试。其余功能代码、只读原则、Python 核心 1.0.4、旧入口/旧 tag/demo 输出均未改；运行时依赖仍仅 `yaml@2.9.1`。
 - **真实对比（0.3.13 → 0.3.14，无功能代码变更，严格同口径）**：`bench/interaction-0.3.14.json`（Chrome headless/CDP 7 轮中位、1200×800@1.5、真实 0.3.14 回环服务）：冷导航 → 12 卡 **60 → 47 ms**（浮窗 JS/CSS 未改，仅为同机本轮读数，不据此宣称提速）、**DOM 1340 不变**、12 卡 / 66 项 / 6 KPI / charts 不变（donut 1、treemap 4、line 2、bubble 1、cmp 6），筛选 0.9 ms、固定 2.5 ms、搜索 0.3 ms、排序 0.7 ms、主题 0.1 ms、离线基准折叠 1.4 ms、键盘 9.8 ms、恢复详情 4.5 ms（节点变化 0、关闭/恢复均 true）、`POST /api/refresh` 8.8 ms、0 错误。`bench/results-load-0.3.14.json`（15 个新 Node 进程、交错 A/B、0.3.13 registry 包 vs 0.3.14 provisional 包同一 `node_modules`）：import **43.01 → 43.11 ms**、create **3.60 → 3.64 ms**、import 堆增量 **3,261,720 → 3,271,256 B**（+9,536 B）、import RSS 增量 **6,447,104 → 6,299,648 B**（−147,456 B）；导出数 74、工具数 4 不变。

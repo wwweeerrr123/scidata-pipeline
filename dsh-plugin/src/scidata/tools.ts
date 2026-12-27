@@ -278,12 +278,16 @@ export const scidataFeature: PluginFeature<ScidataToolRuntimeOptions, ScidataCon
     if (typeof rawPythonPath !== 'string' || rawPythonPath.trim() === '') {
       throw new ScidataToolError('INVALID_CONFIG', 'pythonPath must be a non-empty string')
     }
+    const configuredPythonPath = (config.pythonPath ?? env.SCIDATA_PYTHON ?? '').trim()
     const projectRoot = config.projectRoot ?? env.SCIDATA_PROJECT_ROOT ?? process.cwd()
     const runner = options.runner ?? new PythonRunner({ defaultTimeoutMs: timeoutMs, maxOutputBytes })
     const cli = new SciDataCli({ runner, projectRoot, pythonPath: rawPythonPath.trim(), timeoutMs, env })
     return {
       tools: createScidataTools(cli),
-      commands: [createAuditCommand({ projectRoot, env }), createFloatingCommand({ projectRoot, env })],
+      commands: [
+        createAuditCommand({ projectRoot, env }),
+        createFloatingCommand({ projectRoot, env, pythonPath: configuredPythonPath || undefined }),
+      ],
       services: { runner, cli },
       disposers: [() => runner.dispose()],
     }
