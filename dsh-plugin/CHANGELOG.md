@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.19 — 2026-12-27
+
+- **修复 — 自动绑定最新产出不再回退 demo**：根因是 `discoverLatestWorkspaceData` 在会话工作区为 `scidata-pipeline` 父目录时跳过整个 `projectRoot` 子树（以及 `tmp`），漏掉真实最新产出 `scidata-pipeline\out\sim-cleanup-20261227\cleaned.csv`；且自动扫描接受任意 `.json` 会误绑 `package.json` 等清单。现只对仓库内 `examples`/`scidata-demo`/`tests`/`bench`/`fixtures`/`configs`/`src`/`scripts`/`docs` 等非产出目录跳过，保留 `out`/`outputs`/`exports`/`results` 等产出目录；自动扫描仅接受 `.csv/.jsonl/.ndjson/.parquet` 表格数据（手动绑定仍支持 `.json`），按 mtime 选最新非空产出，只有确实无产出才回退同源 `configs/demo.yaml` demo。新增只读 `rescanAutoSource()`，在 `GET /api/cleaning/state`、`POST /api/refresh`、同工作区重开及面板可见 4s 轮询时自动识别新增/更新/消失并只读刷新元数据与草稿；手动路径绑定/粘贴 CSV 覆盖优先且不被自动切换；确认清洗前先重扫，清洗当前自动绑定的最新文件而非旧 demo，原始文件 SHA-256 不变、`trace.source.kind=auto` 可追溯，不隐式清洗。
+- **验证**：TS **282/282**（9 文件；`cleaning.test.ts` +4）、Python **96/96**（未改）、三套 `tsc --noEmit`、`node --check client.js`、`audit --check` 21/21、`sync-dashboard --check`；真实隔离 DSH Web UAT `tmp/uat-0319/results-dsh.json`（errors 0）：内嵌纯视频几何/7 段视频/瞬时切换不变；DSH 悬浮窗 `v0.3.19` 自动绑定 `scidata-pipeline\out\sim-cleanup-20261227\cleaned.csv`（`source.kind=auto`、36 行、`value,cost_ms`、`history=0`、打开零清洗）→ UI 确认 `clean-20261227125039-80fec8`，输入 SHA-256 不变、`trace.source.kind=auto`；独立悬浮窗自动切换 UAT 验证打开后新增嵌套仓库 `out/` JSONL 4s 内自动切换并确认清洗新文件。真实对比 `bench/interaction-0.3.19.json`：冷导航 46→63 ms、DOM 1426 不变、12 卡/66 项/6 KPI/charts 不变、0 错误；`bench/results-load-0.3.19.json`：import 77.44→75.60 ms、create 4.67→4.82 ms、堆增量 3,314,048→3,291,008 B、RSS 6,144,000→6,217,728 B，导出 74/工具 4；`bench/package-stats-0.3.19.json`：46 文件、约 80.4 MB（本地 pack 实测，详见 JSON），无新增依赖（仍仅 `yaml@2.9.1`）。截图 `tmp/uat-0319/floating-dsh-auto-cleaned.png`、`floating-dsh-auto-cleaned-confirmed.png`、`embedded-video-only.png`、`embedded-video-after-switch.png`。Python 核心保持 1.0.4、只读原则/既有界面交互/旧入口/旧 tag/demo 输出不变。
+
 ## 0.3.18 — 2026-12-27
 
 - **职责拆分 — DSH 顶部内嵌「数据面板」纯视频**：移除 `EmbeddedCleaningPanel`、`.dsh-sd-cleaner` 样式与内嵌端全部 `/api/cleaning/*` 请求；shell `data-panel-mode="video-only"` 仅含 `.dsh-sd-dashboard-main → .dsh-sd-video-page`，视频满幅 1153×649、清晰完整、四边窄羽化、7 段播完随机瞬时切换（0s）、无按钮/规则面板挤占；0.3.7 任务面板叠加几何锁与 0.3.11/0.3.12/0.3.13 视频外观/播放逻辑不变；`STYLES_VERSION='0.3.18'`。

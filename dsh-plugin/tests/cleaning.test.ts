@@ -1,6 +1,6 @@
 // 0.3.15 — shared cleaning-rule model, confirm-gated CleaningManager and the
 // loopback API used by both the embedded data panel and the floating window.
-import { mkdtemp, readFile, rm, writeFile, mkdir, copyFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile, mkdir, copyFile, utimes } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -927,5 +927,256 @@ describe('0.3.18 — floating cleaning panel auto-binds newest workspace CSV/JSO
     expect(state.sourceHint).toContain('pyarrow')
     expect(state.sourceHint).toContain('原始文件只读未改动')
     await expect(manager.confirm({ rules: state.draft })).rejects.toMatchObject({ status: 409, code: 'SOURCE_UNREADABLE' })
+  })
+})
+
+describe('0.3.19 — auto-bind newest real workspace output even inside the nested scidata-pipeline checkout', () => {
+  async function makeNestedRepo(): Promise<{ root: string; profile: string; repo: string }> {
+    const root = await tempDir('scidata-ws-repo-auto-')
+    const repo = join(root, 'scidata-pipeline')
+    await mkdir(join(repo, 'configs'), { recursive: true })
+    await mkdir(join(repo, 'examples'), { recursive: true })
+    const profile = join(root, 'profile')
+    await mkdir(profile, { recursive: true })
+    await copyFile(join(PROJECT_ROOT, 'configs', 'demo.yaml'), join(repo, 'configs', 'demo.yaml'))
+    await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(repo, 'examples', 'sample_raw.csv'))
+    return { root, profile, repo }
+  }
+
+  it('finds the newest out/ output inside the checkout, ignores bundled demo/fixtures, and switches when new data arrives', async () => {
+    const { root, profile, repo } = await makeNestedRepo()
+    const stateDir = await tempDir('scidata-clean-0319-')
+    const outDir = join(repo, 'out', 'sim-cleanup-20261227')
+    await mkdir(outDir, { recursive: true })
+    const raw = join(outDir, 'raw.csv')
+    const cleaned = join(outDir, 'cleaned.csv')
+    await writeFile(raw, 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\n', 'utf8')
+    await writeFile(cleaned, 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,20,120\n', 'utf8')
+    // Bundled demo/fixture files are deliberately NEWER, yet must never win over out/.
+    const future = new Date(Date.now() + 60_000)
+    const demoDir = join(repo, 'scidata-demo')
+    await mkdir(demoDir, { recursive: true })
+    const demoCsv = join(demoDir, 'sample_raw.csv')
+    await writeFile(demoCsv, 'value,cost_ms\n999,999\n', 'utf8')
+    await utimes(demoCsv, future, future)
+    const testCsv = join(repo, 'tests', 'fixture.csv')
+    await mkdir(join(repo, 'tests'), { recursive: true })
+    await writeFile(testCsv, 'value,cost_ms\n888,888\n', 'utf8')
+    await utimes(testCsv, future, future)
+    const benchCsv = join(repo, 'bench', 'quality', 'fixture.csv')
+    await mkdir(join(repo, 'bench', 'quality'), { recursive: true })
+    await writeFile(benchCsv, 'value,cost_ms\n777,777\n', 'utf8')
+    await utimes(benchCsv, future, future)
+    const exampleCsv = join(repo, 'examples', 'sample_raw.csv')
+    await utimes(exampleCsv, future, future)
+    // Repo manifests/package.json are often newer after builds; never treat them as tabular data.
+    const manifestJson = join(repo, 'package.json')
+    await writeFile(manifestJson, '{"name":"scidata-pipeline","version":"1.0.0"}\n', 'utf8')
+    await utimes(manifestJson, new Date(Date.now() + 30_000), new Date(Date.now() + 30_000))
+    const past = new Date(Date.now() - 60_000)
+    await utimes(raw, past, past)
+    const newest = new Date(Date.now() + 5_000)
+    await utimes(cleaned, newest, newest)
+
+    const mock = makeMockRunner()
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.19',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    await manager.init()
+    const initial = manager.getState()
+    expect(initial.projectRoot).toBe(repo)
+    expect(initial.source).toMatchObject({ kind: 'auto', bound: true, auto: true, format: 'csv' })
+    expect(initial.input.path).toBe(cleaned)
+    expect(initial.input.name).toBe('cleaned.csv')
+    expect(initial.rowCount).toBe(2)
+    expect(initial.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(initial.sourceHint).toContain('自动绑定当前工作区/会话最新产出')
+    expect(mock.calls).toHaveLength(0)
+
+    // A newer output inside the nested repo checkout is picked up by rescan (no Python).
+    const nextDir = join(repo, 'out', 'sim-cleanup-2')
+    await mkdir(nextDir, { recursive: true })
+    const nextCsv = join(nextDir, 'next.csv')
+    await writeFile(nextCsv, 'sim_id,step,amount,latency\nS1,1,10,100\nS2,2,,120\nS3,3,30,130\n', 'utf8')
+    const later = new Date(Date.now() + 10_000)
+    await utimes(nextCsv, later, later)
+    expect(await manager.rescanAutoSource()).toBe(true)
+    const switched = manager.getState()
+    expect(switched.source).toMatchObject({ kind: 'auto', auto: true })
+    expect(switched.input.path).toBe(nextCsv)
+    expect(switched.availableColumns).toEqual(['amount', 'latency'])
+    expect(switched.rowCount).toBe(3)
+    expect(switched.draft.valueColumns).toEqual(['amount'])
+    expect(switched.draft.costColumn).toBe('latency')
+    expect(mock.calls).toHaveLength(0)
+    // Unchanged metadata is a fast no-op.
+    expect(await manager.rescanAutoSource()).toBe(false)
+
+    // In-place update (newer mtime + new columns) reloads read-only metadata again.
+    await writeFile(nextCsv, 'id,score,latency_ms\nA,1,11\nB,,12\n', 'utf8')
+    const evenLater = new Date(Date.now() + 20_000)
+    await utimes(nextCsv, evenLater, evenLater)
+    expect(await manager.rescanAutoSource()).toBe(true)
+    const updated = manager.getState()
+    expect(updated.input.path).toBe(nextCsv)
+    expect(updated.columns).toEqual(['id', 'score', 'latency_ms'])
+    expect(updated.availableColumns).toEqual(['score', 'latency_ms'])
+    expect(updated.draft.valueColumns).toEqual(['score'])
+    expect(updated.draft.costColumn).toBe('latency_ms')
+
+    // Manual override wins over auto discovery and is not changed by rescans.
+    const bound = await manager.bindSource({ kind: 'path', path: 'scidata-pipeline/out/sim-cleanup-20261227/cleaned.csv' })
+    expect(bound.source).toMatchObject({ kind: 'file', bound: true, auto: false })
+    const manualNewer = join(root, 'manual-newer.csv')
+    await writeFile(manualNewer, 'value,cost_ms\n1,2\n', 'utf8')
+    const future2 = new Date(Date.now() + 30_000)
+    await utimes(manualNewer, future2, future2)
+    expect(await manager.rescanAutoSource()).toBe(false)
+    expect(manager.getState().input.path).toBe(cleaned)
+
+    // Reset to default returns to the newest auto output; confirm cleans that file, not demo.
+    const reset = await manager.bindSource({ kind: 'default' })
+    expect(reset.source).toMatchObject({ kind: 'auto', auto: true })
+    expect(reset.input.path).toBe(manualNewer)
+    const beforeBytes = await readFile(manualNewer, 'utf8')
+    const confirmed = await manager.confirm({ rules: reset.draft })
+    expect(confirmed.run.input.path).toBe(manualNewer)
+    expect(confirmed.run.input.unchanged).toBe(true)
+    expect(mock.calls.filter((call) => call.args[2] === 'clean')).toHaveLength(1)
+    const trace = JSON.parse(await readFile(confirmed.run.artifacts.trace, 'utf8')) as Record<string, any>
+    expect(trace.source.kind).toBe('auto')
+    expect(trace.input.path).toBe(manualNewer)
+    expect(trace.input.unchanged).toBe(true)
+    expect(await readFile(manualNewer, 'utf8')).toBe(beforeBytes)
+  })
+
+  it('confirm re-scans even if a newer output appears just before clicking confirm, using rules for the new columns', async () => {
+    const { root, profile, repo } = await makeNestedRepo()
+    const stateDir = await tempDir('scidata-clean-0319-confirm-')
+    const outDir = join(repo, 'out', 'run')
+    await mkdir(outDir, { recursive: true })
+    const first = join(outDir, 'first.csv')
+    await writeFile(first, 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\n', 'utf8')
+    const mock = makeMockRunner()
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.19',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    await manager.init()
+    const oldDraft = manager.getState().draft
+    expect(manager.getState().input.path).toBe(first)
+
+    const latest = join(outDir, 'latest.csv')
+    await writeFile(latest, 'sim_id,step,amount,latency\nS1,1,10,100\nS2,2,,120\nS3,3,30,130\n', 'utf8')
+    const future = new Date(Date.now() + 10_000)
+    await utimes(latest, future, future)
+    // UI still posts rules for the previous columns; confirm must clean the new latest file.
+    const confirmed = await manager.confirm({ rules: oldDraft })
+    expect(confirmed.run.input.path).toBe(latest)
+    expect(confirmed.run.input.name).toBe('latest.csv')
+    expect(confirmed.run.input.unchanged).toBe(true)
+    expect(confirmed.state.source).toMatchObject({ kind: 'auto', auto: true })
+    expect(confirmed.state.draft.valueColumns).toEqual(['amount'])
+    expect(confirmed.run.rules.valueColumns).toEqual(['amount'])
+    const trace = JSON.parse(await readFile(confirmed.run.artifacts.trace, 'utf8')) as Record<string, any>
+    expect(trace.source.kind).toBe('auto')
+    expect(trace.input.path).toBe(latest)
+    expect(trace.input.name).toBe('latest.csv')
+  })
+
+  it('falls back to the same-source demo only when no produced output exists outside excluded bundled fixtures', async () => {
+    const { root, profile, repo } = await makeNestedRepo()
+    const stateDir = await tempDir('scidata-clean-0319-fallback-')
+    await mkdir(join(repo, 'scidata-demo'), { recursive: true })
+    await writeFile(join(repo, 'scidata-demo', 'sample_raw.csv'), 'value,cost_ms\n1,2\n', 'utf8')
+    await mkdir(join(repo, 'tests'), { recursive: true })
+    await writeFile(join(repo, 'tests', 'raw.csv'), 'value,cost_ms\n1,2\n', 'utf8')
+    await mkdir(join(repo, 'bench'), { recursive: true })
+    await writeFile(join(repo, 'bench', 'raw.csv'), 'value,cost_ms\n1,2\n', 'utf8')
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.19',
+      pythonPath: 'mock-python',
+      runPython: async () => { throw new Error('must not run Python on init') },
+    })
+    await manager.init()
+    const state = manager.getState()
+    expect(state.source).toMatchObject({ kind: 'default', bound: false, auto: false })
+    expect(state.input.path).toBe(join(repo, 'examples', 'sample_raw.csv'))
+    expect(state.rowCount).toBe(30)
+    expect(state.availableColumns).toEqual(['value', 'cost_ms'])
+  })
+
+  it('GET /api/cleaning/state and POST /api/refresh pick up new repo-out outputs without running cleaning', async () => {
+    const { root, profile, repo } = await makeNestedRepo()
+    const stateDir = await tempDir('scidata-clean-0319-api-')
+    const outDir = join(repo, 'out')
+    await mkdir(outDir, { recursive: true })
+    const first = join(outDir, 'first.csv')
+    await writeFile(first, 'value,cost_ms\n1,10\n2,20\n', 'utf8')
+    const mock = makeMockRunner()
+    const runner: PythonRunnerImpl = async (command) => {
+      if (command.args[0] === '-c') {
+        mock.calls.push({ python: command.python, args: [...command.args] })
+        return {
+          exitCode: 0,
+          stderr: '',
+          stdout: `${JSON.stringify({ columns: ['sim_id', 'value', 'cost_ms'], numericColumns: ['value', 'cost_ms'], rowCount: 5 })}\n`,
+        }
+      }
+      return mock.runner(command)
+    }
+    const server = await createFloatingServer({
+      stateDir,
+      auditDir: QUALITY_DIR,
+      projectRoot: profile,
+      workspaceDir: root,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.19',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    try {
+      const initial = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      expect(initial.source).toMatchObject({ kind: 'auto', auto: true })
+      expect(initial.input.path).toBe(first)
+      const second = join(outDir, 'second.jsonl')
+      await writeFile(second, '{"id":"A","score":1,"latency":11}\n{"id":"B","score":2,"latency":12}\n', 'utf8')
+      const future = new Date(Date.now() + 10_000)
+      await utimes(second, future, future)
+      const rescanned = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      expect(rescanned.source).toMatchObject({ kind: 'auto', auto: true, format: 'jsonl' })
+      expect(rescanned.input.path).toBe(second)
+      expect(rescanned.availableColumns).toEqual(['score', 'latency'])
+      expect(mock.calls).toHaveLength(0)
+
+      const third = join(outDir, 'third.parquet')
+      await writeFile(third, 'PAR1-placeholder', 'utf8')
+      const future2 = new Date(Date.now() + 20_000)
+      await utimes(third, future2, future2)
+      const refreshRes = await fetch(`${server.url}api/refresh`, { method: 'POST' })
+      expect(refreshRes.status).toBe(200)
+      const afterRefresh = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      expect(afterRefresh.input.path).toBe(third)
+      // Mock python only inspected parquet metadata via `-c`; no clean/validate ran.
+      expect(mock.calls.every((call) => call.args[0] === '-c')).toBe(true)
+    } finally {
+      await server.close()
+    }
   })
 })

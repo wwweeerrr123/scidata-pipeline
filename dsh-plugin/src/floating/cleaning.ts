@@ -211,6 +211,10 @@ interface DatasetInfo {
 
 const MAX_PASTED_CSV_BYTES = 5 * 1024 * 1024
 const SUPPORTED_DATA_SUFFIXES = new Set(['.csv', '.jsonl', '.ndjson', '.json', '.parquet'])
+// Auto-discovery only considers tabular data formats (never arbitrary .json
+// manifests such as package.json / tsconfig.json / summaries); manual path
+// binding still accepts .json as before.
+const AUTO_DATA_SUFFIXES = new Set(['.csv', '.jsonl', '.ndjson', '.parquet'])
 // Workspace auto-discovery skips dependency/VCS/build/scratch folders and the
 // plugin's own derived state; user-facing output dirs (output/outputs/exports/
 // results/out) are deliberately NOT skipped.
@@ -220,11 +224,13 @@ const AUTO_SKIP_DIRS = new Set([
   'node_modules', 'dist', 'build', 'coverage', '.next', '.cache', 'wheels', 'worktrees',
   'tmp', 'temp', 'publish', 'screenshots',
 ])
-// When the session cwd IS the scidata-pipeline checkout, these folders only
-// hold bundled fixtures/examples/source code, not conversation-produced data.
+// Inside the scidata-pipeline checkout (also when the session workspace is its
+// parent folder), skip bundled fixtures/examples/source dirs but keep walking
+// output dirs such as out/outputs/exports/results where sessions write new data.
 const REPO_SKIP_DIRS = new Set([
-  'examples', 'tests', 'test', 'bench', 'fixtures', 'configs', 'src', 'scripts', 'docs',
-  '.github', 'locale', 'floating', 'lib', 'assets', 'scidata-pipeline',
+  'examples', 'scidata-demo', 'tests', 'test', '__tests__', 'bench', 'benchmarks',
+  'fixtures', 'testdata', 'test-data', 'configs', 'src', 'scripts', 'docs',
+  '.github', 'locale', 'floating', 'lib', 'assets',
 ])
 const PARQUET_INSPECT_SCRIPT = [
   'import json, sys',
@@ -297,12 +303,11 @@ function isWithinDir(candidate: string, parent: string): boolean {
  * (CSV / JSONL / NDJSON / JSON / Parquet). Metadata-only (stat) read; the
  * chosen file is inspected read-only by `readDatasetInfo`, never modified.
  */
-async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: string, stateDir: string): Promise<{ path: string; mtimeMs: number } | null> {
+async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: string, stateDir: string): Promise<{ path: string; mtimeMs: number; size: number } | null> {
   const root = resolve(workspaceDir)
   const rootInfo = await stat(root).catch(() => null)
   if (!rootInfo?.isDirectory()) return null
-  const skipSubtree = projectRoot !== root && isWithinDir(projectRoot, root)
-  const candidates: Array<{ path: string; mtimeMs: number }> = []
+  const candidates: Array<{ path: string; mtimeMs: number; size: number }> = []
   let visitedDirs = 0
   let visitedEntries = 0
   const MAX_DEPTH = 6
@@ -315,12 +320,14 @@ async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: st
     try { entries = await readdir(dir, { withFileTypes: true }) } catch { return }
     for (const entry of entries) {
       if (visitedEntries >= MAX_ENTRIES) return
+      visitedEntries += 1
       const full = join(dir, entry.name)
       if (entry.isDirectory()) {
-        if (entry.name.startsWith('.') || AUTO_SKIP_DIRS.has(entry.name)) continue
-        if (REPO_SKIP_DIRS.has(entry.name) && (root === projectRoot || isWithinDir(projectRoot, root))) continue
+        if (entry.name.startsWith('.') || AUTO_SKIP_DIRS.has(entry.name.toLowerCase())) continue
+        // Skip bundled fixtures/examples only inside the scidata-pipeline checkout;
+        // its out/outputs/exports/results dirs remain discoverable.
+        if (isWithinDir(full, projectRoot) && REPO_SKIP_DIRS.has(entry.name.toLowerCase())) continue
         if (isWithinDir(full, stateDir)) continue
-        if (skipSubtree && isWithinDir(full, projectRoot)) continue
         await walk(full, depth + 1)
         continue
       }
@@ -328,13 +335,12 @@ async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: st
       if (entry.name.startsWith('.')) continue
       const lower = entry.name.toLowerCase()
       const dot = lower.lastIndexOf('.')
-      if (dot < 0 || !SUPPORTED_DATA_SUFFIXES.has(lower.slice(dot))) continue
+      if (dot < 0 || !AUTO_DATA_SUFFIXES.has(lower.slice(dot))) continue
       if (stateDir && isWithinDir(full, stateDir)) continue
-      visitedEntries += 1
       let info
       try { info = await stat(full) } catch { continue }
       if (!info.isFile() || info.size <= 0) continue
-      candidates.push({ path: resolve(full), mtimeMs: info.mtimeMs })
+      candidates.push({ path: resolve(full), mtimeMs: info.mtimeMs, size: Number(info.size) })
     }
   }
   await walk(root, 0)
@@ -583,6 +589,8 @@ export class CleaningManager {
   private defaultsConfigPath: string
   private sourceOverride: SourceOverride | null = null
   private autoSource: SourceOverride | null = null
+  private autoStamp: string | null = null
+  private autoRescanInFlight: Promise<boolean> | null = null
   private baseConfigFound = false
 
   private defaults: CleaningRules = DEFAULT_CLEANING_RULES
@@ -643,11 +651,46 @@ export class CleaningManager {
   }
 
   /** Re-scan the current workspace/session for its newest produced data file (metadata-only). */
-  private async refreshAutoSource(): Promise<void> {
-    this.autoSource = null
-    if (this.sourceOverride || !this.workspaceDir) return
+  private async refreshAutoSource(): Promise<boolean> {
+    if (this.sourceOverride || !this.workspaceDir) {
+      const had = this.autoSource !== null || this.autoStamp !== null
+      this.autoSource = null
+      this.autoStamp = null
+      return had
+    }
     const found = await discoverLatestWorkspaceData(this.workspaceDir, this.projectRoot, this.stateDir)
-    if (found) this.autoSource = { kind: 'file', path: found.path, name: basename(found.path) }
+    if (!found) {
+      const had = this.autoSource !== null || this.autoStamp !== null
+      this.autoSource = null
+      this.autoStamp = null
+      return had
+    }
+    const nextStamp = `${found.path}|${found.mtimeMs}|${found.size}`
+    const changed = this.autoSource?.path !== found.path || this.autoStamp !== nextStamp
+    this.autoSource = { kind: 'file', path: found.path, name: basename(found.path) }
+    this.autoStamp = nextStamp
+    return changed
+  }
+
+  /**
+   * 0.3.19: re-discover the newest workspace/session output and reload the
+   * read-only dataset metadata when the auto-bound file appeared, was updated
+   * or disappeared. No-op while a manual path/pasted-CSV override is active.
+   * Never runs cleaning.
+   */
+  async rescanAutoSource(): Promise<boolean> {
+    if (this.sourceOverride || !this.workspaceDir) return false
+    if (this.autoRescanInFlight) return this.autoRescanInFlight
+    this.autoRescanInFlight = (async () => {
+      const changed = await this.refreshAutoSource()
+      if (!changed) return false
+      await this.loadSources(false)
+      this.normalizeDraftForDataset()
+      this.lastError = null
+      await this.persist()
+      return true
+    })().finally(() => { this.autoRescanInFlight = null })
+    return this.autoRescanInFlight
   }
 
   /** Re-resolve the repository/workspace when the host opens a session from another folder. */
@@ -663,17 +706,14 @@ export class CleaningManager {
     if (nextRoot === this.projectRoot && nextWorkspace === this.workspaceDir) {
       // Same workspace/session reopen: re-scan for the newest produced output
       // unless the user explicitly bound a file/pasted CSV override.
-      if (!this.sourceOverride && this.workspaceDir) {
-        await this.refreshAutoSource()
-        await this.loadSources(false)
-        this.normalizeDraftForDataset()
-        await this.persist()
-      }
+      await this.rescanAutoSource()
       return this.getState()
     }
     this.workspaceDir = nextWorkspace
     this.projectRoot = nextRoot
     this.defaultsConfigPath = join(this.projectRoot, 'configs', 'demo.yaml')
+    this.autoSource = null
+    this.autoStamp = null
     await this.refreshAutoSource()
     await this.loadSources(false)
     this.normalizeDraftForDataset()
@@ -1444,13 +1484,20 @@ export class CleaningManager {
     presetId?: string | null
   }): Promise<{ state: CleaningStatePayload; live: JsonObject; run: CleaningRunRecord }> {
     if (this.running) throw new CleaningError(409, 'CLEANING_RUNNING', '已有清洗正在执行，请稍候')
-    this.ensureDatasetReady()
-    const parsed = parseCleaningRules(input.rules ?? this.draft, { availableColumns: this.availableColumns() })
-    if (!parsed.ok || !parsed.rules) throw new CleaningError(400, 'INVALID_CLEANING_RULES', parsed.error ?? '清洗规则无效')
-    const rules = parsed.rules
+    // 0.3.19: never clean a stale demo/previous source when a newer workspace
+    // output appeared while the panel was open. Manual overrides stay untouched.
+    const autoChanged = !this.sourceOverride && this.workspaceDir ? await this.rescanAutoSource() : false
     // A config save may have updated demo.yaml/input; re-read right before the explicit run.
     await this.loadSources(false)
     this.ensureDatasetReady()
+    let parsed = parseCleaningRules(input.rules ?? this.draft, { availableColumns: this.availableColumns() })
+    if ((!parsed.ok || !parsed.rules) && autoChanged && input.rules !== undefined) {
+      // The panel UI may have sent rules for the just-replaced dataset; use the
+      // normalized draft for the newly auto-bound latest file.
+      parsed = parseCleaningRules(this.draft, { availableColumns: this.availableColumns() })
+    }
+    if (!parsed.ok || !parsed.rules) throw new CleaningError(400, 'INVALID_CLEANING_RULES', parsed.error ?? '清洗规则无效')
+    const rules = parsed.rules
     this.draft = rules
     this.draftClientId = typeof input.clientId === 'string' && input.clientId ? input.clientId.slice(0, 80) : this.draftClientId
     const presetId = typeof input.presetId === 'string'
