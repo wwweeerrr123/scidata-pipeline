@@ -15,7 +15,7 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { buildAuditFromArtifacts, type JsonObject } from '../scidata/audit.ts'
@@ -98,14 +98,18 @@ export interface CleaningRunRecord {
 }
 
 export interface CleaningSourceInfo {
-  /** `default` = configs/demo.yaml + its input; `file` = user-bound CSV path; `pasted` = derived copy of pasted CSV. */
-  readonly kind: 'default' | 'file' | 'pasted'
+  /** `default` = configs/demo.yaml + its input; `auto` = newest workspace/session CSV/JSONL/Parquet output; `file` = user-bound path; `pasted` = derived copy of pasted CSV. */
+  readonly kind: 'default' | 'auto' | 'file' | 'pasted'
   readonly label: string
   readonly path: string
   readonly exists: boolean
   readonly bytes: number
   readonly sha256: string | null
   readonly bound: boolean
+  /** True when the source was auto-discovered from the current workspace/session. */
+  readonly auto: boolean
+  /** Data format detected from the path suffix: csv / jsonl / json / parquet / unknown. */
+  readonly format: string
 }
 
 export interface CleaningStatePayload {
@@ -124,6 +128,8 @@ export interface CleaningStatePayload {
   readonly numericColumns: string[]
   readonly idColumns: string[]
   readonly rowCount: number
+  readonly format: string
+  readonly readError: string | null
   readonly input: { readonly path: string; readonly name: string; readonly exists: boolean; readonly bytes: number; readonly sha256: string | null }
   readonly source: CleaningSourceInfo
   /** Actionable explanation when data/columns are unavailable (never a bare "data unavailable"). */
@@ -190,16 +196,152 @@ interface BaseConfigInfo {
   readonly inputPath: string
 }
 
+type DatasetFormat = 'csv' | 'jsonl' | 'json' | 'parquet' | 'unknown'
+
 interface DatasetInfo {
   readonly columns: string[]
   readonly numericColumns: string[]
   readonly availableColumns: string[]
   readonly idColumns: string[]
   readonly rowCount: number
+  readonly format: DatasetFormat
+  readonly readError: string | null
   readonly input: { path: string; name: string; exists: boolean; bytes: number; sha256: string | null }
 }
 
 const MAX_PASTED_CSV_BYTES = 5 * 1024 * 1024
+const SUPPORTED_DATA_SUFFIXES = new Set(['.csv', '.jsonl', '.ndjson', '.json', '.parquet'])
+// Workspace auto-discovery skips dependency/VCS/build/scratch folders and the
+// plugin's own derived state; user-facing output dirs (output/outputs/exports/
+// results/out) are deliberately NOT skipped.
+const AUTO_SKIP_DIRS = new Set([
+  '.git', '.hg', '.svn', '.dsh', '.venv', 'venv', 'env', '.pydeps', '.pnpm-store',
+  '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', 'site-packages',
+  'node_modules', 'dist', 'build', 'coverage', '.next', '.cache', 'wheels', 'worktrees',
+  'tmp', 'temp', 'publish', 'screenshots',
+])
+// When the session cwd IS the scidata-pipeline checkout, these folders only
+// hold bundled fixtures/examples/source code, not conversation-produced data.
+const REPO_SKIP_DIRS = new Set([
+  'examples', 'tests', 'test', 'bench', 'fixtures', 'configs', 'src', 'scripts', 'docs',
+  '.github', 'locale', 'floating', 'lib', 'assets', 'scidata-pipeline',
+])
+const PARQUET_INSPECT_SCRIPT = [
+  'import json, sys',
+  'from pathlib import Path',
+  'p = Path(sys.argv[1])',
+  'try:',
+  '    import pyarrow as pa',
+  '    import pyarrow.parquet as pq',
+  'except Exception as exc:',
+  "    raise SystemExit(\"读取 Parquet 需要额外依赖 pyarrow（pip install 'scidata-pipeline[parquet]'）：\" + str(exc))",
+  'pf = pq.ParquetFile(str(p))',
+  'schema = pf.schema_arrow',
+  'cols = [str(f.name) for f in schema]',
+  'numeric = []',
+  'for f in schema:',
+  '    t = f.type',
+  '    if pa.types.is_integer(t) or pa.types.is_floating(t) or pa.types.is_decimal(t):',
+  '        numeric.append(str(f.name))',
+  'if not numeric:',
+  '    try:',
+  '        import pandas as pd',
+  '        sample = next(pf.iter_batches(batch_size=200), None)',
+  '        if sample is not None:',
+  '            df = sample.to_pandas()',
+  '            for c in df.columns:',
+  '                s = df[c].dropna()',
+  '                if len(s) == 0 or pd.api.types.is_bool_dtype(s):',
+  '                    continue',
+  '                try:',
+  '                    conv = pd.to_numeric(s, errors="coerce")',
+  '                    if int(conv.notna().sum()) == len(s) and len(s) > 0:',
+  '                        numeric.append(str(c))',
+  '                except Exception:',
+  '                    pass',
+  '    except Exception:',
+  '        pass',
+  'print(json.dumps({"columns": cols, "numericColumns": numeric, "rowCount": int(pf.metadata.num_rows)}, ensure_ascii=False))',
+].join('\n')
+
+function detectDataFormat(inputPath: string): DatasetFormat {
+  const lower = inputPath.toLowerCase()
+  if (lower.endsWith('.csv')) return 'csv'
+  if (lower.endsWith('.jsonl') || lower.endsWith('.ndjson')) return 'jsonl'
+  if (lower.endsWith('.json')) return 'json'
+  if (lower.endsWith('.parquet')) return 'parquet'
+  return 'unknown'
+}
+
+function formatLabel(format: DatasetFormat): string {
+  if (format === 'csv') return 'CSV'
+  if (format === 'jsonl') return 'JSONL'
+  if (format === 'json') return 'JSON'
+  if (format === 'parquet') return 'Parquet'
+  return '数据文件'
+}
+
+function isWithinDir(candidate: string, parent: string): boolean {
+  const c = resolve(candidate)
+  const p = resolve(parent)
+  if (process.platform === 'win32') {
+    const cl = c.toLowerCase()
+    const pl = p.toLowerCase()
+    return cl === pl || cl.startsWith(pl.endsWith('\\') ? pl : `${pl}\\`)
+  }
+  return c === p || c.startsWith(p.endsWith('/') ? p : `${p}/`)
+}
+
+/**
+ * 0.3.18: locate the newest conversation/workspace-produced tabular data file
+ * (CSV / JSONL / NDJSON / JSON / Parquet). Metadata-only (stat) read; the
+ * chosen file is inspected read-only by `readDatasetInfo`, never modified.
+ */
+async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: string, stateDir: string): Promise<{ path: string; mtimeMs: number } | null> {
+  const root = resolve(workspaceDir)
+  const rootInfo = await stat(root).catch(() => null)
+  if (!rootInfo?.isDirectory()) return null
+  const skipSubtree = projectRoot !== root && isWithinDir(projectRoot, root)
+  const candidates: Array<{ path: string; mtimeMs: number }> = []
+  let visitedDirs = 0
+  let visitedEntries = 0
+  const MAX_DEPTH = 6
+  const MAX_DIRS = 900
+  const MAX_ENTRIES = 6000
+  async function walk(dir: string, depth: number): Promise<void> {
+    if (depth > MAX_DEPTH || visitedDirs >= MAX_DIRS || visitedEntries >= MAX_ENTRIES) return
+    visitedDirs += 1
+    let entries
+    try { entries = await readdir(dir, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (visitedEntries >= MAX_ENTRIES) return
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith('.') || AUTO_SKIP_DIRS.has(entry.name)) continue
+        if (REPO_SKIP_DIRS.has(entry.name) && (root === projectRoot || isWithinDir(projectRoot, root))) continue
+        if (isWithinDir(full, stateDir)) continue
+        if (skipSubtree && isWithinDir(full, projectRoot)) continue
+        await walk(full, depth + 1)
+        continue
+      }
+      if (!entry.isFile()) continue
+      if (entry.name.startsWith('.')) continue
+      const lower = entry.name.toLowerCase()
+      const dot = lower.lastIndexOf('.')
+      if (dot < 0 || !SUPPORTED_DATA_SUFFIXES.has(lower.slice(dot))) continue
+      if (stateDir && isWithinDir(full, stateDir)) continue
+      visitedEntries += 1
+      let info
+      try { info = await stat(full) } catch { continue }
+      if (!info.isFile() || info.size <= 0) continue
+      candidates.push({ path: resolve(full), mtimeMs: info.mtimeMs })
+    }
+  }
+  await walk(root, 0)
+  if (candidates.length === 0) return null
+  candidates.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.path.localeCompare(b.path))
+  return candidates[0]
+}
 
 const MAX_HISTORY = 20
 const MAX_PYTHON_OUTPUT = 16 * 1024
@@ -358,6 +500,71 @@ function availableRulesMatch(rules: CleaningRules, draft: CleaningRules, availab
   return rules.valueColumns.every((col) => availableColumns.includes(col))
 }
 
+
+function numericCellKind(value: unknown): 'missing' | 'numeric' | 'text' {
+  if (value === null || value === undefined) return 'missing'
+  if (typeof value === 'number') return Number.isFinite(value) ? 'numeric' : 'text'
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (trimmed === '') return 'missing'
+    return numericLike(trimmed) ? 'numeric' : 'text'
+  }
+  return 'text'
+}
+
+function inferJsonNumericColumns(columns: readonly string[], sample: readonly Record<string, unknown>[]): string[] {
+  return columns.filter((col) => {
+    let seen = false
+    for (const row of sample) {
+      const kind = numericCellKind(row[col])
+      if (kind === 'missing') continue
+      seen = true
+      if (kind !== 'numeric') return false
+    }
+    return seen
+  })
+}
+
+/** Read-only TS inspection of JSONL/NDJSON/JSON tabular records (no Python, no writes). */
+function inspectJsonTable(text: string, format: 'jsonl' | 'json'): { columns: string[]; numericColumns: string[]; rowCount: number } {
+  const records: Record<string, unknown>[] = []
+  let rowCount = 0
+  if (format === 'jsonl') {
+    const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index].trim()
+      if (!line) continue
+      let parsed: unknown
+      try { parsed = JSON.parse(line) } catch { throw new Error(`JSONL 第 ${index + 1} 行不是有效 JSON`) }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        throw new Error(`JSONL 第 ${index + 1} 行不是 JSON 对象记录`)
+      }
+      rowCount += 1
+      if (records.length < 200) records.push(parsed as Record<string, unknown>)
+    }
+    if (rowCount === 0) throw new Error('JSONL 文件为空')
+  } else {
+    let parsed: unknown
+    try { parsed = JSON.parse(text.replace(/^\uFEFF/, '')) } catch { throw new Error('JSON 文件不是有效 JSON') }
+    let items: unknown
+    if (Array.isArray(parsed)) items = parsed
+    else if (typeof parsed === 'object' && parsed !== null && Array.isArray((parsed as { records?: unknown }).records)) items = (parsed as { records: unknown[] }).records
+    else if (typeof parsed === 'object' && parsed !== null) items = [parsed]
+    else throw new Error('JSON 文件需要记录数组或 {"records": [...]}')
+    for (const item of items as unknown[]) {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
+      rowCount += 1
+      if (records.length < 200) records.push(item as Record<string, unknown>)
+    }
+    if (rowCount === 0) throw new Error('JSON 文件中没有对象记录')
+  }
+  const columns: string[] = []
+  for (const row of records) {
+    for (const key of Object.keys(row)) if (!columns.includes(key)) columns.push(key)
+  }
+  return { columns, numericColumns: inferJsonNumericColumns(columns, records), rowCount }
+}
+
 export class CleaningManager {
   private readonly stateDir: string
   private readonly explicitProjectRoot: string
@@ -375,6 +582,7 @@ export class CleaningManager {
   private readonly sourcesDir: string
   private defaultsConfigPath: string
   private sourceOverride: SourceOverride | null = null
+  private autoSource: SourceOverride | null = null
   private baseConfigFound = false
 
   private defaults: CleaningRules = DEFAULT_CLEANING_RULES
@@ -382,6 +590,7 @@ export class CleaningManager {
   private baseConfig: BaseConfigInfo | null = null
   private dataset: DatasetInfo = {
     columns: [], numericColumns: [], availableColumns: [], idColumns: [], rowCount: 0,
+    format: 'unknown', readError: null,
     input: { path: '', name: '', exists: false, bytes: 0, sha256: null },
   }
   private presets: CleaningPreset[] = []
@@ -425,8 +634,20 @@ export class CleaningManager {
   async init(): Promise<void> {
     await mkdir(this.runsDir, { recursive: true })
     await this.restoreSourceOverride()
+    await this.refreshAutoSource()
     await this.loadSources(true)
     await this.loadPersistedState()
+    // When the panel opened on an auto-bound workspace output (or a restored
+    // manual file binding), keep the draft's columns valid for that dataset.
+    this.normalizeDraftForDataset()
+  }
+
+  /** Re-scan the current workspace/session for its newest produced data file (metadata-only). */
+  private async refreshAutoSource(): Promise<void> {
+    this.autoSource = null
+    if (this.sourceOverride || !this.workspaceDir) return
+    const found = await discoverLatestWorkspaceData(this.workspaceDir, this.projectRoot, this.stateDir)
+    if (found) this.autoSource = { kind: 'file', path: found.path, name: basename(found.path) }
   }
 
   /** Re-resolve the repository/workspace when the host opens a session from another folder. */
@@ -439,10 +660,21 @@ export class CleaningManager {
       cwd: process.cwd(),
       workspaceDir: nextWorkspace,
     })
-    if (nextRoot === this.projectRoot && nextWorkspace === this.workspaceDir) return this.getState()
+    if (nextRoot === this.projectRoot && nextWorkspace === this.workspaceDir) {
+      // Same workspace/session reopen: re-scan for the newest produced output
+      // unless the user explicitly bound a file/pasted CSV override.
+      if (!this.sourceOverride && this.workspaceDir) {
+        await this.refreshAutoSource()
+        await this.loadSources(false)
+        this.normalizeDraftForDataset()
+        await this.persist()
+      }
+      return this.getState()
+    }
     this.workspaceDir = nextWorkspace
     this.projectRoot = nextRoot
     this.defaultsConfigPath = join(this.projectRoot, 'configs', 'demo.yaml')
+    await this.refreshAutoSource()
     await this.loadSources(false)
     this.normalizeDraftForDataset()
     await this.persist()
@@ -503,7 +735,7 @@ export class CleaningManager {
       this.defaultsConfigSha256 = null
     }
     const defaultInputPath = this.baseConfig?.inputPath ?? join(this.projectRoot, 'examples', 'sample_raw.csv')
-    const activeInputPath = this.sourceOverride?.path ?? defaultInputPath
+    const activeInputPath = this.sourceOverride?.path ?? this.autoSource?.path ?? defaultInputPath
     // Every explicit confirm still derives from configs/demo.yaml-shaped fields;
     // when the file is absent we synthesize those same default fields in memory.
     this.baseConfig = {
@@ -532,37 +764,98 @@ export class CleaningManager {
     return isAbsolute(candidate) ? candidate : resolve(this.projectRoot, candidate)
   }
 
+  private async inspectParquet(inputPath: string): Promise<{ columns: string[]; numericColumns: string[]; rowCount: number }> {
+    const python = await this.resolvePython()
+    const result = await this.runPythonImpl({
+      python,
+      args: ['-c', PARQUET_INSPECT_SCRIPT, inputPath],
+      cwd: this.projectRoot,
+      env: this.pythonEnv(),
+      timeoutMs: 30_000,
+    })
+    if (result.exitCode !== 0) {
+      const detail = (result.stderr || result.stdout || `exit ${result.exitCode}`).trim()
+      throw new Error(detail.slice(0, 400))
+    }
+    const lines = result.stdout.trim().split(/\r?\n/).filter((line) => line.trim() !== '')
+    let parsed: unknown = null
+    try { parsed = JSON.parse(lines[lines.length - 1] ?? '') } catch { /* handled below */ }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      throw new Error('Parquet 只读列识别未返回有效 JSON')
+    }
+    const record = parsed as Record<string, unknown>
+    const columns = Array.isArray(record.columns) ? record.columns.map(String) : []
+    const numericColumns = Array.isArray(record.numericColumns) ? record.numericColumns.map(String).filter((col) => columns.includes(col)) : []
+    const rowCount = toFiniteInt(record.rowCount)
+    if (columns.length === 0) throw new Error('Parquet 文件没有可读取的列')
+    return { columns, numericColumns, rowCount }
+  }
+
   private async readDatasetInfo(inputPath: string, idColumns: readonly string[]): Promise<DatasetInfo> {
-    const text = await readTextOrNull(inputPath)
-    if (text === null) {
+    const format = detectDataFormat(inputPath)
+    const info = await stat(inputPath).catch(() => null)
+    if (!info?.isFile()) {
       return {
         columns: [], numericColumns: [], availableColumns: [], idColumns: [...idColumns], rowCount: 0,
+        format, readError: null,
         input: { path: inputPath, name: basename(inputPath), exists: false, bytes: 0, sha256: null },
       }
     }
-    const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim() !== '')
-    const columns = lines.length > 0 ? parseCsvLine(lines[0]) : []
-    const rows = lines.slice(1, 201).map((line) => parseCsvLine(line))
-    const numericColumns = columns.filter((_, index) => {
-      let seen = false
-      for (const row of rows) {
-        const cell = row[index] ?? ''
-        if (cell.trim() === '') continue
-        seen = true
-        if (!numericLike(cell)) return false
-      }
-      return seen
-    })
-    const availableColumns = numericColumns.filter((name) => !idColumns.includes(name))
     const bytes = await fileBytes(inputPath)
     const sha256 = await sha256File(inputPath)
-    return {
-      columns,
-      numericColumns,
-      availableColumns: availableColumns.length > 0 ? availableColumns : numericColumns,
-      idColumns: [...idColumns],
-      rowCount: Math.max(0, lines.length - 1),
-      input: { path: inputPath, name: basename(inputPath), exists: true, bytes, sha256 },
+    const baseInput = { path: inputPath, name: basename(inputPath), exists: true, bytes, sha256 }
+    const failed = (readError: string, columns: string[] = [], rowCount = 0): DatasetInfo => ({
+      columns, numericColumns: [], availableColumns: [], idColumns: [...idColumns], rowCount, format, readError, input: baseInput,
+    })
+    try {
+      let columns: string[] = []
+      let numericColumns: string[] = []
+      let rowCount = 0
+      if (format === 'csv') {
+        const text = await readFile(inputPath, 'utf8')
+        const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim() !== '')
+        if (lines.length === 0) return failed('CSV 文件为空（缺少表头）')
+        columns = parseCsvLine(lines[0])
+        const rows = lines.slice(1, 201).map((line) => parseCsvLine(line))
+        numericColumns = columns.filter((_, index) => {
+          let seen = false
+          for (const row of rows) {
+            const cell = row[index] ?? ''
+            if (cell.trim() === '') continue
+            seen = true
+            if (!numericLike(cell)) return false
+          }
+          return seen
+        })
+        rowCount = Math.max(0, lines.length - 1)
+      } else if (format === 'jsonl' || format === 'json') {
+        const text = await readFile(inputPath, 'utf8')
+        const inspected = inspectJsonTable(text, format)
+        columns = inspected.columns
+        numericColumns = inspected.numericColumns
+        rowCount = inspected.rowCount
+      } else if (format === 'parquet') {
+        const inspected = await this.inspectParquet(inputPath)
+        columns = inspected.columns
+        numericColumns = inspected.numericColumns
+        rowCount = inspected.rowCount
+      } else {
+        return failed(`不支持的数据格式：${baseInput.name}（支持 CSV / JSONL / Parquet）`)
+      }
+      const availableColumns = numericColumns.filter((name) => !idColumns.includes(name))
+      return {
+        columns,
+        numericColumns,
+        availableColumns: availableColumns.length > 0 ? availableColumns : numericColumns,
+        idColumns: [...idColumns],
+        rowCount,
+        format,
+        readError: null,
+        input: baseInput,
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return failed(message.slice(0, 400))
     }
   }
 
@@ -761,16 +1054,19 @@ export class CleaningManager {
   }
 
   private currentSourceInfo(): CleaningSourceInfo {
+    const autoKind = !this.sourceOverride && this.autoSource ? true : false
     const kind: CleaningSourceInfo['kind'] = this.sourceOverride
       ? this.sourceOverride.kind === 'pasted' ? 'pasted' : 'file'
-      : 'default'
+      : autoKind ? 'auto' : 'default'
     const label = kind === 'pasted'
       ? `粘贴 CSV（${this.sourceOverride?.name || this.dataset.input.name}）`
       : kind === 'file'
         ? `当前数据文件（${this.dataset.input.name}）`
-        : this.baseConfigFound
-          ? `默认数据源（${this.dataset.input.name}）`
-          : `内置默认数据源（${this.dataset.input.name}）`
+        : kind === 'auto'
+          ? `自动绑定最新产出（${this.dataset.input.name}）`
+          : this.baseConfigFound
+            ? `默认数据源（${this.dataset.input.name}）`
+            : `内置默认数据源（${this.dataset.input.name}）`
     return {
       kind,
       label,
@@ -778,30 +1074,41 @@ export class CleaningManager {
       exists: this.dataset.input.exists,
       bytes: this.dataset.input.bytes,
       sha256: this.dataset.input.sha256,
-      bound: Boolean(this.sourceOverride),
+      bound: Boolean(this.sourceOverride || this.autoSource),
+      auto: kind === 'auto',
+      format: this.dataset.format === 'unknown' ? detectDataFormat(this.dataset.input.path) : this.dataset.format,
     }
   }
 
   private currentSourceHint(): string {
     if (!this.dataset.input.exists) {
       const where = this.workspaceDir ? `当前会话目录：${this.workspaceDir}` : `当前项目目录：${this.projectRoot}`
-      return `未找到输入数据文件（${this.dataset.input.path || '未配置'}）。请在下方绑定当前 CSV 路径或粘贴 CSV 内容；${where}。原始文件只读，不会自动修改。`
+      return `未找到输入数据文件（${this.dataset.input.path || '未配置'}）。请在下方绑定当前数据文件路径（CSV / JSONL / Parquet）或粘贴 CSV 内容；${where}。原始文件只读，不会自动修改。`
+    }
+    const fmt = formatLabel(detectDataFormat(this.dataset.input.path))
+    if (this.dataset.readError) {
+      return `已绑定${fmt}数据文件：${this.dataset.input.name}（${this.dataset.input.bytes} B），但只读审计读取失败：${this.dataset.readError}。原始文件只读未改动；可修正文件或绑定其他 CSV / JSONL / Parquet 文件。`
     }
     if (this.dataset.availableColumns.length === 0) {
       const cols = this.dataset.columns.length > 0 ? this.dataset.columns.join('、') : '（未解析到表头）'
-      return `已读取 ${this.dataset.input.name}（${this.dataset.rowCount} 行，列：${cols}），但未识别到可用数值列。请确认目标列包含数值，或绑定包含数值列的 CSV。`
+      return `已读取 ${fmt} 数据 ${this.dataset.input.name}（${this.dataset.rowCount} 行，列：${cols}），但未识别到可用数值列。请确认目标列包含数值，或绑定包含数值列的 CSV / JSONL / Parquet 文件。`
     }
     if (this.sourceOverride) {
-      return `已绑定${this.sourceOverride.kind === 'pasted' ? '粘贴 CSV' : '当前数据文件'}：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；原始文件只读未改动。`
+      return `已绑定${this.sourceOverride.kind === 'pasted' ? '粘贴 CSV' : `当前${fmt}数据文件`}：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
+    }
+    if (this.autoSource) {
+      return `已自动绑定当前工作区/会话最新产出的${fmt}数据：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。可在下方绑定路径或粘贴 CSV 覆盖。`
     }
     return `默认数据源与对话调用同源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。`
   }
 
   /**
-   * Explicitly bind a CSV source to the cleaning panel (never runs cleaning).
-   * - `default`: revert to configs/demo.yaml + its input file.
-   * - `path`: bind an existing CSV file (relative paths resolve against the
-   *   session workspace first, then the project root); the file is read-only.
+   * Explicitly bind a data source to the cleaning panel (never runs cleaning).
+   * - `default`: clear the manual override; return to the newest workspace
+   *   output when one exists, otherwise configs/demo.yaml + its input file.
+   * - `path`: bind an existing CSV / JSONL / Parquet (or JSON/NDJSON) file
+   *   (relative paths resolve against the session workspace first, then the
+   *   project root); the file is read-only.
    * - `csv`: write a derived read-only copy under `<stateDir>/cleaning-sources/`
    *   for CSV text pasted in the conversation, then bind that copy.
    */
@@ -812,6 +1119,7 @@ export class CleaningManager {
     const kind = typeof input.kind === 'string' ? input.kind.trim().toLowerCase() : ''
     if (kind === 'default') {
       this.sourceOverride = null
+      await this.refreshAutoSource()
       await this.loadSources(false)
       this.normalizeDraftForDataset()
       this.lastError = null
@@ -822,7 +1130,7 @@ export class CleaningManager {
     }
     if (kind === 'path') {
       const rawPath = typeof input.path === 'string' ? input.path.trim().replace(/^["']|["']$/g, '') : ''
-      if (!rawPath) throw new CleaningError(400, 'INVALID_SOURCE_PATH', '请输入要绑定的 CSV 文件路径')
+      if (!rawPath) throw new CleaningError(400, 'INVALID_SOURCE_PATH', '请输入要绑定的数据文件路径（CSV / JSONL / Parquet）')
       const candidates: string[] = []
       if (isAbsolute(rawPath)) candidates.push(resolve(rawPath))
       else {
@@ -835,17 +1143,21 @@ export class CleaningManager {
         if (info?.isFile()) { found = candidate; break }
       }
       if (!found) {
-        throw new CleaningError(404, 'SOURCE_NOT_FOUND', `未找到 CSV 文件：${rawPath}${this.workspaceDir ? `（已尝试会话目录 ${this.workspaceDir} 与项目目录 ${this.projectRoot}）` : ''}`)
+        throw new CleaningError(404, 'SOURCE_NOT_FOUND', `未找到数据文件：${rawPath}${this.workspaceDir ? `（已尝试会话目录 ${this.workspaceDir} 与项目目录 ${this.projectRoot}）` : ''}`)
+      }
+      const boundFormat = detectDataFormat(found)
+      if (boundFormat === 'unknown') {
+        throw new CleaningError(400, 'UNSUPPORTED_SOURCE_FORMAT', `不支持的数据格式：${rawPath}（支持 CSV / JSONL / Parquet）`)
       }
       const size = await fileBytes(found)
-      if (size === 0) throw new CleaningError(400, 'SOURCE_EMPTY', `CSV 文件为空：${found}`)
+      if (size === 0) throw new CleaningError(400, 'SOURCE_EMPTY', `数据文件为空：${found}`)
       const previous = this.sourceOverride
       this.sourceOverride = { kind: 'file', path: found, name: basename(found) }
       await this.loadSources(false)
       if (!this.dataset.input.exists) {
         this.sourceOverride = previous
         await this.loadSources(false)
-        throw new CleaningError(400, 'SOURCE_UNREADABLE', `无法读取 CSV 文件：${found}`)
+        throw new CleaningError(400, 'SOURCE_UNREADABLE', `无法读取数据文件：${found}`)
       }
       this.normalizeDraftForDataset()
       this.lastError = null
@@ -899,6 +1211,8 @@ export class CleaningManager {
       numericColumns: this.dataset.numericColumns,
       idColumns: this.dataset.idColumns,
       rowCount: this.dataset.rowCount,
+      format: this.dataset.format,
+      readError: this.dataset.readError,
       input: this.dataset.input,
       source: this.currentSourceInfo(),
       sourceHint: this.currentSourceHint(),
@@ -929,6 +1243,9 @@ export class CleaningManager {
   private ensureDatasetReady(): void {
     if (!this.dataset.input.exists) {
       throw new CleaningError(409, 'INPUT_UNAVAILABLE', this.currentSourceHint())
+    }
+    if (this.dataset.readError) {
+      throw new CleaningError(409, 'SOURCE_UNREADABLE', this.currentSourceHint())
     }
     if (this.dataset.availableColumns.length === 0) {
       throw new CleaningError(409, 'NO_NUMERIC_COLUMNS', this.currentSourceHint())

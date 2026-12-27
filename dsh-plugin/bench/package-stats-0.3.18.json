@@ -1,0 +1,61 @@
+{
+ "tarball": "C:/Users/admin/Desktop/Deepseek_2/tmp/pack-0318-final/dsh-scidata-plugin-0.3.18.tgz",
+ "tarball_bytes": 80407443,
+ "files": 46,
+ "uncompressed_bytes": 81899682,
+ "largest": [
+  {
+   "path": "package/floating/media/dashboard-02.mp4",
+   "bytes": 28057621
+  },
+  {
+   "path": "package/floating/media/dashboard-07.mp4",
+   "bytes": 13011613
+  },
+  {
+   "path": "package/floating/media/dashboard-05.mp4",
+   "bytes": 9775622
+  },
+  {
+   "path": "package/floating/media/dashboard-06.mp4",
+   "bytes": 7952567
+  },
+  {
+   "path": "package/floating/media/dashboard-03.mp4",
+   "bytes": 5358867
+  },
+  {
+   "path": "package/floating/media/dashboard-01.mp4",
+   "bytes": 4421495
+  },
+  {
+   "path": "package/floating/media/dashboard-04.mp4",
+   "bytes": 3637358
+  },
+  {
+   "path": "package/assets/screenshot-21-task-overlay.png",
+   "bytes": 1046562
+  },
+  {
+   "path": "package/assets/screenshot-15-dashboard-video.png",
+   "bytes": 913625
+  },
+  {
+   "path": "package/assets/screenshot-16-dashboard-video-light.png",
+   "bytes": 895854
+  },
+  {
+   "path": "package/floating/sdk/Microsoft.Web.WebView2.Core.dll",
+   "bytes": 713072
+  },
+  {
+   "path": "package/assets/screenshot-14-floating-light.png",
+   "bytes": 710899
+  }
+ ],
+ "png_bytes": 7741467,
+ "js_bytes": 470701,
+ "lib_bytes": 465124,
+ "client_bytes": 80765,
+ "docs_bytes": 398427
+}

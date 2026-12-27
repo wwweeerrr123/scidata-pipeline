@@ -1406,7 +1406,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.16')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.18')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1943,7 +1943,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${esc(flashText || `下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.16'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.18'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -2058,19 +2058,19 @@ function renderCleaner(): void {
         <span class="cl-ico">✦</span>
         <div><b>数据清洗规则面板</b><span class="cl-sub">只读审计 · 两侧同步 · 确认后才清洗</span></div>
       </div>
-      <span class="chip cl-chip" title="${esc(st.defaultsSource)}">${sourceBound ? '已绑定 CSV' : '同源 demo.yaml'}</span>
+      <span class="chip cl-chip" title="${esc(st.defaultsSource)}">${sourceKind === 'pasted' ? '已绑定粘贴 CSV' : sourceKind === 'auto' ? '自动绑定最新产出' : sourceBound ? '已绑定数据文件' : '同源 demo.yaml'}</span>
     </div>
     <div class="cl-body">
       <section class="cl-sec" data-cleaning-source-kind="${esc(sourceKind)}">
         <div class="cl-label">数据源 <span class="cl-hint">${st.input.exists ? `${esc(st.input.name)} · ${fmtInt(st.rowCount)} 行` : '未找到数据文件'}</span></div>
         <div class="cl-source-box${sourceBad ? ' is-bad' : sourceBound ? ' is-bound' : ''}" data-cleaning-source="true">
           <div class="cl-preset-row">
-            <input class="cl-input" data-role="cleaner-source-path" type="text" placeholder="绑定当前 CSV 路径（相对会话目录或绝对路径）" value="${esc(cleaningSourcePath)}" aria-label="绑定当前 CSV 路径">
+            <input class="cl-input" data-role="cleaner-source-path" type="text" placeholder="绑定 CSV / JSONL / Parquet 路径（相对会话目录或绝对路径）" value="${esc(cleaningSourcePath)}" aria-label="绑定数据文件路径">
             <button type="button" class="cl-mini cl-save" data-act="cleaning-source-path" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningSourceBusy ? '绑定中…' : '绑定'}</button>
           </div>
           <div class="cl-source-actions">
             <button type="button" class="cl-mini" data-act="cleaning-source-paste-toggle" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningPasteOpen ? '收起粘贴 CSV' : '粘贴 CSV 内容'}</button>
-            ${sourceBound ? `<button type="button" class="cl-mini" data-act="cleaning-source-default" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>恢复默认源</button>` : ''}
+            ${sourceBound ? `<button type="button" class="cl-mini" data-act="cleaning-source-default" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>恢复自动/默认源</button>` : ''}
           </div>
           ${cleaningPasteOpen ? `<div class="cl-source-paste" data-clean-source-paste="true">
             <input class="cl-input" data-role="cleaner-source-name" type="text" maxlength="60" placeholder="来源名称（可选，如 pasted.csv）" value="${esc(cleaningSourceName)}" aria-label="粘贴 CSV 来源名称">
@@ -2098,7 +2098,7 @@ function renderCleaner(): void {
 
       <section class="cl-sec">
         <div class="cl-label">目标列 <span class="cl-hint">数值列 · 至少 1 个${st.input.exists ? ` · ${esc(st.input.name)}` : ' · 数据不可用'}</span></div>
-        <div class="cl-checks" data-role="cleaner-columns">${colChecks || `<span class="cl-empty-inline" data-clean-no-columns="true">${esc(sourceHint || '未发现可用数值列，请在「数据源」绑定 CSV 文件')}</span>`}</div>
+        <div class="cl-checks" data-role="cleaner-columns">${colChecks || `<span class="cl-empty-inline" data-clean-no-columns="true">${esc(sourceHint || '未发现可用数值列，请在「数据源」绑定 CSV / JSONL / Parquet 文件')}</span>`}</div>
       </section>
 
       <section class="cl-sec cl-fields">

@@ -648,11 +648,19 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     expect(trace.source.sha256).toBe(confirmed.run.input.sha256Before)
     expect(await readFile(join(root, 'saved-data.csv'), 'utf8')).toBe(csv)
 
-    // Reset returns to the same-source default dataset.
-    const reset = await manager.bindSource({ kind: 'default' })
-    expect(reset.source).toMatchObject({ kind: 'default', bound: false })
-    expect(reset.availableColumns).toEqual(['value', 'cost_ms'])
-    expect(reset.rowCount).toBe(30)
+    // 0.3.18: default reset clears the manual override and re-binds the newest
+    // workspace output (saved-data.csv) automatically; without any workspace
+    // output it falls back to the same-source demo dataset.
+    const resetAuto = await manager.bindSource({ kind: 'default' })
+    expect(resetAuto.source).toMatchObject({ kind: 'auto', bound: true, auto: true })
+    expect(resetAuto.input.name).toBe('saved-data.csv')
+    expect(resetAuto.availableColumns).toEqual(['amount', 'latency'])
+    expect(resetAuto.rowCount).toBe(3)
+    await rm(join(root, 'saved-data.csv'), { force: true })
+    const resetDefault = await manager.bindSource({ kind: 'default' })
+    expect(resetDefault.source).toMatchObject({ kind: 'default', bound: false, auto: false })
+    expect(resetDefault.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(resetDefault.rowCount).toBe(30)
   })
 
   it('binds pasted CSV text to a derived read-only copy, reports actionable hints for non-numeric CSV and restores across restarts', async () => {
@@ -725,8 +733,11 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     try {
       const initial = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
       expect(initial.projectRoot).toBe(repo)
+      // 0.3.18: opening the floating panel auto-binds the newest workspace CSV.
+      expect(initial.source).toMatchObject({ kind: 'auto', bound: true, auto: true, format: 'csv' })
+      expect(initial.input.name).toBe('api-new.csv')
       expect(initial.availableColumns).toEqual(['value', 'cost_ms'])
-      expect(initial.rowCount).toBe(30)
+      expect(initial.rowCount).toBe(3)
       const pathRes = await fetch(`${server.url}api/cleaning/source`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ kind: 'path', path: 'api-new.csv', clientId: 'embed-source' }),
@@ -748,5 +759,173 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     } finally {
       await server.close()
     }
+  })
+})
+
+describe('0.3.18 — floating cleaning panel auto-binds newest workspace CSV/JSONL/Parquet outputs', () => {
+  async function makeWorkspaceRepo(): Promise<{ root: string; profile: string; repo: string }> {
+    const root = await tempDir('scidata-ws-auto-')
+    const repo = join(root, 'scidata-pipeline')
+    await mkdir(join(repo, 'configs'), { recursive: true })
+    await mkdir(join(repo, 'examples'), { recursive: true })
+    const profile = join(root, 'profile')
+    await mkdir(profile, { recursive: true })
+    await copyFile(join(PROJECT_ROOT, 'configs', 'demo.yaml'), join(repo, 'configs', 'demo.yaml'))
+    await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(repo, 'examples', 'sample_raw.csv'))
+    return { root, profile, repo }
+  }
+
+  it('auto-selects the newest output across folders, recognizes JSONL columns read-only, and ignores bundled repo fixtures', async () => {
+    const { root, profile } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-auto-')
+    const outDir = join(root, 'outputs')
+    await mkdir(outDir, { recursive: true })
+    await writeFile(join(outDir, 'older.csv'), 'value,cost_ms\n1,10\n2,20\n', 'utf8')
+    // Newer JSONL output (numbers + numeric strings + a text id column).
+    const jsonl = [
+      '{"sim_id":"S1","step":1,"amount":10,"latency":100}',
+      '{"sim_id":"S2","step":2,"amount":null,"latency":"120"}',
+      '{"sim_id":"S3","step":3,"amount":"30","latency":130}',
+      '',
+    ].join('\n')
+    const newer = join(outDir, 'latest.jsonl')
+    await writeFile(newer, jsonl, 'utf8')
+    const mock = makeMockRunner()
+    const make = (runner: PythonRunnerImpl): CleaningManager => new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.18',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    const manager = make(mock.runner)
+    await manager.init()
+    const state = manager.getState()
+    expect(state.source).toMatchObject({ kind: 'auto', bound: true, auto: true, format: 'jsonl' })
+    expect(state.input.path).toBe(newer)
+    expect(state.input.name).toBe('latest.jsonl')
+    expect(state.columns).toEqual(['sim_id', 'step', 'amount', 'latency'])
+    expect(state.availableColumns).toEqual(['amount', 'latency'])
+    expect(state.rowCount).toBe(3)
+    expect(state.sourceHint).toContain('自动绑定当前工作区/会话最新产出')
+    expect(state.sourceHint).toContain('JSONL')
+    expect(state.sourceHint).toContain('原始文件只读未改动')
+    expect(state.draft.valueColumns).toEqual(['amount'])
+    expect(state.draft.costColumn).toBe('latency')
+    // Opening/auditing the panel never runs Python or cleaning.
+    expect(mock.calls).toHaveLength(0)
+    expect(await readFile(newer, 'utf8')).toBe(jsonl)
+
+    // A newer CSV output overrides JSONL by mtime; manual path binding can still override.
+    const newestCsv = join(root, 'exports', 'newest.csv')
+    await mkdir(join(root, 'exports'), { recursive: true })
+    await writeFile(newestCsv, 'id,score,latency_ms\nA,1,11\nB,,12\n', 'utf8')
+    const future = new Date(Date.now() + 5000)
+    const { utimes } = await import('node:fs/promises')
+    await utimes(newestCsv, future, future)
+    const switched = await manager.setWorkspace(root, null)
+    expect(switched.source).toMatchObject({ kind: 'auto', format: 'csv' })
+    expect(switched.input.name).toBe('newest.csv')
+    expect(switched.columns).toEqual(['id', 'score', 'latency_ms'])
+    expect(switched.availableColumns).toEqual(['score', 'latency_ms'])
+    expect(mock.calls).toHaveLength(0)
+
+    // Manual override by path to the JSONL file: explicit binding wins over auto.
+    const bound = await manager.bindSource({ kind: 'path', path: 'outputs/latest.jsonl' })
+    expect(bound.source).toMatchObject({ kind: 'file', bound: true, auto: false, format: 'jsonl' })
+    expect(bound.input.path).toBe(newer)
+    expect(bound.availableColumns).toEqual(['amount', 'latency'])
+    expect(mock.calls).toHaveLength(0)
+
+    // Restart preserves the manual override and never runs Python.
+    const restarted = make(async () => { throw new Error('must not auto-run python on restart') })
+    await restarted.init()
+    const restored = restarted.getState()
+    expect(restored.source).toMatchObject({ kind: 'file', bound: true, format: 'jsonl' })
+    expect(restored.input.path).toBe(newer)
+    expect(restored.availableColumns).toEqual(['amount', 'latency'])
+
+    // Reset to default/auto returns to the newest workspace output (newest.csv).
+    const reset = await restarted.bindSource({ kind: 'default' })
+    expect(reset.source).toMatchObject({ kind: 'auto', format: 'csv' })
+    expect(reset.input.name).toBe('newest.csv')
+  })
+
+  it('auto-binds the newest Parquet output via read-only Python metadata inspection (no cleaning)', async () => {
+    const { root, profile } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-parquet-')
+    const parquet = join(root, 'outputs', 'metrics.parquet')
+    await mkdir(join(root, 'outputs'), { recursive: true })
+    await writeFile(parquet, 'PAR1-placeholder', 'utf8')
+    const calls: Array<{ args: readonly string[] }> = []
+    const runner: PythonRunnerImpl = async (command) => {
+      calls.push({ args: command.args })
+      if (command.args[0] === '-c' && command.args[1] === undefined) throw new Error('unexpected probe')
+      if (command.args[0] === '-c') {
+        return {
+          exitCode: 0,
+          stderr: '',
+          stdout: `${JSON.stringify({ columns: ['sim_id', 'step', 'value', 'cost_ms'], numericColumns: ['value', 'cost_ms'], rowCount: 12 })}\n`,
+        }
+      }
+      throw new Error(`unexpected python args: ${command.args.join(' ')}`)
+    }
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.18',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    await manager.init()
+    const state = manager.getState()
+    expect(state.source).toMatchObject({ kind: 'auto', bound: true, auto: true, format: 'parquet' })
+    expect(state.input.path).toBe(parquet)
+    expect(state.columns).toEqual(['sim_id', 'step', 'value', 'cost_ms'])
+    expect(state.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(state.rowCount).toBe(12)
+    expect(state.readError).toBeNull()
+    expect(state.sourceHint).toContain('Parquet')
+    expect(state.sourceHint).toContain('未执行清洗')
+    // Only the read-only metadata inspection ran (python -c ... <parquet>); no clean/validate.
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.args[0]).toBe('-c')
+    expect(calls.some((c) => c.args.includes('clean') || c.args.includes('validate'))).toBe(false)
+    expect(await readFile(parquet, 'utf8')).toBe('PAR1-placeholder')
+  })
+
+  it('surfaces an actionable hint when a Parquet file cannot be inspected (missing pyarrow) instead of crashing', async () => {
+    const { root, profile } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-parquet-err-')
+    const parquet = join(root, 'latest.parquet')
+    await writeFile(parquet, 'PAR1-placeholder', 'utf8')
+    const runner: PythonRunnerImpl = async () => ({
+      exitCode: 1,
+      stdout: '',
+      stderr: "读取 Parquet 需要额外依赖 pyarrow（pip install 'scidata-pipeline[parquet]'）：No module named 'pyarrow'",
+    })
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.18',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    await manager.init()
+    const state = manager.getState()
+    expect(state.source).toMatchObject({ kind: 'auto', format: 'parquet' })
+    expect(state.input.exists).toBe(true)
+    expect(state.availableColumns).toEqual([])
+    expect(state.readError).toContain('pyarrow')
+    expect(state.sourceHint).toContain('Parquet')
+    expect(state.sourceHint).toContain('pyarrow')
+    expect(state.sourceHint).toContain('原始文件只读未改动')
+    await expect(manager.confirm({ rules: state.draft })).rejects.toMatchObject({ status: 409, code: 'SOURCE_UNREADABLE' })
   })
 })

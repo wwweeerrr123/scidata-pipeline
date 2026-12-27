@@ -1072,60 +1072,12 @@ describe('client.js video data panel (0.3.14)', () => {
     }
   })
 
-  it('0.3.15: embeds the shared cleaning-rule panel beside the video and only cleans after explicit 确认并清洗', async () => {
+  it('0.3.18: embedded 数据面板 is video-only — no cleaning-rule panel, full-width video, zero cleaning requests', async () => {
     const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
-    const defaults = {
-      valueColumns: ['value'], costColumn: 'cost_ms', idColumns: ['sim_id', 'step'],
-      fillStrategy: 'median', fillValue: 0, outlierMethod: 'iqr', iqrK: 1.5, madK: 3, zscoreK: 3, percentileLow: 1, percentileHigh: 99,
-    }
-    const state: Record<string, any> = {
-      ok: true, schema: 'scidata-cleaning-state/v1', pluginVersion: '0.3.15', readonly: true,
-      defaults, defaultsSource: 'configs/demo.yaml + Python Core 1.0.4 PipelineConfig defaults', defaultsConfig: 'configs/demo.yaml',
-      defaultsConfigSha256: 'a'.repeat(64), availableColumns: ['value', 'cost_ms'], numericColumns: ['value', 'cost_ms'],
-      idColumns: ['sim_id', 'step'], rowCount: 30,
-      input: { path: 'C:/repo/examples/sample_raw.csv', name: 'sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64) },
-      presets: [{ id: 'builtin-default', name: '内置默认（与对话同源）', builtin: true, rules: defaults, createdAt: null, updatedAt: null }],
-      draft: { ...defaults }, draftPresetId: 'builtin-default', draftClientId: null, draftUpdatedAt: null,
-      running: false, error: null, lastRun: null, history: [],
-    }
     const calls: Array<{ url: string; init?: RequestInit }> = []
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      calls.push({ url, init })
-      if (url.endsWith('/api/media')) return { ok: true, status: 200, json: async () => ({ ok: true, count: 1, media: [{ name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4' }] }) }
-      if (url.endsWith('/api/cleaning/state')) return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
-      if (url.endsWith('/api/cleaning/draft')) {
-        const body = JSON.parse(String(init?.body || '{}'))
-        state.draft = body.rules
-        state.draftPresetId = body.presetId || null
-        state.draftClientId = body.clientId
-        state.draftUpdatedAt = '2026-12-27T05:00:00.000Z'
-        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
-      }
-      if (url.endsWith('/api/cleaning/presets')) {
-        const body = JSON.parse(String(init?.body || '{}'))
-        const preset = { id: 'preset-test', name: body.name, builtin: false, rules: body.rules, createdAt: '2026-12-27T05:01:00.000Z', updatedAt: '2026-12-27T05:01:00.000Z' }
-        state.presets = [...state.presets.filter((p: Record<string, any>) => p.name !== body.name), preset]
-        state.draft = body.rules
-        state.draftPresetId = preset.id
-        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
-      }
-      if (url.endsWith('/api/cleaning/confirm')) {
-        const body = JSON.parse(String(init?.body || '{}'))
-        const run = {
-          id: 'clean-20261227050200-abcdef', schema: 'scidata-cleaning-trace/v1', createdAt: '2026-12-27T05:02:00.000Z', triggeredBy: 'explicit-confirm',
-          rules: body.rules, presetId: body.presetId || null, presetName: '内置默认（与对话同源）',
-          input: { path: state.input.path, name: 'sample_raw.csv', sha256Before: 'b'.repeat(64), sha256After: 'b'.repeat(64), bytesBefore: 800, bytesAfter: 800, unchanged: true },
-          config: { path: 'state/run/config.yaml', sha256: 'c'.repeat(64) },
-          artifacts: { dir: 'state/cleaning-runs/clean-20261227050200-abcdef', config: 'state/run/config.yaml', cleaned: 'state/run/cleaned.csv', summary: 'state/run/summary.json', manifest: 'state/run/manifest.json', validation: null, trace: 'state/run/trace.json' },
-          python: { executable: 'python', exitCode: 0 }, validationExitCode: 0, durationMs: 42,
-          results: { rowsIn: 30, rowsOut: 30, rowsDropped: 0, missingCells: 1, missingRate: 0.033333, retainedRatio: 1, filled: 1, clipped: 1, fillStrategy: body.rules.fillStrategy, outlierMethod: body.rules.outlierMethod, gates: { schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' }, fingerprint: 'sha256:abc', samples: 30, primaryMetric: 'value', primaryMean: 100.66 },
-        }
-        state.draft = body.rules
-        state.draftClientId = body.clientId
-        state.lastRun = run
-        state.history = [run]
-        return { ok: true, status: 200, json: async () => ({ ok: true, revision: 2, cleaningRevision: 1, liveCheckedAt: run.createdAt, state: JSON.parse(JSON.stringify(state)), run }) }
-      }
+    const fetchMock = vi.fn(async (url: string) => {
+      calls.push({ url })
+      if (url.endsWith('/api/media')) return { ok: true, status: 200, json: async () => ({ ok: true, count: 2, media: [{ name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4' }, { name: 'dashboard-02.mp4', url: '/media/dashboard-02.mp4' }] }) }
       return { ok: false, status: 404, json: async () => ({ ok: false, error: 'not found' }) }
     })
     const originalFetch = (globalThis as { fetch?: unknown }).fetch
@@ -1134,70 +1086,29 @@ describe('client.js video data panel (0.3.14)', () => {
       const mounted = mountDock(execute)
       await resetRoot()
       renderVideoView(mounted)
-      await flush(60)
+      await flush(80)
       const shell = find('.dsh-sd-dashboard-shell')
-      const cleaner = find('.dsh-sd-cleaner')
       const main = find('.dsh-sd-dashboard-main')
       const page = find('.dsh-sd-video-page')
-      expect(shell.children[0]).toBe(cleaner)
-      expect(shell.children[1]).toBe(main)
+      expect(shell.getAttribute('data-panel-mode')).toBe('video-only')
+      expect(shell.children).toHaveLength(1)
+      expect(shell.children[0]).toBe(main)
       expect(main.contains(page)).toBe(true)
+      expect(page.querySelector('.dsh-sd-video-stage')).not.toBeNull()
+      expect(page.querySelector('video.dsh-sd-video')).not.toBeNull()
+      expect(container.querySelector('.dsh-sd-cleaner')).toBeNull()
+      expect(container.querySelector('[data-cleaning-panel]')).toBeNull()
+      expect(container.querySelector('[data-cleaning-confirm]')).toBeNull()
+      expect(container.querySelector('[data-cleaning-source]')).toBeNull()
       expect(page.querySelectorAll('button, a, input, [role="button"]')).toHaveLength(0)
-      expect(cleaner.getAttribute('data-cleaning-panel')).toBe('true')
-      expect(cleaner.textContent).toContain('数据清洗规则面板')
-      expect(cleaner.textContent).toContain('只读审计 · 两侧同步 · 确认后才清洗')
-      const checks = Array.from(cleaner.querySelectorAll<HTMLInputElement>('.dsh-sd-cl-check input[type="checkbox"]'))
-      expect(checks.map((c) => c.checked)).toEqual([true, false])
-      expect(cleaner.querySelector<HTMLSelectElement>('[data-clean-field="fillStrategy"]')?.value).toBe('median')
-      expect(cleaner.querySelector<HTMLSelectElement>('[data-clean-field="outlierMethod"]')?.value).toBe('iqr')
-      const confirmBtn = cleaner.querySelector<HTMLButtonElement>('[data-cleaning-confirm="true"]')!
-      expect(confirmBtn.textContent).toBe('确认并清洗')
-      expect(confirmBtn.disabled).toBe(false)
-      // Loading / rendering the panel never confirms.
+      // The embedded tab must never talk to the cleaning APIs; rules live only in the floating window.
+      expect(calls.filter((c) => c.url.includes('/api/cleaning/'))).toHaveLength(0)
       expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(0)
-      expect(cleaner.querySelector('[data-cleaning-last-run]')).toBeNull()
-      expect(cleaner.textContent).toContain('尚未确认清洗')
-
-      // Explicit confirm triggers the cleaning API and renders the result summary.
-      await React.act(async () => { confirmBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-      await flush(30)
-      const confirmCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))
-      expect(confirmCalls).toHaveLength(1)
-      const confirmBody = JSON.parse(String(confirmCalls[0]!.init?.body))
-      expect(confirmBody.rules.fillStrategy).toBe('median')
-      expect(confirmBody.rules.valueColumns).toEqual(['value'])
-      expect(confirmBody.clientId).toMatch(/^embed-/)
-      const lastRun = cleaner.querySelector('[data-cleaning-last-run]')!
-      expect(lastRun.getAttribute('data-cleaning-last-run')).toBe('clean-20261227050200-abcdef')
-      expect(lastRun.textContent).toContain('30 / 30')
-      expect(lastRun.textContent).toContain('PASS')
-      expect(lastRun.textContent).toContain('原始文件未改动 · SHA 前后一致')
-      expect(cleaner.querySelector('[data-cleaning-notice]')?.textContent).toContain('两侧已同步')
-
-      // Changing a rule syncs only the draft (debounced) — it does not confirm/clean.
-      const fillSelect = cleaner.querySelector<HTMLSelectElement>('[data-clean-field="fillStrategy"]')!
-      setNativeValue(fillSelect, 'mean')
-      React.act(() => { fillSelect.dispatchEvent(new Event('change', { bubbles: true })) })
-      await flush(220)
-      const draftCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/draft'))
-      expect(draftCalls.length).toBeGreaterThanOrEqual(1)
-      expect(JSON.parse(String(draftCalls[draftCalls.length - 1]!.init?.body)).rules.fillStrategy).toBe('mean')
-      expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(1)
-      expect(cleaner.textContent).toContain('有未确认修改 · 不会自动清洗')
-
-      // Saving a named preset reuses the shared preset store (both panels read it).
-      const nameInput = cleaner.querySelector<HTMLInputElement>('input[aria-label="清洗规则名称"]')!
-      setNativeValue(nameInput, '均值规则')
-      React.act(() => { nameInput.dispatchEvent(new Event('input', { bubbles: true })) })
-      await flush(10)
-      const saveBtn = cleaner.querySelector<HTMLButtonElement>('.dsh-sd-cl-mini.is-save')!
-      await React.act(async () => { saveBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-      await flush(20)
-      const saveCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/presets'))
-      expect(saveCalls).toHaveLength(1)
-      expect(JSON.parse(String(saveCalls[0]!.init?.body)).name).toBe('均值规则')
-      expect(cleaner.textContent).toContain('清洗规则已保存，两个面板均可复用')
-      expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(1)
+      const source = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
+      expect(source).not.toContain('EmbeddedCleaningPanel')
+      expect(source).not.toContain('dsh-sd-cleaner')
+      expect(source).not.toContain('data-cleaning-panel')
+      expect(source).not.toContain('/api/cleaning/')
     } finally {
       ;(globalThis as { fetch?: unknown }).fetch = originalFetch
     }
@@ -1219,10 +1130,11 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush()
       const style = document.getElementById('dsh-sd-styles')!
       expect(style).toBe(stale)
-      expect(style.getAttribute('data-version')).toBe('0.3.16')
+      expect(style.getAttribute('data-version')).toBe('0.3.18')
       expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
-      expect(style.textContent).toContain('.dsh-sd-cleaner')
+      expect(style.textContent).toContain('.dsh-sd-dashboard-main')
       expect(style.textContent).toContain('.dsh-sd-video-page')
+      expect(style.textContent).not.toContain('.dsh-sd-cleaner')
       expect(style.textContent).not.toBe('.dsh-sd-video-page { color: red; }')
       // Re-rendering with identical STYLES does not rewrite the stylesheet.
       const before = style.textContent
@@ -1233,52 +1145,14 @@ describe('client.js video data panel (0.3.14)', () => {
     }
   })
 
-  it('0.3.16: binds a pasted CSV / path from the embedded cleaning panel without confirming or cleaning', async () => {
+  it('0.3.18: embedded video fills the whole panel shell (no side column) and keeps instant playlist switching', async () => {
     const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
-    const defaults = {
-      valueColumns: ['value'], costColumn: 'cost_ms', idColumns: ['sim_id', 'step'],
-      fillStrategy: 'median', fillValue: 0, outlierMethod: 'iqr', iqrK: 1.5, madK: 3, zscoreK: 3, percentileLow: 1, percentileHigh: 99,
-    }
-    const state: Record<string, any> = {
-      ok: true, schema: 'scidata-cleaning-state/v1', pluginVersion: '0.3.16', readonly: true,
-      defaults, defaultsSource: 'configs/demo.yaml + Python Core 1.0.4 PipelineConfig defaults', defaultsConfig: 'configs/demo.yaml',
-      defaultsConfigSha256: 'a'.repeat(64), projectRoot: 'C:/repo', workspaceDir: 'C:/workspace',
-      columns: ['sim_id', 'step', 'value', 'cost_ms'], availableColumns: ['value', 'cost_ms'], numericColumns: ['value', 'cost_ms'],
-      idColumns: ['sim_id', 'step'], rowCount: 30,
-      input: { path: 'C:/repo/examples/sample_raw.csv', name: 'sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64) },
-      source: { kind: 'default', label: '默认数据源（sample_raw.csv）', path: 'C:/repo/examples/sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64), bound: false },
-      sourceHint: '默认数据源与对话调用同源（configs/demo.yaml）：sample_raw.csv（30 行）。',
-      presets: [{ id: 'builtin-default', name: '内置默认（与对话同源）', builtin: true, rules: defaults, createdAt: null, updatedAt: null }],
-      draft: { ...defaults }, draftPresetId: 'builtin-default', draftClientId: null, draftUpdatedAt: null,
-      running: false, error: null, lastRun: null, history: [],
-    }
-    const calls: Array<{ url: string; init?: RequestInit }> = []
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      calls.push({ url, init })
-      if (url.endsWith('/api/media')) return { ok: true, status: 200, json: async () => ({ ok: true, count: 1, media: [{ name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4' }] }) }
-      if (url.endsWith('/api/cleaning/state')) return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
-      if (url.endsWith('/api/cleaning/source')) {
-        const body = JSON.parse(String(init?.body || '{}'))
-        if (body.kind === 'csv') {
-          state.input = { path: 'C:/state/cleaning-sources/pasted-new.csv', name: 'pasted-new.csv', exists: true, bytes: 42, sha256: 'd'.repeat(64) }
-          state.source = { kind: 'pasted', label: '粘贴 CSV（pasted-new.csv）', path: state.input.path, exists: true, bytes: 42, sha256: 'd'.repeat(64), bound: true }
-          state.rowCount = 2
-          state.columns = ['value', 'cost_ms']
-          state.availableColumns = ['value', 'cost_ms']
-          state.sourceHint = '已绑定粘贴 CSV：pasted-new.csv（2 行，42 B）；原始文件只读未改动。'
-        } else if (body.kind === 'path') {
-          state.input = { path: 'C:/workspace/current.csv', name: 'current.csv', exists: true, bytes: 64, sha256: 'e'.repeat(64) }
-          state.source = { kind: 'file', label: '当前数据文件（current.csv）', path: 'C:/workspace/current.csv', exists: true, bytes: 64, sha256: 'e'.repeat(64), bound: true }
-          state.rowCount = 3
-          state.availableColumns = ['amount', 'latency']
-          state.sourceHint = '已绑定当前数据文件：current.csv（3 行，64 B）；原始文件只读未改动。'
-        } else {
-          state.source = { kind: 'default', label: '默认数据源（sample_raw.csv）', path: 'C:/repo/examples/sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64), bound: false }
-          state.availableColumns = ['value', 'cost_ms']
-          state.rowCount = 30
-        }
-        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
-      }
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/media')) return { ok: true, status: 200, json: async () => ({ ok: true, count: 3, media: [
+        { name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4' },
+        { name: 'dashboard-02.mp4', url: '/media/dashboard-02.mp4' },
+        { name: 'dashboard-03.mp4', url: '/media/dashboard-03.mp4' },
+      ] }) }
       return { ok: false, status: 404, json: async () => ({ ok: false, error: 'not found' }) }
     })
     const originalFetch = (globalThis as { fetch?: unknown }).fetch
@@ -1287,53 +1161,19 @@ describe('client.js video data panel (0.3.14)', () => {
       const mounted = mountDock(execute)
       await resetRoot()
       renderVideoView(mounted)
-      await flush(60)
-      const cleaner = find('.dsh-sd-cleaner')
-      expect(cleaner.querySelector('[data-cleaning-source]')).not.toBeNull()
-      expect(cleaner.querySelector('[data-clean-source-hint]')?.textContent).toContain('与对话调用同源')
-      expect(cleaner.textContent).toContain('sample_raw.csv · 30 行')
-      expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(0)
-
-      // Bind a saved CSV path relative to the session workspace.
-      const pathInput = cleaner.querySelector<HTMLInputElement>('[data-clean-source-path]')!
-      setNativeValue(pathInput, 'current.csv')
-      React.act(() => { pathInput.dispatchEvent(new Event('input', { bubbles: true })) })
-      const pathBtn = cleaner.querySelector<HTMLButtonElement>('[data-clean-source-bind="path"]')!
-      await React.act(async () => { pathBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-      await flush(20)
-      const pathCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/source'))
-      expect(pathCalls).toHaveLength(1)
-      expect(JSON.parse(String(pathCalls[0]!.init?.body))).toMatchObject({ kind: 'path', path: 'current.csv' })
-      expect(cleaner.getAttribute('data-cleaning-source-kind')).toBe('file')
-      expect(cleaner.textContent).toContain('current.csv · 3 行')
-      const checks = Array.from(cleaner.querySelectorAll<HTMLInputElement>('.dsh-sd-cl-check input[type="checkbox"]'))
-      expect(checks.map((c) => c.value)).toEqual(['amount', 'latency'])
-      expect(cleaner.textContent).toContain('已绑定当前数据文件')
-      expect(cleaner.querySelector<HTMLButtonElement>('[data-cleaning-confirm="true"]')!.disabled).toBe(false)
-
-      // Paste CSV text and bind it: still no cleaning/confirm call.
-      const toggle = cleaner.querySelector<HTMLButtonElement>('[data-clean-source-toggle="true"]')!
-      await React.act(async () => { toggle.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-      const textarea = cleaner.querySelector<HTMLTextAreaElement>('.dsh-sd-cl-textarea')!
-      expect(textarea).not.toBeNull()
-      setNativeValue(textarea, 'value,cost_ms\n1,10\n,20\n')
-      React.act(() => { textarea.dispatchEvent(new Event('input', { bubbles: true })) })
-      const csvBtn = cleaner.querySelector<HTMLButtonElement>('[data-clean-source-bind="csv"]')!
-      await React.act(async () => { csvBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-      await flush(20)
-      const allSourceCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/source'))
-      expect(allSourceCalls).toHaveLength(2)
-      expect(JSON.parse(String(allSourceCalls[1]!.init?.body))).toMatchObject({ kind: 'csv', csvText: 'value,cost_ms\n1,10\n,20' })
-      expect(cleaner.getAttribute('data-cleaning-source-kind')).toBe('pasted')
-      expect(cleaner.textContent).toContain('pasted-new.csv · 2 行')
-      expect(cleaner.textContent).toContain('原始文件只读未改动')
-      expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(0)
-      const resetBtn = cleaner.querySelector<HTMLButtonElement>('[data-clean-source-reset="true"]')!
-      await React.act(async () => { resetBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-      await flush(20)
-      const afterReset = calls.filter((c) => c.url.endsWith('/api/cleaning/source'))
-      expect(JSON.parse(String(afterReset[2]!.init?.body))).toMatchObject({ kind: 'default' })
-      expect(cleaner.getAttribute('data-cleaning-source-kind')).toBe('default')
+      await flush(80)
+      const page = find('.dsh-sd-video-page')
+      const video = page.querySelector<HTMLVideoElement>('video.dsh-sd-video')!
+      expect(video).not.toBeNull()
+      expect(video.getAttribute('src')).toMatch(/dashboard-0[1-3]\.mp4$/)
+      const before = video.getAttribute('src')
+      React.act(() => { video.dispatchEvent(new Event('ended')) })
+      await flush(30)
+      const after = page.querySelector<HTMLVideoElement>('video.dsh-sd-video')!.getAttribute('src')
+      expect(after).not.toBe(before)
+      expect(after).toMatch(/dashboard-0[1-3]\.mp4$/)
+      expect(page.getAttribute('data-video-count')).toBe('3')
+      expect(container.querySelector('.dsh-sd-cleaner')).toBeNull()
     } finally {
       ;(globalThis as { fetch?: unknown }).fetch = originalFetch
     }
