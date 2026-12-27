@@ -33,6 +33,17 @@ export function floatingResultLine(status: FloatingStatusPayload): string {
   return `${FLOATING_RESULT_PREFIX}${JSON.stringify(status)}`
 }
 
+/** Read the canonical session workspace directory without assuming optional runtime shapes. */
+export function invocationWorkspaceDir(invocation: unknown): string | null {
+  try {
+    const agent = (invocation as { agent?: { session?: { header?: { cwd?: unknown } } } } | null)?.agent
+    const cwd = agent?.session?.header?.cwd
+    return typeof cwd === 'string' && cwd.trim() !== '' ? cwd.trim() : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Build the `/scidata-floating` command. The host orchestration module is
  * imported lazily on first use so registering the command costs nothing at
@@ -53,7 +64,13 @@ export function createFloatingCommand(options: FloatingCommandOptions = {}): Com
         return { kind: 'error', text: `Unknown scidata-floating mode "${(invocation.rawInput ?? '').trim()}" (expected: open | close | status | refresh)` }
       }
       try {
-        const hostOptions: FloatingHostOptions = { ...options }
+        // 0.3.16: the DSH session header carries the user's workspace cwd
+        // (e.g. C:\Users\...\Deepseek_2); pass it so the host can locate the
+        // actual scidata-pipeline checkout / CSV files instead of the profile dir.
+        const sessionCwd = invocationWorkspaceDir(invocation)
+        const hostOptions: FloatingHostOptions = sessionCwd && !options.workspaceDir
+          ? { ...options, workspaceDir: sessionCwd }
+          : { ...options }
         let status: FloatingStatusPayload
         if (parsed.mode === 'open') status = await host.openFloatingWindow(hostOptions)
         else if (parsed.mode === 'close') status = await host.closeFloatingWindow(hostOptions)

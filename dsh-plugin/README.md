@@ -14,7 +14,7 @@ SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门
 
 ![0.3.13 已发布真实界面：逐项详情浏览器关闭后点击恢复胶囊完整恢复](assets/screenshot-20-inspector-reopened.png)
 
-## 0.3.15：双面板同步「数据清洗规则面板」（当前版本，本地验证通过，合并 main 后发布 npm 0.3.15）
+## 0.3.15：双面板同步「数据清洗规则面板」（历史版本，已发布 npm 0.3.15）
 
 - **版本顺延说明**：用户本轮表述“升级到 0.3.14”，但 npm `dsh-scidata-plugin@0.3.14` 上一轮已经发布占用，按版本顺延规则本轮实际发布 **0.3.15**。
 - **两个面板左侧都新增「数据清洗规则面板」**：DSH 顶部「数据面板」内嵌页左侧 + 系统级独立悬浮窗面板左侧均新增同一套只读交互规则控件：规则预置选择/命名保存/删除、目标列多选（`value` / `cost_ms`）、缺失值填充策略（`median` / `mean` / `ffill` / `bfill` / `constant` + 常数填充值）、异常值处理方法（`iqr` + `iqrK`、`mad` + `madK`、`zscore` + `zscoreK`、`percentile` + `percentileLow/High`）、恢复默认与主按钮「确认并清洗」。
@@ -23,6 +23,13 @@ SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门
 - **只有明确点击「确认并清洗」才执行清洗**：打开面板、加载默认规则/列/预置/历史、修改草稿均只读，不触发清洗；仅 `POST /api/cleaning/confirm` 才调用既有 Python 核心 1.0.4 CLI（`python -m scidata_pipeline clean --config <派生 config>`，随后 `validate` 生成质量门禁报告）。原始样本 CSV 与原始配置只读取并做清洗前后 SHA-256 比对（不一致即报错中止，不改原始文件）；派生 cleaned.csv / summary / manifest / validation / trace.json 写入独立 `cleaning-runs/<runId>/` 目录并保留 20 条历史，trace 记录 `triggeredBy: "explicit-confirm"`、规则快照、输入/配置哈希、产物路径，可复现可追溯。
 - **结果刷新**：确认成功后悬浮窗的只读快照切到已确认清洗派生审计结果并广播 `update` + `cleaning`，内嵌面板与悬浮窗同步刷新；悬浮窗手动刷新优先重读上次已确认 run 产物，无确认 run 才回退原始只读 baseline audit；重启服务只恢复上次已确认 run 的派生结果，不会自动清洗。
 - **其余全部不变**：只读复述/审计/验证/可视化定位、普通对话不显式调用不自动清洗、不隐式修改原始文件、Python 核心 1.0.4（Python 代码未改）、旧入口/旧 tag、demo 输出（填充缺失 1、截断异常 1、样本数 30）、视频展示与底部任务面板叠加几何锁、右侧逐项详情浏览器、系统悬浮窗拖动/缩放/停靠/置顶/最大化/折叠/记忆/关闭主窗仍运行等能力均保持。
+
+## 0.3.16：修复内嵌数据面板样式/视频与规则面板数据源绑定（当前版本，本地验证通过，合并 main 后发布 npm 0.3.16）
+
+- **内嵌「数据面板」恢复可视化与视频背景**：真实 DSH 热更新会保留旧 `<style id="dsh-sd-styles">`，0.3.15 的 `ensureStyles()` 只在 id 不存在时注入，导致新增的 `dashboard-shell/main/cleaner` CSS 缺失、内嵌页退化为裸文本且视频背景样式丢失（独立悬浮窗独立加载 CSS 所以正常）。`STYLES_VERSION` 改为 `0.3.16`，旧 style 存在时比对 `data-version` 与内容并刷新；`.dsh-sd-cleaner` 补 `box-sizing: border-box; min-height: 0`。内嵌页恢复“左侧规则面板 + 视频背景 + 右侧数据卡片/详情”，视频保持清晰完整、四边窄羽化、无明显空隙、播完随机瞬时切换，任务面板叠加时视频剖面大小/位置不变。
+- **修复规则面板数据源/列识别与绑定**：真实 DSH 插件进程 `projectRoot` 是 profile 目录（无 `configs/demo.yaml` / `examples/sample_raw.csv`），导致列/行数读取为空并误报“未发现可用数值列 / 数据不可用”。新增共享 `projectRoot` 解析器（`src/scidata/projectRoot.ts`）接入工具、悬浮窗 host/command/server，按会话 workspace 定位真实仓库；`CleaningManager` 新增 `workspaceDir`/`setWorkspace` 与 `sourceOverride`：支持同源默认 demo 源、当前 CSV 路径（只读校验）、粘贴 CSV（写入 `<stateDir>/cleaning-sources/pasted-*.csv` 派生副本，不改原始文件），绑定后自动识别数值列并规范化草稿；缺文件/无表头/无数值列时给出可操作 `sourceHint`。内嵌面板与独立悬浮窗均新增数据源区（文件名/行数、路径输入+绑定、粘贴 CSV、恢复默认源）。
+- **只读与显式确认不变**：新增 `POST /api/cleaning/source` 与 `/api/cleaning/workspace` 仅做只读绑定，不调用 Python、不清洗；仍只有打开面板、调节规则并点击「确认并清洗」才执行 Python 核心 1.0.4 `clean` + `validate`；普通对话未显式调用或面板未确认不清洗，原始输入/配置只读且清洗前后 SHA-256 校验，结果/历史/`trace.json`（额外记录 `source` 与 `configBeforeSha256`）可追溯；Python 核心 1.0.4、只读原则、旧入口/旧 tag、demo 输出（填充缺失 1、截断异常 1、样本数 30）与既有面板/悬浮窗/视频/详情功能不回退。
+- **真实验证**：隔离 DSH Web 全流程 UAT 通过（main/float 0 errors）：内嵌默认源 30 行 / `value,cost_ms`；路径绑定 `saved-new.csv` 识别 `amount,latency` / 3 行且未清洗；粘贴 CSV 绑定派生副本 3 行 / `value,cost_ms` 且未清洗；内嵌确认 `constant 7 + percentile 5–95`（30 行/填充 1/截断 4/PASS），悬浮窗确认 `ffill + zscore k=3`（30 行/填充 1/截断 1/PASS），两侧 SSE 同步、输入 SHA 前后一致。TS **275/275**（9 文件）、Python **96/96**、三套 `tsc --noEmit`、`node --check client.js`、`audit --check` 21/21、`sync-dashboard --check` 通过。真实对比：`bench/interaction-0.3.16.json` 冷导航 53→52 ms、DOM 1416→1426（+10 数据源控件）、12 卡/66 项/6 KPI/charts 不变、0 错误；`bench/results-load-0.3.16.json`（21 进程交错 A/B）import 43.75→43.80 ms、create 3.63→3.39 ms、import 堆增量 3,255,912→3,317,592 B、RSS 增量 6,184,960→6,332,416 B，导出 74/工具 4 不变；`bench/package-stats-0.3.16.json` 46 文件、tarball 约 80.4 MB（精确字节见 `bench/package-stats-0.3.16.json` 与发布回执），无新增依赖（仍仅 `yaml@2.9.1`）。真实截图见 `tmp/uat-cleaning-0316/`（`embedded-01-default.png`、`embedded-02-bound-path.png`、`embedded-03-confirmed.png`、`embedded-04-synced-after-floating-confirm.png`、`floating-01-synced-from-embedded.png`、`floating-02-pasted-bound.png`、`floating-03-confirmed.png`）。
 
 ## 0.3.14：插件市场展示页与卡片优化（历史版本，已发布 npm 0.3.14）
 

@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.16（`dsh-scidata-plugin`，2026-12-27，配合 Python 核心 1.0.4）
+
+- **修复 DSH 顶部「数据面板」内嵌页退化为原始文本/错乱布局且背景视频消失**：根因是真实 DSH 热更新后宿主文档仍保留旧 `<style id="dsh-sd-styles">`，0.3.15 `ensureStyles()` 只在 id 不存在时注入，导致 0.3.15 新增的 `dashboard-shell/main/cleaner` CSS 从未写入内嵌页（独立悬浮窗为独立页面重新加载 CSS 所以正常）。`STYLES_VERSION` 升为 `0.3.16`，旧 style 存在时比对 `data-version` 与内容并刷新；`.dsh-sd-cleaner` 补 `box-sizing: border-box; min-height: 0`。内嵌页恢复左侧规则面板 + 清晰完整视频背景（四边窄羽化、无大空隙、播完随机瞬时切换）+ 右侧只读数据卡片/详情，底部任务面板拉起时视频剖面大小和位置不变。
+- **修复左侧「数据清洗规则面板」数据源/列识别绑定**：真实 DSH 插件进程 `projectRoot` 为 profile 目录，没有 `configs/demo.yaml` / `examples/sample_raw.csv`，而会话 workspace 指向含仓库的工作区，导致列/行数读取失败误报“未发现可用数值列 / 数据不可用”。新增共享 `projectRoot` 解析器并接入工具调用、悬浮窗 host/command/server：按 explicit > env > workspace > cwd > pluginRoot 解析真实仓库；`CleaningManager` 支持 `workspaceDir`/`setWorkspace`、默认同源源、当前 CSV 路径绑定（只读校验）与粘贴 CSV 派生副本（`<stateDir>/cleaning-sources/pasted-*.csv`，不改原始文件），绑定后自动识别列/数值列并规范化草稿，真实不可用时给出可操作 `sourceHint`；新增 `POST /api/cleaning/source` 与 `/api/cleaning/workspace`（只读、不调用 Python）；确认清洗的 `trace.json` 额外记录 `source` 与 `configBeforeSha256`。
+- **双面板同步与只读确认门控不变**：内嵌与悬浮窗都显示「数据源」控件并可绑定默认源/路径/粘贴 CSV；绑定不触发清洗，仍只有打开面板、调规则并点击「确认并清洗」才运行 Python 核心 1.0.4 `clean` + `validate`；普通对话未显式调用或面板未确认不清洗，原始文件只读且 SHA 校验一致，结果与历史可追溯；保存预置、右侧详情、视频、悬浮窗、任务面板几何锁全部保留。
+- **真实验证与对比**：真实隔离 DSH Web UAT 全流程通过（main/float errors 0，截图 `tmp/uat-cleaning-0316/embedded-*.png` / `floating-*.png`）：默认源 30 行/`value,cost_ms`、路径绑定 3 行/`amount,latency` 未清洗、粘贴 CSV 3 行/派生副本未清洗、两侧保存预置并分别显式确认（constant+percentile：30/填充 1/截断 4/PASS；ffill+zscore k=3：30/填充 1/截断 1/PASS）且内嵌与悬浮窗经 SSE 同步，输入 SHA 前后不变。TS **275/275**（9 文件）、Python **96/96**、三套 `tsc --noEmit`、`node --check client.js`、`audit --check` 21/21、`sync-dashboard --check` 通过；交互基准 `bench/interaction-0.3.16.json`：open 53→52 ms、DOM 1416→1426（+10 数据源控件）、12 卡/66 项/6 KPI/charts 不变、0 错误；加载基准 `bench/results-load-0.3.16.json`（21 进程交错 A/B）：import 43.75→43.80 ms、create 3.63→3.39 ms、堆增量 +3,255,912→+3,317,592 B、RSS 增量 6,184,960→6,332,416 B，导出 74/工具 4 不变；`bench/package-stats-0.3.16.json`：46 文件、tarball 约 80.4 MB（精确字节见 `bench/package-stats-0.3.16.json` 与发布回执）；无新增依赖（仍仅 `yaml@2.9.1`）。Python 核心保持 1.0.4、只读不改数、旧入口/旧 tag/demo 输出（填充缺失 1、截断异常 1、样本数 30）不变。合并 main 后立即发布 npm 0.3.16 并同步社区条目/索引。
+
 ### DSH Plugin 0.3.15（`dsh-scidata-plugin`，2026-12-27，配合 Python 核心 1.0.4）
 
 - **版本说明**：用户本轮原话要求升到 0.3.14，但 npm `dsh-scidata-plugin@0.3.14` 已是 latest（上一轮已发布、不可重发），按顺延规则本轮实际版本为 `0.3.15`。

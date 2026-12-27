@@ -258,7 +258,16 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2
 .cl-note { font-size: 9.5px; line-height: 1.55; color: var(--text-3); padding: 0 1px; }
 .cl-run { padding-top: 7px; border-top: 1px dashed var(--line); }
 .cl-empty, .cl-loading { padding: 16px 10px; text-align: center; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
-.cl-empty-inline { font-size: 10.5px; color: var(--warn); }
+.cl-empty-inline { font-size: 10.5px; color: var(--warn); line-height: 1.5; white-space: normal; }
+.cl-source-box { display: flex; flex-direction: column; gap: 6px; padding: 7px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2); }
+.cl-source-box.is-bad { border-color: color-mix(in srgb, var(--fail) 46%, transparent); background: color-mix(in srgb, var(--fail) 8%, transparent); }
+.cl-source-box.is-bound { border-color: color-mix(in srgb, var(--accent) 36%, transparent); }
+.cl-source-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.cl-source-paste { display: flex; flex-direction: column; gap: 5px; }
+.cl-textarea { min-height: 62px; max-height: 128px; height: 62px; padding: 6px 8px; line-height: 1.45; resize: vertical; font-family: var(--mono); font-size: 10px; }
+.cl-source-hint { font-size: 9.5px; line-height: 1.5; color: var(--text-3); word-break: break-word; user-select: text; }
+.cl-source-hint.is-bad { color: var(--fail); }
+.cl-source-hint.is-ok { color: var(--ok); }
 .cl-run-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
 .cl-run-grid > div { display: flex; flex-direction: column; gap: 1px; padding: 5px 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); min-width: 0; }
 .cl-run-grid span { font-size: 9.5px; color: var(--text-3); }

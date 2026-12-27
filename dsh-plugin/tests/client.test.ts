@@ -1203,6 +1203,142 @@ describe('client.js video data panel (0.3.14)', () => {
     }
   })
 
+  it('0.3.16: refreshes a stale <style id="dsh-sd-styles"> from a hot-reloaded 0.3.15 document so embedded layout/video stay styled', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
+    const mounted = mountDock(execute)
+    await resetRoot()
+    // Simulate DSH hot-reload: the host document still holds the old 0.3.15 CSS.
+    document.getElementById('dsh-sd-styles')?.remove()
+    const stale = document.createElement('style')
+    stale.id = 'dsh-sd-styles'
+    stale.setAttribute('data-version', '0.3.15')
+    stale.textContent = '.dsh-sd-video-page { color: red; }'
+    document.head.appendChild(stale)
+    try {
+      renderVideoView(mounted)
+      await flush()
+      const style = document.getElementById('dsh-sd-styles')!
+      expect(style).toBe(stale)
+      expect(style.getAttribute('data-version')).toBe('0.3.16')
+      expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
+      expect(style.textContent).toContain('.dsh-sd-cleaner')
+      expect(style.textContent).toContain('.dsh-sd-video-page')
+      expect(style.textContent).not.toBe('.dsh-sd-video-page { color: red; }')
+      // Re-rendering with identical STYLES does not rewrite the stylesheet.
+      const before = style.textContent
+      React.act(() => { root?.render(React.createElement(React.Fragment)) })
+      expect(document.getElementById('dsh-sd-styles')!.textContent).toBe(before)
+    } finally {
+      stale.remove()
+    }
+  })
+
+  it('0.3.16: binds a pasted CSV / path from the embedded cleaning panel without confirming or cleaning', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
+    const defaults = {
+      valueColumns: ['value'], costColumn: 'cost_ms', idColumns: ['sim_id', 'step'],
+      fillStrategy: 'median', fillValue: 0, outlierMethod: 'iqr', iqrK: 1.5, madK: 3, zscoreK: 3, percentileLow: 1, percentileHigh: 99,
+    }
+    const state: Record<string, any> = {
+      ok: true, schema: 'scidata-cleaning-state/v1', pluginVersion: '0.3.16', readonly: true,
+      defaults, defaultsSource: 'configs/demo.yaml + Python Core 1.0.4 PipelineConfig defaults', defaultsConfig: 'configs/demo.yaml',
+      defaultsConfigSha256: 'a'.repeat(64), projectRoot: 'C:/repo', workspaceDir: 'C:/workspace',
+      columns: ['sim_id', 'step', 'value', 'cost_ms'], availableColumns: ['value', 'cost_ms'], numericColumns: ['value', 'cost_ms'],
+      idColumns: ['sim_id', 'step'], rowCount: 30,
+      input: { path: 'C:/repo/examples/sample_raw.csv', name: 'sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64) },
+      source: { kind: 'default', label: '默认数据源（sample_raw.csv）', path: 'C:/repo/examples/sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64), bound: false },
+      sourceHint: '默认数据源与对话调用同源（configs/demo.yaml）：sample_raw.csv（30 行）。',
+      presets: [{ id: 'builtin-default', name: '内置默认（与对话同源）', builtin: true, rules: defaults, createdAt: null, updatedAt: null }],
+      draft: { ...defaults }, draftPresetId: 'builtin-default', draftClientId: null, draftUpdatedAt: null,
+      running: false, error: null, lastRun: null, history: [],
+    }
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, init })
+      if (url.endsWith('/api/media')) return { ok: true, status: 200, json: async () => ({ ok: true, count: 1, media: [{ name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4' }] }) }
+      if (url.endsWith('/api/cleaning/state')) return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
+      if (url.endsWith('/api/cleaning/source')) {
+        const body = JSON.parse(String(init?.body || '{}'))
+        if (body.kind === 'csv') {
+          state.input = { path: 'C:/state/cleaning-sources/pasted-new.csv', name: 'pasted-new.csv', exists: true, bytes: 42, sha256: 'd'.repeat(64) }
+          state.source = { kind: 'pasted', label: '粘贴 CSV（pasted-new.csv）', path: state.input.path, exists: true, bytes: 42, sha256: 'd'.repeat(64), bound: true }
+          state.rowCount = 2
+          state.columns = ['value', 'cost_ms']
+          state.availableColumns = ['value', 'cost_ms']
+          state.sourceHint = '已绑定粘贴 CSV：pasted-new.csv（2 行，42 B）；原始文件只读未改动。'
+        } else if (body.kind === 'path') {
+          state.input = { path: 'C:/workspace/current.csv', name: 'current.csv', exists: true, bytes: 64, sha256: 'e'.repeat(64) }
+          state.source = { kind: 'file', label: '当前数据文件（current.csv）', path: 'C:/workspace/current.csv', exists: true, bytes: 64, sha256: 'e'.repeat(64), bound: true }
+          state.rowCount = 3
+          state.availableColumns = ['amount', 'latency']
+          state.sourceHint = '已绑定当前数据文件：current.csv（3 行，64 B）；原始文件只读未改动。'
+        } else {
+          state.source = { kind: 'default', label: '默认数据源（sample_raw.csv）', path: 'C:/repo/examples/sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64), bound: false }
+          state.availableColumns = ['value', 'cost_ms']
+          state.rowCount = 30
+        }
+        return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(state)) }
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false, error: 'not found' }) }
+    })
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch
+    ;(globalThis as { fetch?: unknown }).fetch = fetchMock
+    try {
+      const mounted = mountDock(execute)
+      await resetRoot()
+      renderVideoView(mounted)
+      await flush(60)
+      const cleaner = find('.dsh-sd-cleaner')
+      expect(cleaner.querySelector('[data-cleaning-source]')).not.toBeNull()
+      expect(cleaner.querySelector('[data-clean-source-hint]')?.textContent).toContain('与对话调用同源')
+      expect(cleaner.textContent).toContain('sample_raw.csv · 30 行')
+      expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(0)
+
+      // Bind a saved CSV path relative to the session workspace.
+      const pathInput = cleaner.querySelector<HTMLInputElement>('[data-clean-source-path]')!
+      setNativeValue(pathInput, 'current.csv')
+      React.act(() => { pathInput.dispatchEvent(new Event('input', { bubbles: true })) })
+      const pathBtn = cleaner.querySelector<HTMLButtonElement>('[data-clean-source-bind="path"]')!
+      await React.act(async () => { pathBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flush(20)
+      const pathCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/source'))
+      expect(pathCalls).toHaveLength(1)
+      expect(JSON.parse(String(pathCalls[0]!.init?.body))).toMatchObject({ kind: 'path', path: 'current.csv' })
+      expect(cleaner.getAttribute('data-cleaning-source-kind')).toBe('file')
+      expect(cleaner.textContent).toContain('current.csv · 3 行')
+      const checks = Array.from(cleaner.querySelectorAll<HTMLInputElement>('.dsh-sd-cl-check input[type="checkbox"]'))
+      expect(checks.map((c) => c.value)).toEqual(['amount', 'latency'])
+      expect(cleaner.textContent).toContain('已绑定当前数据文件')
+      expect(cleaner.querySelector<HTMLButtonElement>('[data-cleaning-confirm="true"]')!.disabled).toBe(false)
+
+      // Paste CSV text and bind it: still no cleaning/confirm call.
+      const toggle = cleaner.querySelector<HTMLButtonElement>('[data-clean-source-toggle="true"]')!
+      await React.act(async () => { toggle.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      const textarea = cleaner.querySelector<HTMLTextAreaElement>('.dsh-sd-cl-textarea')!
+      expect(textarea).not.toBeNull()
+      setNativeValue(textarea, 'value,cost_ms\n1,10\n,20\n')
+      React.act(() => { textarea.dispatchEvent(new Event('input', { bubbles: true })) })
+      const csvBtn = cleaner.querySelector<HTMLButtonElement>('[data-clean-source-bind="csv"]')!
+      await React.act(async () => { csvBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flush(20)
+      const allSourceCalls = calls.filter((c) => c.url.endsWith('/api/cleaning/source'))
+      expect(allSourceCalls).toHaveLength(2)
+      expect(JSON.parse(String(allSourceCalls[1]!.init?.body))).toMatchObject({ kind: 'csv', csvText: 'value,cost_ms\n1,10\n,20' })
+      expect(cleaner.getAttribute('data-cleaning-source-kind')).toBe('pasted')
+      expect(cleaner.textContent).toContain('pasted-new.csv · 2 行')
+      expect(cleaner.textContent).toContain('原始文件只读未改动')
+      expect(calls.filter((c) => c.url.endsWith('/api/cleaning/confirm'))).toHaveLength(0)
+      const resetBtn = cleaner.querySelector<HTMLButtonElement>('[data-clean-source-reset="true"]')!
+      await React.act(async () => { resetBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flush(20)
+      const afterReset = calls.filter((c) => c.url.endsWith('/api/cleaning/source'))
+      expect(JSON.parse(String(afterReset[2]!.init?.body))).toMatchObject({ kind: 'default' })
+      expect(cleaner.getAttribute('data-cleaning-source-kind')).toBe('default')
+    } finally {
+      ;(globalThis as { fetch?: unknown }).fetch = originalFetch
+    }
+  })
+
   it('removes legacy in-tab dashboard code/data and styles the video page with host tokens only', () => {
     const source = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
     for (const legacy of [

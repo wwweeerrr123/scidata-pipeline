@@ -236,7 +236,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     @media (prefers-reduced-motion: reduce) { .dsh-sd-video-orb { animation: none; } }
     .dsh-sd-dashboard-shell { position: relative; display: flex; align-items: stretch; width: 100%; height: 100%; min-height: 100%; flex: 1 1 auto; align-self: stretch; overflow: hidden; background: var(--dsw-alias-bg-base, Canvas); color: var(--dsw-alias-label-primary); }
     .dsh-sd-dashboard-main { position: relative; flex: 1 1 auto; display: flex; align-items: stretch; min-width: 0; min-height: 0; height: 100%; align-self: stretch; overflow: hidden; }
-    .dsh-sd-cleaner { flex: 0 0 304px; width: 304px; height: 100%; min-width: 0; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 16px; border-right: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, Canvas)); color: var(--dsw-alias-label-primary); }
+    .dsh-sd-cleaner { box-sizing: border-box; flex: 0 0 304px; width: 304px; height: 100%; min-width: 0; min-height: 0; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px 12px 16px; border-right: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1, var(--dsw-alias-bg-base, Canvas)); color: var(--dsw-alias-label-primary); }
     .dsh-sd-cleaner *, .dsh-sd-cleaner *::before, .dsh-sd-cleaner *::after { box-sizing: border-box; }
     .dsh-sd-cl-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
     .dsh-sd-cl-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -286,6 +286,13 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     .dsh-sd-cl-trace .is-ok { color: var(--dsw-alias-state-success-primary); font-weight: 600; }
     .dsh-sd-cl-trace .is-bad { color: var(--dsw-alias-state-error-primary); font-weight: 600; }
     .dsh-sd-cl-empty { padding: 10px 8px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2); font-size: 11px; line-height: 1.55; color: var(--dsw-alias-label-secondary); text-align: center; }
+    .dsh-sd-cl-srcbox { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base, Canvas); }
+    .dsh-sd-cl-srcbox.is-bad { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 46%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, transparent); }
+    .dsh-sd-cl-srcbox.is-bound { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 36%, transparent); }
+    .dsh-sd-cl-textarea { width: 100%; min-height: 62px; max-height: 130px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-base, Canvas); color: var(--dsw-alias-label-primary); font: inherit; font-size: 11.5px; line-height: 1.45; resize: vertical; outline: none; user-select: text; }
+    .dsh-sd-cl-textarea:focus { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 18%, transparent); }
+    .dsh-sd-cl-note.is-bad { color: var(--dsw-alias-state-error-primary); }
+    .dsh-sd-cl-note.is-ok { color: var(--dsw-alias-state-success-primary); }
     @media (max-width: 1024px) { .dsh-sd-cleaner { flex-basis: 272px; width: 272px; } }
     @media (max-width: 720px) {
       .dsh-sd-dashboard-shell { flex-direction: column; overflow-y: auto; }
@@ -297,13 +304,28 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // One shared <style> element in document.head instead of an inline <style>
     // per render: the feedback + video-page stylesheet is parsed once per
     // document (0.3.5 removed the old ~46 KB in-tab dashboard stylesheet).
+    // 0.3.16: hot-reloaded plugins keep the previous <style id="dsh-sd-styles">
+    // in the host document; returning early left the new embedded panel DOM
+    // unstyled (raw text / broken layout / missing video). Always refresh the
+    // stylesheet when its content or version changed.
     const STYLES_ID = 'dsh-sd-styles';
+    const STYLES_VERSION = '0.3.16';
     function ensureStyles() {
       if (typeof document === 'undefined' || !document.head) return undefined;
-      if (document.getElementById(STYLES_ID)) return undefined;
+      const existing = document.getElementById(STYLES_ID);
+      if (existing) {
+        try {
+          if (existing.getAttribute('data-version') !== STYLES_VERSION || existing.textContent !== STYLES) {
+            existing.textContent = STYLES;
+            existing.setAttribute('data-version', STYLES_VERSION);
+          }
+        } catch (error) { /* non-DOM hosts */ }
+        return undefined;
+      }
       try {
         const el = document.createElement('style');
         el.id = STYLES_ID;
+        el.setAttribute('data-version', STYLES_VERSION);
         el.textContent = STYLES;
         document.head.appendChild(el);
       } catch (error) { /* non-DOM hosts */ }
@@ -646,6 +668,12 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       const [busy, setBusy] = useState(false)
       const [name, setName] = useState('')
       const [notice, setNotice] = useState('')
+      // 0.3.16: explicit CSV source binding (current file path or pasted CSV).
+      const [sourcePath, setSourcePath] = useState('')
+      const [pasteOpen, setPasteOpen] = useState(false)
+      const [pasteText, setPasteText] = useState('')
+      const [sourceName, setSourceName] = useState('')
+      const [sourceBusy, setSourceBusy] = useState(false)
       const stateRef = useRef(null)
       stateRef.current = state
 
@@ -795,6 +823,40 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
         scheduleDraft(prev.defaults, 'builtin-default')
       }, [scheduleDraft])
 
+      // 0.3.16: bind the panel's data source without running any cleaning.
+      const bindSource = useCallback((body, okMessage) => {
+        if (sourceBusy) return
+        setSourceBusy(true)
+        setError('')
+        setNotice('')
+        postState('api/cleaning/source', Object.assign({ clientId: clientIdRef.current }, body))
+          .then((payload) => {
+            applyState(payload)
+            const rows = payload && typeof payload.rowCount === 'number' ? payload.rowCount : 0
+            const cols = payload && Array.isArray(payload.availableColumns) ? payload.availableColumns.length : 0
+            setNotice(okMessage + ' · ' + fmtCleanInt(rows) + ' 行 · ' + fmtCleanInt(cols) + ' 个可用数值列 · 尚未清洗')
+          })
+          .catch((err) => setError(err && err.message ? err.message : '数据源绑定失败'))
+          .then(() => { if (mountedRef.current) setSourceBusy(false) })
+      }, [applyState, postState, sourceBusy])
+
+      const onBindPath = useCallback(() => {
+        const path = String(sourcePath || '').trim()
+        if (!path) { setError('请输入要绑定的 CSV 文件路径（可相对当前会话目录）'); return }
+        bindSource({ kind: 'path', path }, '已绑定当前 CSV 文件')
+      }, [bindSource, sourcePath])
+
+      const onBindDefault = useCallback(() => {
+        bindSource({ kind: 'default' }, '已恢复默认同源数据源')
+      }, [bindSource])
+
+      const onBindCsv = useCallback(() => {
+        const text = String(pasteText || '').trim()
+        if (!text) { setError('请粘贴包含表头和数据的 CSV 内容'); return }
+        const trimmedName = String(sourceName || '').trim()
+        bindSource({ kind: 'csv', csvText: text, name: trimmedName || undefined }, '已绑定粘贴的 CSV 内容')
+      }, [bindSource, pasteText, sourceName])
+
       const onConfirm = useCallback(() => {
         const prev = stateRef.current
         if (!prev || busy || prev.running) return
@@ -904,10 +966,34 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       const overall = lastResults && lastResults.gates ? String(lastResults.gates.overall || '—') : '—'
       const overallClass = overall.toUpperCase() === 'PASS' ? 'is-ok' : overall === '—' ? '' : 'is-warn'
 
-      return h('aside', { className: 'dsh-sd-cleaner', 'data-cleaning-panel': 'true', 'data-cleaning-sync': String(state.draftUpdatedAt || ''), 'aria-label': '数据清洗规则面板' },
+      const sourceInfo = state.source || null
+      const sourceBound = Boolean(sourceInfo && sourceInfo.bound)
+      const sourceBad = !state.input || !state.input.exists || cols.length === 0
+      const sourceHint = typeof state.sourceHint === 'string' ? state.sourceHint : ''
+      const inputLabel = state.input && state.input.name ? state.input.name : ''
+      return h('aside', { className: 'dsh-sd-cleaner', 'data-cleaning-panel': 'true', 'data-cleaning-sync': String(state.draftUpdatedAt || ''), 'data-cleaning-source-kind': sourceInfo ? String(sourceInfo.kind || 'default') : 'default', 'aria-label': '数据清洗规则面板' },
         h('div', { className: 'dsh-sd-cl-head' },
           h('div', { className: 'dsh-sd-cl-title' }, h('b', null, '数据清洗规则面板'), h('span', { className: 'dsh-sd-cl-sub' }, '只读审计 · 两侧同步 · 确认后才清洗')),
-          h('span', { className: 'dsh-sd-cl-src', title: String(state.defaultsSource || '') }, '同源 demo.yaml')
+          h('span', { className: 'dsh-sd-cl-src', title: String(state.defaultsSource || '') }, sourceBound ? '已绑定 CSV' : '同源 demo.yaml')
+        ),
+        h('section', { className: 'dsh-sd-cl-sec' },
+          h('div', { className: 'dsh-sd-cl-label' }, h('span', null, '数据源'), h('span', { className: 'dsh-sd-cl-hint' }, state.input && state.input.exists ? (inputLabel + ' · ' + fmtCleanInt(state.rowCount) + ' 行') : '未找到数据文件')),
+          h('div', { className: 'dsh-sd-cl-srcbox' + (sourceBad ? ' is-bad' : sourceBound ? ' is-bound' : ''), 'data-cleaning-source': 'true' },
+            h('div', { className: 'dsh-sd-cl-row' },
+              h('input', { className: 'dsh-sd-cl-input', type: 'text', placeholder: '绑定当前 CSV 路径（相对会话目录或绝对路径）', value: sourcePath, 'data-clean-source-path': 'true', 'aria-label': '绑定当前 CSV 路径', onChange: (e) => setSourcePath(e.target.value) }),
+              h('button', { type: 'button', className: 'dsh-sd-cl-mini', 'data-clean-source-bind': 'path', disabled: sourceBusy || running, onClick: onBindPath }, sourceBusy ? '绑定中…' : '绑定')
+            ),
+            h('div', { className: 'dsh-sd-cl-row' },
+              h('button', { type: 'button', className: 'dsh-sd-cl-mini', 'data-clean-source-toggle': 'true', disabled: sourceBusy || running, onClick: () => setPasteOpen((v) => !v) }, pasteOpen ? '收起粘贴 CSV' : '粘贴 CSV 内容'),
+              sourceBound ? h('button', { type: 'button', className: 'dsh-sd-cl-mini', 'data-clean-source-reset': 'true', disabled: sourceBusy || running, onClick: onBindDefault }, '恢复默认源') : null
+            ),
+            pasteOpen ? h('div', { className: 'dsh-sd-cl-sec', 'data-clean-source-paste': 'true' },
+              h('input', { className: 'dsh-sd-cl-input', type: 'text', maxLength: 60, placeholder: '来源名称（可选，如 pasted.csv）', value: sourceName, 'aria-label': '粘贴 CSV 来源名称', onChange: (e) => setSourceName(e.target.value) }),
+              h('textarea', { className: 'dsh-sd-cl-textarea', placeholder: '粘贴 CSV 文本（首行为表头，至少 1 行数据）…', value: pasteText, 'aria-label': '粘贴 CSV 内容', onChange: (e) => setPasteText(e.target.value) }),
+              h('button', { type: 'button', className: 'dsh-sd-cl-mini is-save', 'data-clean-source-bind': 'csv', disabled: sourceBusy || running, onClick: onBindCsv }, sourceBusy ? '绑定中…' : '绑定粘贴数据')
+            ) : null,
+            sourceHint ? h('div', { className: 'dsh-sd-cl-note' + (sourceBad ? ' is-bad' : sourceBound ? ' is-ok' : ''), 'data-clean-source-hint': 'true' }, sourceHint) : null
+          )
         ),
         h('section', { className: 'dsh-sd-cl-sec' },
           h('div', { className: 'dsh-sd-cl-label' }, h('span', null, '规则预置'), h('span', { className: 'dsh-sd-cl-hint' }, '内置默认与对话调用同源')),
@@ -927,9 +1013,9 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
           h('div', { className: 'dsh-sd-cl-label' }, h('span', null, '目标列'), h('span', { className: 'dsh-sd-cl-hint' }, '数值列 · 至少 1 个' + (state.input && state.input.name ? ' · ' + state.input.name : ''))),
           h('div', { className: 'dsh-sd-cl-checks' },
             cols.length > 0 ? cols.map((col) => h('label', { key: col, className: 'dsh-sd-cl-check' },
-              h('input', { type: 'checkbox', checked: Array.isArray(draft.valueColumns) && draft.valueColumns.indexOf(col) >= 0, onChange: (e) => changeRules('column', { col, checked: e.target.checked }) }),
+              h('input', { type: 'checkbox', value: col, checked: Array.isArray(draft.valueColumns) && draft.valueColumns.indexOf(col) >= 0, onChange: (e) => changeRules('column', { col, checked: e.target.checked }) }),
               h('span', null, col)
-            )) : h('div', { className: 'dsh-sd-cl-empty' }, '未发现可用数值列')
+            )) : h('div', { className: 'dsh-sd-cl-empty', 'data-clean-no-columns': 'true' }, sourceHint || '未发现可用数值列，请在「数据源」绑定 CSV 文件')
           )
         ),
         h('section', { className: 'dsh-sd-cl-sec dsh-sd-cl-grid' },
