@@ -1,0 +1,159 @@
+{
+  "schema": "scidata-audit/v1",
+  "pluginVersion": "0.3.14",
+  "algorithm": "sha256",
+  "generatedAt": "2026-12-27T02:46:23.474Z",
+  "checked": 21,
+  "total": 21,
+  "ok": true,
+  "note": "哈希在本地由 scripts/audit.mjs 核对；同一输入 + 配置 + 版本可复现同一运行指纹。审计只读，不修改数据。",
+  "files": [
+    {
+      "path": "bench/quality/demo-audit.json",
+      "label": "只读实时审计快照 demo-audit.json（scidata_pipeline audit）",
+      "sha256": "7d54e9db82a89285cfbddce75e203e5edd3ae2469c3cad006e542b66bc25bcdc",
+      "bytes": 3181,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/demo-summary.json",
+      "label": "demo 运行 summary 产物 1.0.4",
+      "sha256": "35d5f3076b3b8e95813e4890b25b2ee0ed349ae60bffe0b466b2bd1d79ef7994",
+      "bytes": 4261,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/results-0.3.0.json",
+      "label": "离线合成质量基准原始结果（0.3.0 冻结）",
+      "sha256": "e7ecf97889374f06ed24f1b34f820a82c33db1103068124cfd09efe6d9aef9d4",
+      "bytes": 11212,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/contract-demo.yaml",
+      "label": "Profile 契约 contract-demo.yaml",
+      "sha256": "a893e59c54a789a0402af7f3b01fbd1cfe4ff560606165d9b4df2662693b6406",
+      "bytes": 4546,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/validation-demo.json",
+      "label": "validate --baseline 校验输出",
+      "sha256": "a284d5e5e04225fd50ba9d021751487cb88016aee9f44684a4bc244b35fc1301",
+      "bytes": 2097,
+      "verified": true
+    },
+    {
+      "path": "bench/quality/demo-run-manifest.json",
+      "label": "运行 manifest（确定性指纹）",
+      "sha256": "495d0c920702e7399607ae10d96f6f163238a3c8574dcbb33c9286f9cb4ffd7b",
+      "bytes": 2620,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/results-0.3.5.json",
+      "label": "插件 vs CLI 基准 0.3.5（0.3.14 沿用基线）",
+      "sha256": "ea5560f5c252fffbbe56cfa3003f4c5424a17e7aa27dd0fbe0033b2f5b99027d",
+      "bytes": 9181,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/results-load-0.3.14.json",
+      "label": "加载 / 内存对比 0.3.14（真实 A/B：0.3.13 vs 0.3.14）",
+      "sha256": "40301fd80ccca43a850c5944c12fc6f7b7bec3f53a8f3e16a66c0155e41ca1c6",
+      "bytes": 1767,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/interaction-0.3.14.json",
+      "label": "交互对比 0.3.14（真实回环服务 + 浮窗）",
+      "sha256": "61169da45e4264f034922a1b787a0312b972d818b2c953781b1ef47e9ee6324e",
+      "bytes": 9424,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/floating-0.3.5.json",
+      "label": "系统浮窗原生窗口 / 进程 / 包体实测 0.3.5（0.3.14 沿用基线）",
+      "sha256": "027e1557517dd7aea03338dd339c8a5cf667cec626062ebc891a8206b3f3b090",
+      "bytes": 2903,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/bench/video-0.3.13.json",
+      "label": "数据面板多视频播放列表 UAT 0.3.13（0.3.14 沿用基线；真实 DSH 加载 / 随机切换 / 深浅色 / 移动端 / 降级 / 任务面板叠加）",
+      "sha256": "f713dda217faf128cac62ab4c9f785fad388bfbb48ba40736b823cc7cae015a9",
+      "bytes": 41945,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/floating/media/dashboard-01.mp4",
+      "label": "数据面板播放列表视频 1/7（随包内置）",
+      "sha256": "02215a460173ed4831b8dd560acec91bf053245b5e88d5a5827f1f5a746616ff",
+      "bytes": 4421495,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/floating/media/dashboard-02.mp4",
+      "label": "数据面板播放列表视频 2/7（随包内置）",
+      "sha256": "1b1f91a582079686d4577ab0652d438dbc0cd9b2ab459ee2689738267b33b203",
+      "bytes": 28057621,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/floating/media/dashboard-03.mp4",
+      "label": "数据面板播放列表视频 3/7（随包内置）",
+      "sha256": "99885d16861f219d98ca5d630f03a8dd434f5ef8c13abdcfbbdfb7456695a9ea",
+      "bytes": 5358867,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/floating/media/dashboard-04.mp4",
+      "label": "数据面板播放列表视频 4/7（随包内置）",
+      "sha256": "345045027e7f0ae748ea509f8f51e14d1b5fdea3b293c950677abcdd768c8f3b",
+      "bytes": 3637358,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/floating/media/dashboard-05.mp4",
+      "label": "数据面板播放列表视频 5/7（随包内置）",
+      "sha256": "cd979e52ddadd61ff7d42ed70773b1058c22f8ecbcba5948888b720a3f98ed09",
+      "bytes": 9775622,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/floating/media/dashboard-06.mp4",
+      "label": "数据面板播放列表视频 6/7（随包内置）",
+      "sha256": "56afe0f66e7b7dbbe8b3a4f9e3aa4a8155de6f306151724dc44e2f6343df70d0",
+      "bytes": 7952567,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/floating/media/dashboard-07.mp4",
+      "label": "数据面板播放列表视频 7/7（随包内置）",
+      "sha256": "ffd1564f777424d750fa1919a74966d86e26f94662c536674ffd000b823fb764",
+      "bytes": 13011613,
+      "verified": true
+    },
+    {
+      "path": "examples/sample_raw.csv",
+      "label": "只读输入样本 sample_raw.csv（折线/树状图/气泡图数据源）",
+      "sha256": "b1e33c350cdb8f0ab4c2ff2189782773e2b395b30e6166a6db4692a7f57dfa9d",
+      "bytes": 491,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/src/version.ts",
+      "label": "插件版本声明",
+      "sha256": "851de48cfcbc699bc5212afe639916f3a7587e0b919da19b6cfbc4e1036824a2",
+      "bytes": 611,
+      "verified": true
+    },
+    {
+      "path": "dsh-plugin/package.json",
+      "label": "插件 manifest 0.3.14",
+      "sha256": "c9f7ba0855a6cd920d9eb44ca5f9944fc6b4f3dba1ab14931f3c38019f4a0073",
+      "bytes": 3856,
+      "verified": true
+    }
+  ]
+}

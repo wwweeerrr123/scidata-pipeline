@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+### DSH Plugin 0.3.14（`dsh-scidata-plugin`，2026-12-27，配合 Python 核心 1.0.4）
+
+- **只改插件市场展示页/卡片（简介与截图）**：简介精简为两三行，只保留核心定位；英文简介（`package.json` description、`locale/en.json`）与中文简介（`locale/zh.json`、README 顶部）不再堆叠历史版本细节。`screenshots.json` 从 17 张（超出 awesome-dsh-plugin 1–8 张上限）收敛为 6 张 0.3.13 已发布真实界面截图（dsh-market 客户端上限 6 张、卡片取前 3 张）：真实原生悬浮窗、深色数据面板视频页、浅色悬浮窗、浅色数据面板视频页、底部任务面板叠加、逐项详情浏览器恢复；README 顶部在短简介后直接展示同一组 6 张截图。新增 `tests/market.test.ts` 3 项测试锁定简介长度/单行/无历史细节、截图数量与存在性及 README 顺序。
+- **其余全部不变**：只读复述/审计/验证/可视化与不自动改数原则、Python 核心 1.0.4（Python 代码未改）、旧入口/旧 tag、demo 输出（填充缺失 1、截断异常 1、样本数 30）、系统级悬浮窗、数据面板视频页、逐项详情浏览器及既有交互均未改；运行时依赖仍仅 `yaml@2.9.1`。
+- **验证与真实对比**：TS **260/260**（8 文件）、Python **96/96**、三套 `tsc --noEmit`、`node --check client.js`、`audit --check` 21/21、`sync-dashboard --check` 通过；`bench/interaction-0.3.14.json` 冷导航中位 60→47 ms（浮窗代码未改，同机波动）、DOM 1340 不变、12 卡 / 66 项 / 6 KPI / charts 不变、筛选 0.9 / 固定 2.5 / 搜索 0.3 / 排序 0.7 / 主题 0.1 / 键盘 9.8 / 恢复详情 4.5 / refresh 8.8 ms、0 错误；`bench/results-load-0.3.14.json`（15 进程交错 A/B）import 43.01→43.11 ms、create 3.60→3.64 ms、堆增量 3,261,720→3,271,256 B、RSS 增量 6,447,104→6,299,648 B，导出 74 / 工具 4 不变；`bench/package-stats-0.3.14.json` 46 文件约 80.4 MB（PNG 7,741,467 B）。合并 main 后立即发布 npm 0.3.14 并同步 awesome-dsh-plugin 社区条目/索引。
+
 ### DSH Plugin 0.3.13（`dsh-scidata-plugin`，2026-12-26，配合 Python 核心 1.0.4）
 
 - **版本说明**：用户原话要求升到 0.3.12，但 npm 0.3.12 已被上一轮占用，按「若已占用则顺延」实际发布 0.3.13。

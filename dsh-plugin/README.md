@@ -1,8 +1,27 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 **DSH（DeepSeek Harness）原生工具插件（Bundle）**，插件版本 `0.3.13`（用户本轮原话要求升到 0.3.12，但 npm `0.3.12` 已被上一轮发布占用，按「若已占用则顺延」规则实际发布版本为 `0.3.13`），适配仓库 `v1.0.4` 的 Python CLI。`0.3.13` 只改「数据面板」的视频素材与播放逻辑：删除旧的随包单段循环视频 `floating/media/dashboard-loop.mp4`，替换为 7 段新视频 `floating/media/dashboard-01.mp4` … `dashboard-07.mp4`（合计 72,215,143 B，H.264 High 1920×1080、无音轨、faststart）；`<video>` 去掉 `loop`，当前片段播完后 `onEnded` 从存活播放列表里**随机选择一段不同于当前的视频瞬间切换**（不淡入淡出、无转场、始终单 `<video>`），播放失败 `onError` 逐个跳过，全部不可用才进入优雅降级；服务端新增 `/api/media` 列表、`/media/<name>.mp4`（Range/HEAD/CORS、防目录穿越），旧 `/media/dashboard.mp4` 别名指向第一段，`/api/health` 增加 `mediaCount`。0.3.11/0.3.12 的清晰画面、满幅 16:9 适配盒、四边窄羽化融入主题底色、无大空隙/无脏边光斑硬框、底部任务面板叠加时视频几何不变全部保留；系统悬浮窗、逐项详情浏览器、只读实时审计与既有交互不变；Python 核心保持 1.0.4，只读复述/审计/验证/可视化定位不变。合并 main 后立即发布 npm 0.3.13 并同步社区条目。
+SciData-Pipeline 的 DSH 只读审计插件：清洗校验 CSV，提供质量门禁、实时面板与悬浮窗；只审计不改数。Python 核心 1.0.4。
 
-## 0.3.13：数据面板多视频播放列表（当前版本）
+![0.3.13 已发布真实界面：系统级独立悬浮窗（1800×1200，深色，12 卡 / 6 KPI / 66 项逐项详情默认打开）](assets/screenshot-13-floating-window.png)
+
+![0.3.13 已发布真实界面：数据面板多视频播放页（深色，满幅 16:9，四边窄羽化融入背景）](assets/screenshot-15-dashboard-video.png)
+
+![0.3.13 已发布真实界面：浅色主题悬浮窗与逐项详情浏览器](assets/screenshot-14-floating-light.png)
+
+![0.3.13 已发布真实界面：浅色主题数据面板视频页（满幅 16:9，四边窄羽化融入白底）](assets/screenshot-16-dashboard-video-light.png)
+
+![0.3.13 已发布真实界面：底部任务面板展开叠加，视频区位置与尺寸不变](assets/screenshot-21-task-overlay.png)
+
+![0.3.13 已发布真实界面：逐项详情浏览器关闭后点击恢复胶囊完整恢复](assets/screenshot-20-inspector-reopened.png)
+
+## 0.3.14：插件市场展示页与卡片优化（当前版本，本地验证通过，合并 main 后发布 npm 0.3.14）
+
+- **简介精简为两三行**：`package.json` description、`locale/en.json` 与 `locale/zh.json` 的 `meta.description`、社区市场条目 `description.en/zh` 统一改为核心定位简介（中文约 2 行、英文约 3 行）：只读审计插件，按显式配置清洗并校验 CSV，提供可复现摘要、质量/漂移门禁、实时数据面板与系统级悬浮窗；只复述、审计、验证与可视化，不自动改数；Python 核心 1.0.4。不再在简介里堆叠历史版本细节（历史细节保留在下方各版本章节与 CHANGELOG）。
+- **简介下展示代表性截图**：之前 `screenshots.json` 声明了 17 张图片，超过社区市场 `probe-screenshots.mjs` 的 1–8 张上限被判定为无效声明并回退到 README 抽取，且 dsh-market 客户端最多展示 6 张；0.3.14 改为 6 张此前 0.3.13 已发布的代表性真实截图（顺序：真实原生悬浮窗、深色数据面板视频页、浅色悬浮窗、浅色数据面板视频页、底部任务面板叠加、逐项详情恢复）。README 顶部在简介后直接展示同一组 6 张截图。
+- **元数据与原则**：版本号 `0.3.14`（`package.json`、`src/version.ts`、`lib/floating-app.js` 等），运行时依赖仍仅 `yaml@2.9.1`；只读复述/审计/验证/可视化定位、不自动改数、Python 核心 1.0.4（Python 代码未改）、旧入口/旧 tag/demo 输出（填充缺失 1、截断异常 1、样本数 30）、现有界面与交互全部不变。
+- **真实对比与验证（0.3.13 → 0.3.14，无功能代码变更）**：`bench/interaction-0.3.14.json` 冷导航中位 60→47 ms（浮窗 JS/CSS 未改，同机波动）、DOM 1340 不变、12 卡 / 66 项 / 6 KPI / 图表（donut 1、treemap 4、line 2、bubble 1、cmp 6）不变、筛选 0.9 / 固定 2.5 / 搜索 0.3 / 排序 0.7 / 主题 0.1 / 离线基准折叠 1.4 / 键盘 9.8 / 恢复详情 4.5（节点变化 0，关闭/恢复均 true）/ refresh 8.8 ms、0 错误；`bench/results-load-0.3.14.json`（15 进程交错 A/B，0.3.13 registry 包 vs 0.3.14 包）：import 43.01→43.11 ms、create 3.60→3.64 ms、import 堆增量 3,261,720→3,271,256 B、import RSS 增量 6,447,104→6,299,648 B，导出 74 / 工具 4 不变；`bench/package-stats-0.3.14.json`：**46 文件约 80.4 MB**（uncompressed 约 81.7 MB；PNG 7,741,467 B；JS 359,197 B；lib 280,078 B；client 79,119 B；精确字节见 `bench/package-stats-0.3.14.json`），无新增依赖。TS **260/260**（8 文件，新增 `tests/market.test.ts` 3 项）、Python **96/96**、三套 `tsc --noEmit`、`node --check client.js`、`audit --check` **21/21**、`sync-dashboard --check` 通过；真实页面截图（dsh-market 卡片/详情）与回执见发布记录。
+
+## 0.3.13：数据面板多视频播放列表（历史版本，已发布 npm 0.3.13）
 
 - **素材替换**：删除 `floating/media/dashboard-loop.mp4`；新增 7 段由用户提供源视频转码的 1920×1080 H.264 High（yuv420p、无音轨、faststart）随包视频：`dashboard-01.mp4` 4,421,495 B / 20.000s / 30fps、`dashboard-02.mp4` 28,057,621 B / 56.917s / 24fps、`dashboard-03.mp4` 5,358,867 B / 18.067s / 30fps、`dashboard-04.mp4` 3,637,358 B / 20.033s / 30fps、`dashboard-05.mp4` 9,775,622 B / 29.800s / 30fps、`dashboard-06.mp4` 7,952,567 B / 19.800s / 30fps、`dashboard-07.mp4` 13,011,613 B / 35.500s / 30fps，合计 **72,215,143 B**；每段 SHA-256 记录在 `bench/video-0.3.13.json`。转码使用 `libx264 -preset slow -crf 25 -tune animation -profile:v high -pix_fmt yuv420p -an -movflags +faststart` + `scale=1920:1080:flags=lanczos,setsar=1`（`33333.mp4` 保留源 24fps，其余 30fps）；`dashboard-02.mp4` 重新 remux 移除了 tmcd 数据轨。
 - **多视频随机切换（只改播放逻辑）**：`client.js` 初始播放 `dashboard-01.mp4`（带静态 7 段兜底列表，同时异步 `GET /api/media` 刷新权威列表，2.5s 超时且失败不影响播放）；`<video>` 移除 `loop`，`onEnded` 调用 `pickDashboardNextVideo` 从存活列表排除当前与失败项后随机选一段并 `load()/play()`，只剩一段时从头重播；`onError` 标记失败并跳到下一段可用视频；全部失败才进入 0.3.5 的纯 CSS 降级背景（3 orbs + grid，无按钮）；未添加任何 CSS 过渡/动画，切换为瞬时。`data-video-count` 输出当前列表数量（7）。

@@ -1,8 +1,15 @@
 # BENCHMARKS — dsh-scidata-plugin
 
-本文件记录 `dsh-scidata-plugin` 的真实评测，所有数字由仓库内脚本在本机执行生成，不对结果取整放大或手填。原始 JSON 与复现命令一并列出。当前版本 **0.3.13**，历史基线包括 `0.2.7` / `0.2.8` / `0.3.0` / `0.3.1` / `0.3.2` / `0.3.3` / `0.3.4` / `0.3.5` / `0.3.6` / `0.3.7` / `0.3.8` / `0.3.9` / `0.3.10` / `0.3.11` / `0.3.12`（原始数据保留在 `bench/`）。
+本文件记录 `dsh-scidata-plugin` 的真实评测，所有数字由仓库内脚本在本机执行生成，不对结果取整放大或手填。原始 JSON 与复现命令一并列出。当前版本 **0.3.14**，历史基线包括 `0.2.7` / `0.2.8` / `0.3.0` / `0.3.1` / `0.3.2` / `0.3.3` / `0.3.4` / `0.3.5` / `0.3.6` / `0.3.7` / `0.3.8` / `0.3.9` / `0.3.10` / `0.3.11` / `0.3.12` / `0.3.13`（原始数据保留在 `bench/`）。
 
-本机环境：Windows 11、Node.js `v22.23.2`、pnpm `11.28.5`、Python `3.12.14`、pandas `2.3.3`、numpy `2.3.5`、PyYAML `6.0.5`、DSH CLI `0.3.0-rc.5`（0.3.3–0.3.13 UAT）/ `0.3.0-rc.4`（≤0.3.2 历史基线）。
+本机环境：Windows 11、Node.js `v22.23.2`、pnpm `11.28.5`、Python `3.12.14`、pandas `2.3.3`、numpy `2.3.5`、PyYAML `6.0.5`、DSH CLI `0.3.0-rc.5`（0.3.3–0.3.14 UAT）/ `0.3.0-rc.4`（≤0.3.2 历史基线）。
+
+## 0. 0.3.14 真实对比（当前版本，2026-12-27）
+
+- **只改插件市场展示页/卡片（简介与截图）**：简介精简为两三行，只保留核心定位（英文 `package.json` description + `locale/en.json`，中文 `locale/zh.json` + README 顶部），去掉历史版本细节堆叠；`screenshots.json` 从 17 张（超出 awesome-dsh-plugin `probe-screenshots.mjs` 1–8 张上限而被判定无效、回退 README 抽图）收敛为 6 张 0.3.13 已发布真实界面截图（dsh-market 客户端上限 6 张、卡片取前 3 张）：`screenshot-13-floating-window.png`、`screenshot-15-dashboard-video.png`、`screenshot-14-floating-light.png`、`screenshot-16-dashboard-video-light.png`、`screenshot-21-task-overlay.png`、`screenshot-20-inspector-reopened.png`；README 顶部在短简介后直接展示同一组 6 张截图。新增 `tests/market.test.ts` 3 项测试。其余功能代码、只读原则、Python 核心 1.0.4、旧入口/旧 tag/demo 输出均未改；运行时依赖仍仅 `yaml@2.9.1`。
+- **真实对比（0.3.13 → 0.3.14，无功能代码变更，严格同口径）**：`bench/interaction-0.3.14.json`（Chrome headless/CDP 7 轮中位、1200×800@1.5、真实 0.3.14 回环服务）：冷导航 → 12 卡 **60 → 47 ms**（浮窗 JS/CSS 未改，仅为同机本轮读数，不据此宣称提速）、**DOM 1340 不变**、12 卡 / 66 项 / 6 KPI / charts 不变（donut 1、treemap 4、line 2、bubble 1、cmp 6），筛选 0.9 ms、固定 2.5 ms、搜索 0.3 ms、排序 0.7 ms、主题 0.1 ms、离线基准折叠 1.4 ms、键盘 9.8 ms、恢复详情 4.5 ms（节点变化 0、关闭/恢复均 true）、`POST /api/refresh` 8.8 ms、0 错误。`bench/results-load-0.3.14.json`（15 个新 Node 进程、交错 A/B、0.3.13 registry 包 vs 0.3.14 provisional 包同一 `node_modules`）：import **43.01 → 43.11 ms**、create **3.60 → 3.64 ms**、import 堆增量 **3,261,720 → 3,271,256 B**（+9,536 B）、import RSS 增量 **6,447,104 → 6,299,648 B**（−147,456 B）；导出数 74、工具数 4 不变。
+- **包体与依赖**（`bench/package-stats-0.3.14.json`，最终 tarball 统计）：**46 文件约 80.4 MB**（uncompressed 约 81.7 MB；PNG 7,741,467 B；JS 359,197 B；lib 280,078 B；client 79,119 B；精确字节见 `bench/package-stats-0.3.14.json`），无新增运行时依赖，仍仅 `yaml@2.9.1`。
+- **验证与可复现**：TS **260/260**（8 文件，新增 `tests/market.test.ts` 3 项）、Python **96/96**（Python 代码未改）、三套 `tsc --noEmit`、`node --check client.js`、`audit-0.3.14.json` 核对 **21** 个真实输入文件 SHA-256、`sync-dashboard --check` 通过；demo 输出不变（填充缺失 1、截断异常 1、样本数 30）；最终 `npm run build`：`lib/index.js` 152,598 B、`lib/floating-server.js` 46,050 B、`lib/floating-app.js` 81,319 B、`lib/floating-app.css` 66,814 B。
 
 ## 0. 0.3.13 真实对比（当前版本，2026-12-26）
 
