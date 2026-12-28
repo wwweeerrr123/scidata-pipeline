@@ -29,7 +29,7 @@ import {
   resolvePluginRoot,
   serverVersionMatches,
 } from '../src/floating/host.ts'
-import { createFloatingCommand, formatFloatingStatus, FLOATING_RESULT_PREFIX } from '../src/floating/command.ts'
+import { createFloatingCommand, formatFloatingStatus, FLOATING_RESULT_PREFIX, invocationSessionCreatedAt, invocationSessionId, invocationWorkspaceDir } from '../src/floating/command.ts'
 import {
   FLOATING_SCHEMA,
   isValidFloatingSnapshot,
@@ -499,6 +499,25 @@ describe('scidata-floating command', () => {
     expect(parsed.running).toBe(false)
     expect(parsed.version).toBe('0.3.4')
   })
+
+  it('0.3.22: extracts session id, creation time and workspace from the DSH invocation', () => {
+    const invocation = {
+      agent: {
+        session: {
+          id: 'session-abc-123',
+          header: { id: 'session-header-id', cwd: 'C:\\work\\conv-a', createdAt: 1767000000000 },
+        },
+      },
+    }
+    expect(invocationWorkspaceDir(invocation)).toBe('C:\\work\\conv-a')
+    expect(invocationSessionId(invocation)).toBe('session-abc-123')
+    expect(invocationSessionCreatedAt(invocation)).toBe(1767000000000)
+    expect(invocationSessionId({ agent: { session: { header: { id: 'header-only' } } } })).toBe('header-only')
+    expect(invocationSessionCreatedAt({ agent: { session: { header: { createdAt: '2026-12-28T02:00:00.000Z' } } } })).toBe(Date.parse('2026-12-28T02:00:00.000Z'))
+    expect(invocationSessionId({})).toBeNull()
+    expect(invocationSessionCreatedAt({ agent: { session: {} } })).toBeNull()
+    expect(invocationSessionId(null)).toBeNull()
+  })
 })
 
 describe('floating app (pure model)', () => {
@@ -791,6 +810,55 @@ describe('floating app (jsdom DOM behaviour)', () => {
         cleanState.lastRun = run
         cleanState.history = [run, ...cleanState.history]
         return cleanJson({ ok: true, revision: 9, cleaningRevision: 1, liveCheckedAt: run.createdAt, state: cleanState, run })
+      }
+      if (url.endsWith('/api/cleaning/source')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        cleaningPosts.push({ url, body })
+        const conv = cleanState.conversation
+        if (!conv?.files) return cleanJson({ ok: false, error: 'no conversation fixture' }, 409)
+        const files = conv.files as Array<Record<string, any>>
+        const latestRaw = files.find((file) => file.latest && !file.derived) ?? files.find((file) => !file.derived)
+        const mode = body.kind === 'history' ? 'history' : 'latest'
+        const picked = mode === 'history'
+          ? files.find((file) => file.path === (body.path ?? conv.selectedPath ?? latestRaw?.path)) ?? latestRaw
+          : latestRaw
+        for (const file of files) {
+          file.latest = file.path === latestRaw?.path
+          file.status = file.latest ? 'latest' : 'history'
+          file.selected = file.path === picked?.path
+        }
+        conv.mode = mode
+        conv.selectedPath = picked?.path ?? null
+        conv.latestPath = latestRaw?.path ?? null
+        conv.latestName = latestRaw?.name ?? null
+        conv.groups = [
+          { id: 'raw', label: '原始输入', count: files.filter((file) => file.role === 'raw-input').length, files: files.filter((file) => file.role === 'raw-input') },
+          { id: 'derived', label: '派生结果（已清洗）', count: files.filter((file) => file.role === 'derived-output').length, files: files.filter((file) => file.role === 'derived-output') },
+        ].filter((group) => group.count > 0)
+        cleanState.sourceMode = mode
+        cleanState.input = { path: picked?.path ?? '', name: picked?.name ?? '', exists: true, bytes: picked?.bytes ?? 0, sha256: 'b'.repeat(64) }
+        cleanState.rowCount = picked?.rowCount ?? 0
+        cleanState.format = picked?.format ?? 'csv'
+        cleanState.columns = ['sim_id', 'step', 'value', 'cost_ms']
+        if (mode === 'history') {
+          cleanState.source = {
+            kind: 'file', mode: 'history', bound: true, auto: false, exists: true,
+            label: `${picked?.derived ? '本对话历史·派生输出' : '本对话历史·原始输入'}（${picked?.name}）`,
+            path: picked?.path, bytes: picked?.bytes ?? 0, sha256: 'b'.repeat(64),
+            format: picked?.format ?? 'csv', derived: Boolean(picked?.derived), role: picked?.role ?? 'raw-input',
+          }
+          cleanState.sourceHint = picked?.derived
+            ? `已选择本对话历史派生输出（已清洗文件）：${picked?.name}（${picked?.rowCount} 行，${picked?.bytes} B）。该文件看起来是已清洗结果，缺失/截断可能全为 0；建议改绑原始输入文件（可在「本对话历史数据」的原始输入分组中选择）。原始文件只读未改动。`
+            : `已选择本对话历史原始输入（${picked?.formatLabel}）：${picked?.name}（${picked?.rowCount} 行，${picked?.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
+        } else {
+          cleanState.source = {
+            kind: 'auto', mode: 'latest', bound: true, auto: true, exists: true,
+            label: `当前对话最新原始输入（${picked?.name}）`, path: picked?.path, bytes: picked?.bytes ?? 0, sha256: 'b'.repeat(64),
+            format: picked?.format ?? 'csv', derived: false, role: 'raw-input',
+          }
+          cleanState.sourceHint = `已自动绑定当前工作区/会话最新产出的原始输入（仅限当前对话隔离识别，${picked?.formatLabel}）：${picked?.name}（${picked?.rowCount} 行，${picked?.bytes} B）；已自动跳过 cleaned 等已清洗派生输出，只读审计已识别列，未执行清洗；原始文件只读未改动。`
+        }
+        return cleanJson(cleanState)
       }
       return new Response('{}', { status: 404 })
     }) as typeof fetch
@@ -1092,6 +1160,152 @@ describe('floating app (jsdom DOM behaviour)', () => {
     await new Promise((r) => setTimeout(r, 30))
     expect(container.querySelectorAll('.kpi').length).toBe(kpiBefore)
     expect(container.querySelector('.titlebar')?.textContent).toContain('rev 7')
+  })
+
+  it('0.3.22: removes every paste-CSV entry and renders latest/history selector with grouped, labelled history files', async () => {
+    const raw1 = {
+      path: 'C:/ws/out/batch-1/raw.csv', name: 'raw.csv', relativePath: 'out/batch-1/raw.csv', batch: 'out/batch-1',
+      format: 'csv', formatLabel: 'CSV', bytes: 160, rowCount: 3, modifiedAt: '2026-12-28T02:20:00.000Z', modifiedMs: 1000,
+      role: 'raw-input', roleLabel: '原始输入', latest: false, status: 'history', derived: false, selected: false,
+      sourceLabel: '本对话工作区产出', runId: null,
+    }
+    const latestRaw = {
+      path: 'C:/ws/out/batch-2/latest.jsonl', name: 'latest.jsonl', relativePath: 'out/batch-2/latest.jsonl', batch: 'out/batch-2',
+      format: 'jsonl', formatLabel: 'JSONL', bytes: 220, rowCount: 2, modifiedAt: '2026-12-28T02:30:00.000Z', modifiedMs: 2000,
+      role: 'raw-input', roleLabel: '原始输入', latest: true, status: 'latest', derived: false, selected: true,
+      sourceLabel: '本对话工作区产出', runId: null,
+    }
+    const derived = {
+      path: 'C:/ws/out/batch-1/cleaned/cleaned.csv', name: 'cleaned.csv', relativePath: 'out/batch-1/cleaned/cleaned.csv', batch: 'out/batch-1/cleaned',
+      format: 'csv', formatLabel: 'CSV', bytes: 140, rowCount: 3, modifiedAt: '2026-12-28T02:40:00.000Z', modifiedMs: 3000,
+      role: 'derived-output', roleLabel: '派生结果', latest: false, status: 'history', derived: true, selected: false,
+      sourceLabel: '本对话工作区产出', runId: null,
+    }
+    cleanState.sourceMode = 'latest'
+    cleanState.session = { bound: true, createdAt: '2026-12-28T02:00:00.000Z', workspaceDir: 'C:/ws' }
+    cleanState.conversation = {
+      bound: true, isolated: true, label: '当前对话隔离', note: '仅展示当前对话内产生的数据（3 个：2 原始 / 1 派生），不跨对话扫描',
+      createdAt: '2026-12-28T02:00:00.000Z', workspaceDir: 'C:/ws', mode: 'latest',
+      latestPath: latestRaw.path, latestName: latestRaw.name, selectedPath: latestRaw.path,
+      total: 3, rawCount: 2, derivedCount: 1,
+      groups: [
+        { id: 'raw', label: '原始输入', count: 2, files: [latestRaw, raw1] },
+        { id: 'derived', label: '派生结果（已清洗）', count: 1, files: [derived] },
+      ],
+      files: [derived, latestRaw, raw1],
+    }
+    cleanState.columns = ['sim_id', 'step', 'value', 'cost_ms']
+    cleanState.availableColumns = ['value', 'cost_ms']
+    cleanState.numericColumns = ['value', 'cost_ms']
+    cleanState.idColumns = ['sim_id', 'step']
+    cleanState.rowCount = 2
+    cleanState.format = 'jsonl'
+    cleanState.input = { path: latestRaw.path, name: latestRaw.name, exists: true, bytes: 220, sha256: 'b'.repeat(64) }
+    cleanState.source = {
+      kind: 'auto', mode: 'latest', label: '当前对话最新原始输入（latest.jsonl）', path: latestRaw.path,
+      exists: true, bytes: 220, sha256: 'b'.repeat(64), bound: true, auto: true, format: 'jsonl', derived: false, role: 'raw-input',
+    }
+    cleanState.sourceHint = '已自动绑定当前工作区/会话最新产出的原始输入（仅限当前对话隔离识别，JSONL）：latest.jsonl（2 行，220 B）；已自动跳过 cleaned 等已清洗派生输出，只读审计已识别列，未执行清洗；原始文件只读未改动。'
+    cleanState.draft = { ...cleanDefaults }
+    cleanState.draftPresetId = 'builtin-default'
+    cleanState.draftClientId = null
+    cleanState.lastRun = null
+    cleanState.history = []
+    cleanState.running = false
+    cleanState.error = null
+    cleaningPosts.length = 0
+    const es = FakeEventSource.instances[FakeEventSource.instances.length - 1]!
+    es.emit('hello')
+    await new Promise((resolve) => setTimeout(resolve, 80))
+
+    const cleaner = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(cleaner).not.toBeNull()
+    // Paste CSV feature and all its entries are fully removed from the DOM.
+    expect(cleaner.textContent).not.toContain('粘贴')
+    expect(cleaner.querySelector('textarea')).toBeNull()
+    expect(cleaner.querySelector('[data-clean-source-paste]')).toBeNull()
+    expect(cleaner.querySelector('[data-act="cleaning-source-csv"]')).toBeNull()
+    expect(cleaner.querySelector('[data-act="cleaning-source-paste-toggle"]')).toBeNull()
+    expect(cleaner.querySelector('[data-role="cleaner-source-name"]')).toBeNull()
+    // Conversation isolation banner + clear source range selector.
+    expect(cleaner.querySelector('[data-role="cleaner-conversation-scope"]')?.textContent).toContain('当前对话隔离')
+    expect(cleaner.querySelector('[data-role="cleaner-conversation-scope"]')?.textContent).toContain('不跨对话扫描')
+    const modeSelect = cleaner.querySelector<HTMLSelectElement>('[data-role="cleaner-source-mode"]')!
+    expect(modeSelect).not.toBeNull()
+    expect(modeSelect.value).toBe('latest')
+    expect([...modeSelect.options].map((option) => option.value)).toEqual(['latest', 'history'])
+    expect(modeSelect.options[0]?.textContent).toContain('当下最新数据')
+    expect(modeSelect.options[0]?.textContent).toContain('latest.jsonl')
+    expect(modeSelect.options[1]?.textContent).toContain('本对话历史数据（3 个文件）')
+    expect(cleaner.querySelector('[data-role="cleaner-latest-source"]')?.textContent).toContain('latest.jsonl')
+    expect(cleaner.querySelector('[data-role="cleaner-latest-source"]')?.textContent).toContain('最新')
+    expect(cleaner.querySelector('[data-role="cleaner-conversation-history"]')).toBeNull()
+    expect(cleaner.querySelector('[data-role="cleaner-advanced"]')?.textContent).toContain('高级：按路径选择本对话历史文件')
+    expect(cleaner.querySelector('[data-role="cleaner-source-path"]')).not.toBeNull()
+
+    // Switch to 「本对话历史数据」: grouped raw vs derived list, no auto cleaning.
+    modeSelect.value = 'history'
+    modeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const sourcePosts = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/source'))
+    expect(sourcePosts).toHaveLength(1)
+    expect(sourcePosts[0]!.body).toMatchObject({ kind: 'history' })
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+    const cleanerHistory = container.querySelector<HTMLElement>('#sd-cleaner')!
+    const history = cleanerHistory.querySelector<HTMLElement>('[data-role="cleaner-conversation-history"]')!
+    expect(history).not.toBeNull()
+    expect(history.querySelectorAll('[data-source-group="raw"] .cl-src-item')).toHaveLength(2)
+    expect(history.querySelectorAll('[data-source-group="derived"] .cl-src-item')).toHaveLength(1)
+    expect(history.querySelector('[data-source-group="derived"]')?.textContent).toContain('派生结果（已清洗）')
+    const items = [...history.querySelectorAll<HTMLButtonElement>('[data-act="cleaning-source-select"]')]
+    expect(items).toHaveLength(3)
+    const latestItem = items.find((item) => item.dataset.path === latestRaw.path)!
+    expect(latestItem.textContent).toContain('latest.jsonl')
+    expect(latestItem.textContent).toContain('2 行')
+    expect(latestItem.textContent).toContain('最新')
+    expect(latestItem.textContent).toContain('原始输入')
+    expect(latestItem.textContent).toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)
+    expect(latestItem.getAttribute('aria-pressed')).toBe('true')
+    expect(latestItem.classList.contains('is-active')).toBe(true)
+    const rawItem = items.find((item) => item.dataset.path === raw1.path)!
+    expect(rawItem.textContent).toContain('raw.csv')
+    expect(rawItem.textContent).toContain('3 行')
+    expect(rawItem.textContent).toContain('历史')
+    expect(rawItem.textContent).toContain('out/batch-1/raw.csv')
+    const derivedItem = items.find((item) => item.dataset.path === derived.path)!
+    expect(derivedItem.textContent).toContain('cleaned.csv')
+    expect(derivedItem.textContent).toContain('派生结果')
+    expect(derivedItem.textContent).toContain('3 行')
+    expect(derivedItem.textContent).toContain('out/batch-1/cleaned/cleaned.csv')
+
+    // Click a grouped history file: selection updates read-only audit + active state, still no confirm/draft.
+    derivedItem.click()
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const afterSelect = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/source'))
+    expect(afterSelect).toHaveLength(2)
+    expect(afterSelect[1]!.body).toMatchObject({ kind: 'history', path: derived.path })
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/draft'))).toBe(false)
+    const cleanerDerived = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(cleanerDerived.querySelector('.cl-chip')?.textContent).toContain('本对话历史 · 派生结果')
+    expect(cleanerDerived.querySelector('[data-role="cleaner-source-hint"]')?.textContent).toContain('派生输出（已清洗文件）')
+    const derivedAgain = cleanerDerived.querySelector<HTMLButtonElement>(`[data-act="cleaning-source-select"][data-path="${derived.path}"]`)!
+    expect(derivedAgain.getAttribute('aria-pressed')).toBe('true')
+    expect(derivedAgain.classList.contains('is-active')).toBe(true)
+    expect(cleanerDerived.querySelector<HTMLSelectElement>('[data-role="cleaner-source-mode"]')?.value).toBe('history')
+
+    // "回到当下最新数据" switches back to latest raw input (not the derived output).
+    cleanerDerived.querySelector<HTMLButtonElement>('[data-act="cleaning-source-default"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const afterLatest = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/source'))
+    expect(afterLatest).toHaveLength(3)
+    expect(afterLatest[2]!.body).toMatchObject({ kind: 'latest' })
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+    const cleanerLatest = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(cleanerLatest.querySelector<HTMLSelectElement>('[data-role="cleaner-source-mode"]')?.value).toBe('latest')
+    expect(cleanerLatest.querySelector('[data-role="cleaner-conversation-history"]')).toBeNull()
+    expect(cleanerLatest.querySelector('[data-role="cleaner-latest-source"]')?.textContent).toContain('latest.jsonl')
+    expect(cleanerLatest.querySelector('.cl-chip')?.textContent).toContain('当前对话 · 最新原始输入')
   })
 })
 
@@ -1411,3 +1625,4 @@ describe('0.3.21 — managed baseline gate states, valid-count wording & no-trun
     expect(block('.hint-line')).toContain('white-space: normal')
   })
 })
+

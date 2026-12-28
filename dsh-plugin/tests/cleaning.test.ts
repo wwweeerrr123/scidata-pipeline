@@ -664,54 +664,27 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     expect(resetDefault.rowCount).toBe(30)
   })
 
-  it('binds pasted CSV text to a derived read-only copy, reports actionable hints for non-numeric CSV and restores across restarts', async () => {
+  it('0.3.22 removes pasted CSV binding (HTTP 410) and never writes cleaning-sources copies', async () => {
     const { root, profile } = await makeWorkspaceRepo()
-    const stateDir = await tempDir('scidata-clean-paste-')
+    const stateDir = await tempDir('scidata-clean-paste-removed-')
     const mock = makeMockRunner()
-    const make = (runner: PythonRunnerImpl): CleaningManager => new CleaningManager({
+    const manager = new CleaningManager({
       stateDir,
       projectRoot: profile,
       workspaceDir: root,
       auditDir: QUALITY_DIR,
-      pluginVersion: '0.3.16',
+      pluginVersion: '0.3.22',
       pythonPath: 'mock-python',
-      runPython: runner,
+      runPython: mock.runner,
     })
-    const manager = make(mock.runner)
     await manager.init()
-
-    // Pasted CSV with no numeric columns: bind succeeds, columns are truthfully empty and hint is actionable.
-    const textOnly = await manager.bindSource({ kind: 'csv', csvText: 'name,note\nfoo,bar\nbaz,qux\n', name: 'notes.csv' })
-    expect(textOnly.source).toMatchObject({ kind: 'pasted', bound: true, exists: true })
-    expect(textOnly.columns).toEqual(['name', 'note'])
-    expect(textOnly.availableColumns).toEqual([])
-    expect(textOnly.rowCount).toBe(2)
-    expect(textOnly.sourceHint).toContain('未识别到可用数值列')
-    expect(textOnly.sourceHint).toContain('CSV')
-    await expect(manager.confirm({ rules: textOnly.draft })).rejects.toMatchObject({ status: 409, code: 'NO_NUMERIC_COLUMNS' })
+    const removed = { status: 410, code: 'PASTE_CSV_REMOVED' }
+    await expect(manager.bindSource({ kind: 'csv', csvText: 'value\n1\n' } as never)).rejects.toMatchObject(removed)
+    await expect(manager.bindSource({ kind: 'pasted', csvText: 'value\n1\n' } as never)).rejects.toMatchObject(removed)
+    expect(existsSync(join(stateDir, 'cleaning-sources'))).toBe(false)
     expect(mock.calls).toHaveLength(0)
-
-    // Pasted CSV with numeric columns: columns are detected, derived copy lives under stateDir (never user files).
-    const pasted = 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\nS3,3,30,130\n'
-    const bound = await manager.bindSource({ kind: 'csv', csvText: pasted, name: 'pasted-new.csv' })
-    expect(bound.source).toMatchObject({ kind: 'pasted', bound: true, exists: true })
-    expect(bound.availableColumns).toEqual(['value', 'cost_ms'])
-    expect(bound.rowCount).toBe(3)
-    expect(bound.input.name).toContain('pasted-new.csv')
-    expect(bound.input.path.startsWith(join(stateDir, 'cleaning-sources'))).toBe(true)
-    expect(bound.sourceHint).toContain('原始文件只读未改动')
-    expect(mock.calls).toHaveLength(0)
-
-    // Restart restores the bound source without running Python.
-    const restarted = make(async () => { throw new Error('must not auto-run python on restart') })
-    await restarted.init()
-    const restored = restarted.getState()
-    expect(restored.source).toMatchObject({ kind: 'pasted', bound: true, exists: true })
-    expect(restored.availableColumns).toEqual(['value', 'cost_ms'])
-    expect(restored.rowCount).toBe(3)
-
-    // A missing bound path stays visible with a real, actionable hint instead of a bare "data unavailable".
-    const missingState = await restarted.bindSource({ kind: 'default' })
+    // Without any conversation output the panel falls back honestly to the same-source demo.
+    const missingState = await manager.bindSource({ kind: 'default' })
     expect(missingState.source.kind).toBe('default')
   })
 
@@ -1620,6 +1593,363 @@ describe('0.3.21 — explicit baseline rebuild, full valid-series accounting & p
       expect(snap1.live.gates).toMatchObject({ schema: 'PENDING', drift: 'PENDING', overall: 'PENDING' })
       expect(snap1.live.cleaning.pending).toBe(true)
       expect(await readFile(raw, 'utf8')).toBe(beforeRaw)
+    } finally {
+      await server.close()
+    }
+  })
+})
+
+describe('0.3.22 — conversation-scoped data range, grouped history selection and paste removal', () => {
+  async function makeWorkspaceRepo(): Promise<{ root: string; profile: string; repo: string }> {
+    const root = await tempDir('scidata-ws-0322-')
+    const repo = join(root, 'scidata-pipeline')
+    await mkdir(join(repo, 'configs'), { recursive: true })
+    await mkdir(join(repo, 'examples'), { recursive: true })
+    const profile = join(root, 'profile')
+    await mkdir(profile, { recursive: true })
+    await copyFile(join(PROJECT_ROOT, 'configs', 'demo.yaml'), join(repo, 'configs', 'demo.yaml'))
+    await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(repo, 'examples', 'sample_raw.csv'))
+    return { root, profile, repo }
+  }
+
+  const CSV_2 = 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\n'
+  const CSV_4 = 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\nS3,3,30,130\nS4,4,40,140\n'
+  const CSV_3 = 'sim_id,step,value,cost_ms\nS1,1,11,101\nS2,2,22,122\nS3,3,33,133\n'
+
+  it('isolates auto-discovery per conversation session and excludes pre-existing / other-session files', async () => {
+    const { root, profile } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-0322-isolation-')
+    const now = Date.now()
+    const make = (sessionId: string, sessionCreatedAt: number, runner: PythonRunnerImpl): CleaningManager => new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      sessionId,
+      sessionCreatedAt,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.22',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+
+    const pre = join(root, 'pre-existing.csv')
+    await writeFile(pre, 'sim_id,value,cost_ms\nS0,1,10\n', 'utf8')
+    const oldTime = new Date(now - 10 * 60_000)
+    await utimes(pre, oldTime, oldTime)
+    const dirA = join(root, 'out', 'conv-a')
+    await mkdir(dirA, { recursive: true })
+    const fileA = join(dirA, 'raw-a.csv')
+    await writeFile(fileA, CSV_2, 'utf8')
+    const timeA = new Date(now - 90_000)
+    await utimes(fileA, timeA, timeA)
+
+    const mockA = makeMockRunner()
+    const managerA = make('sess-A', now - 120_000, mockA.runner)
+    await managerA.init()
+    const stateA = managerA.getState()
+    expect(stateA.session).toMatchObject({ bound: true, createdAt: new Date(now - 120_000).toISOString(), workspaceDir: root })
+    expect(stateA.source).toMatchObject({ kind: 'auto', mode: 'latest', auto: true, bound: true, role: 'raw-input' })
+    expect(stateA.sourceMode).toBe('latest')
+    expect(stateA.input.path).toBe(fileA)
+    expect(stateA.conversation).toMatchObject({ bound: true, isolated: true, mode: 'latest', total: 1, rawCount: 1, derivedCount: 0, latestPath: fileA, latestName: 'raw-a.csv' })
+    expect(stateA.conversation.files.map((file) => file.path)).toEqual([fileA])
+    expect(stateA.conversation.files[0]).toMatchObject({ role: 'raw-input', roleLabel: '原始输入', latest: true, status: 'latest', selected: true, rowCount: 2, format: 'csv' })
+    // Session id itself is never exposed in the state payload.
+    expect(JSON.stringify(stateA)).not.toContain('sess-A')
+    expect(mockA.calls).toHaveLength(0)
+
+    // Session B was created earlier in overlapping time but a later file is produced;
+    // it must NOT claim A's already-recorded file, pre-existing files, or vice versa.
+    const dirB = join(root, 'out', 'conv-b')
+    await mkdir(dirB, { recursive: true })
+    const fileB = join(dirB, 'raw-b.csv')
+    await writeFile(fileB, CSV_4, 'utf8')
+    const timeB = new Date(now - 30_000)
+    await utimes(fileB, timeB, timeB)
+    const mockB = makeMockRunner()
+    const managerB = make('sess-B', now - 100_000, mockB.runner)
+    await managerB.init()
+    const stateB = managerB.getState()
+    expect(stateB.input.path).toBe(fileB)
+    expect(stateB.conversation.total).toBe(1)
+    expect(stateB.conversation.files.map((file) => file.path)).toEqual([fileB])
+    expect(stateB.conversation.files.map((file) => file.path)).not.toContain(fileA)
+    expect(stateB.conversation.files.map((file) => file.path)).not.toContain(pre)
+    expect(mockB.calls).toHaveLength(0)
+
+    // Re-scanning session A later still excludes B's file (owned by another conversation ledger).
+    expect(await managerA.rescanAutoSource()).toBe(false)
+    const stateA2 = managerA.getState()
+    expect(stateA2.input.path).toBe(fileA)
+    expect(stateA2.conversation.files.map((file) => file.path)).toEqual([fileA])
+  })
+
+  it('groups raw inputs vs derived results, switches history selection read-only, confirms the selected file and explains derived-only fallback', async () => {
+    const { root, profile } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-0322-history-')
+    const base = Date.now()
+    const createdAt = base - 120_000
+    const dir1 = join(root, 'out', 'batch-1')
+    const dir2 = join(root, 'out', 'batch-2')
+    const dirCleaned = join(root, 'out', 'batch-1', 'cleaned')
+    await mkdir(dir1, { recursive: true })
+    await mkdir(dir2, { recursive: true })
+    await mkdir(dirCleaned, { recursive: true })
+    const raw1 = join(dir1, 'raw.csv')
+    const raw2 = join(dir2, 'latest.jsonl')
+    const cleaned = join(dirCleaned, 'cleaned.csv')
+    await writeFile(raw1, CSV_3, 'utf8')
+    await utimes(raw1, new Date(base - 80_000), new Date(base - 80_000))
+    await writeFile(raw2, '{"sim_id":"S1","step":1,"value":10,"cost_ms":100}\n{"sim_id":"S2","step":2,"value":20,"cost_ms":200}\n', 'utf8')
+    await utimes(raw2, new Date(base - 60_000), new Date(base - 60_000))
+    await writeFile(cleaned, CSV_2, 'utf8')
+    // Derived output is the newest file on disk but must never become the latest raw input.
+    await utimes(cleaned, new Date(base - 10_000), new Date(base - 10_000))
+    const mock = makeMockRunner()
+    const make = (runner: PythonRunnerImpl): CleaningManager => new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      sessionId: 'sess-history',
+      sessionCreatedAt: createdAt,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.22',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    const manager = make(mock.runner)
+    await manager.init()
+    const initial = manager.getState()
+    expect(initial.source).toMatchObject({ kind: 'auto', mode: 'latest', auto: true, derived: false, role: 'raw-input' })
+    expect(initial.input.path).toBe(raw2)
+    expect(initial.sourceMode).toBe('latest')
+    expect(initial.conversation).toMatchObject({ total: 3, rawCount: 2, derivedCount: 1, latestPath: raw2, latestName: 'latest.jsonl' })
+    expect(initial.conversation.groups.map((group) => [group.id, group.label, group.count])).toEqual([
+      ['raw', '原始输入', 2],
+      ['derived', '派生结果（已清洗）', 1],
+    ])
+    const raw2File = initial.conversation.files.find((file) => file.path === raw2)
+    expect(raw2File).toMatchObject({ latest: true, status: 'latest', selected: true, derived: false, role: 'raw-input', rowCount: 2, format: 'jsonl', batch: 'out/batch-2' })
+    const cleanedFile = initial.conversation.files.find((file) => file.path === cleaned)
+    expect(cleanedFile).toMatchObject({ latest: false, status: 'history', selected: false, derived: true, role: 'derived-output', rowCount: 2, format: 'csv', batch: 'out/batch-1/cleaned' })
+    expect(cleanedFile?.sourceLabel).toBe('本对话工作区产出')
+    expect(mock.calls).toHaveLength(0)
+
+    // Selecting a derived result in history is an explicit read-only audit choice (still no Python).
+    const derivedSelected = await manager.bindSource({ kind: 'history', path: 'out/batch-1/cleaned/cleaned.csv' })
+    expect(derivedSelected.source).toMatchObject({ kind: 'file', mode: 'history', bound: true, auto: false, derived: true, role: 'derived-output' })
+    expect(derivedSelected.sourceMode).toBe('history')
+    expect(derivedSelected.input.path).toBe(cleaned)
+    expect(derivedSelected.conversation.selectedPath).toBe(cleaned)
+    expect(derivedSelected.conversation.files.find((file) => file.path === cleaned)?.selected).toBe(true)
+    expect(derivedSelected.conversation.latestPath).toBe(raw2)
+    expect(derivedSelected.sourceHint).toContain('派生输出（已清洗文件）')
+    expect(derivedSelected.sourceHint).toContain('建议改绑原始输入文件')
+    expect(mock.calls).toHaveLength(0)
+
+    // Selecting a historical raw input updates columns/draft/audit metadata only.
+    const rawSelected = await manager.bindSource({ kind: 'history', path: 'out/batch-1/raw.csv' })
+    expect(rawSelected.source).toMatchObject({ kind: 'file', mode: 'history', derived: false, role: 'raw-input' })
+    expect(rawSelected.input.path).toBe(raw1)
+    expect(rawSelected.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(rawSelected.rowCount).toBe(3)
+    expect(rawSelected.conversation.latestPath).toBe(raw2)
+    expect(rawSelected.conversation.selectedPath).toBe(raw1)
+    expect(mock.calls).toHaveLength(0)
+
+    // Back to "当下最新数据" follows newest raw input.
+    const latest = await manager.bindSource({ kind: 'latest' })
+    expect(latest.source).toMatchObject({ kind: 'auto', mode: 'latest' })
+    expect(latest.input.path).toBe(raw2)
+    expect(mock.calls).toHaveLength(0)
+
+    // Select raw1 again and explicitly confirm: it cleans the selected raw1, not latest raw2.
+    const selected = await manager.bindSource({ kind: 'history', path: raw1 })
+    expect(selected.input.path).toBe(raw1)
+    const raw1Before = await readFile(raw1, 'utf8')
+    const confirmed = await manager.confirm({ rules: selected.draft, clientId: 'history-confirm' })
+    expect(confirmed.run.triggeredBy).toBe('explicit-confirm')
+    expect(confirmed.run.input.path).toBe(raw1)
+    expect(confirmed.run.input.unchanged).toBe(true)
+    expect(confirmed.run.sessionId).toBe('sess-history')
+    expect(await readFile(raw1, 'utf8')).toBe(raw1Before)
+    expect(confirmed.state.source).toMatchObject({ kind: 'file', mode: 'history' })
+    expect(confirmed.state.conversation.latestPath).toBe(raw2)
+    expect(confirmed.state.conversation.derivedCount).toBe(2)
+    expect(confirmed.state.conversation.files.some((file) => file.path === confirmed.run.artifacts.cleaned && file.derived && file.runId === confirmed.run.id)).toBe(true)
+    expect(mock.calls.filter((call) => call.args[2] === 'clean')).toHaveLength(1)
+    // 0.3.22: another conversation opening the same stateDir never sees this
+    // conversation's confirmed run in its own cleaning state.
+    const mockOther = makeMockRunner()
+    const other = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      sessionId: 'sess-history-other',
+      sessionCreatedAt: createdAt,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.22',
+      pythonPath: 'mock-python',
+      runPython: mockOther.runner,
+    })
+    await other.init()
+    const otherState = other.getState()
+    expect(otherState.lastRun).toBeNull()
+    expect(otherState.history).toEqual([])
+    expect(otherState.conversation.files.map((file) => file.path)).not.toContain(raw1)
+    expect(manager.getState().lastRun?.id).toBe(confirmed.run.id)
+    expect(mockOther.calls).toHaveLength(0)
+
+    // Restarting the same conversation restores history mode + selection without running Python.
+    const restarted = make(async () => { throw new Error('must not auto-run python on restart') })
+    await restarted.init()
+    const restored = restarted.getState()
+    expect(restored.sourceMode).toBe('history')
+    expect(restored.source).toMatchObject({ kind: 'file', mode: 'history', bound: true })
+    expect(restored.input.path).toBe(raw1)
+    expect(restored.conversation.derivedCount).toBe(2)
+
+    // A conversation with only cleaned/derived outputs still falls back to same-source demo
+    // for latest mode while listing the derived file in grouped history.
+    const rootOnly = await tempDir('scidata-ws-0322-derived-')
+    const repoOnly = join(rootOnly, 'scidata-pipeline')
+    await mkdir(join(repoOnly, 'configs'), { recursive: true })
+    await mkdir(join(repoOnly, 'examples'), { recursive: true })
+    await copyFile(join(PROJECT_ROOT, 'configs', 'demo.yaml'), join(repoOnly, 'configs', 'demo.yaml'))
+    await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(repoOnly, 'examples', 'sample_raw.csv'))
+    const onlyCleanedDir = join(rootOnly, 'out', 'only-cleaned')
+    await mkdir(onlyCleanedDir, { recursive: true })
+    const onlyCleaned = join(onlyCleanedDir, 'cleaned.csv')
+    await writeFile(onlyCleaned, CSV_2, 'utf8')
+    const mockOnly = makeMockRunner()
+    const derivedOnly = new CleaningManager({
+      stateDir: await tempDir('scidata-clean-0322-derived-only-'),
+      projectRoot: profile,
+      workspaceDir: rootOnly,
+      sessionId: 'sess-derived-only',
+      sessionCreatedAt: Date.now() - 60_000,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.22',
+      pythonPath: 'mock-python',
+      runPython: mockOnly.runner,
+    })
+    await derivedOnly.init()
+    const stOnly = derivedOnly.getState()
+    expect(stOnly.source).toMatchObject({ kind: 'default', mode: 'latest' })
+    expect(stOnly.input.path).toBe(join(repoOnly, 'examples', 'sample_raw.csv'))
+    expect(stOnly.sourceHint).toContain('只发现已清洗派生输出')
+    expect(stOnly.sourceHint).toContain('已跳过')
+    expect(stOnly.conversation).toMatchObject({ rawCount: 0, derivedCount: 1, latestPath: null })
+    expect(stOnly.conversation.groups.map((group) => group.id)).toEqual(['derived'])
+    expect(mockOnly.calls).toHaveLength(0)
+  })
+
+  it('server isolates sessions, rejects paste (410) and out-of-scope paths (403), and refreshes read-only audit on selection', async () => {
+    const { root, profile, repo } = await makeWorkspaceRepo()
+    const stateDir = await tempDir('scidata-clean-0322-api-')
+    const base = Date.now()
+    const old = join(root, 'old-before-session.csv')
+    await writeFile(old, CSV_2, 'utf8')
+    await utimes(old, new Date(base - 10 * 60_000), new Date(base - 10 * 60_000))
+    const dirA = join(root, 'out', 'a')
+    await mkdir(dirA, { recursive: true })
+    const fileA = join(dirA, 'raw-a.csv')
+    await writeFile(fileA, CSV_2, 'utf8')
+    await utimes(fileA, new Date(base - 90_000), new Date(base - 90_000))
+    const mock = makeMockRunner()
+    const server = await createFloatingServer({
+      stateDir,
+      auditDir: QUALITY_DIR,
+      projectRoot: profile,
+      workspaceDir: root,
+      sessionId: 'sA',
+      sessionCreatedAt: base - 120_000,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.22',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    try {
+      const stateA = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      expect(stateA.input.path).toBe(fileA)
+      expect(stateA.input.name).toBe('raw-a.csv')
+      expect(stateA.rowCount).toBe(2)
+      expect(stateA.conversation.files.map((file: any) => file.path)).toEqual([fileA])
+      const snapA = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(snapA.live.rows).toBe(2)
+      expect(snapA.live.input.path).toBe(fileA)
+
+      const pasteRes = await fetch(`${server.url}api/cleaning/source`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'csv', csvText: 'value\n1\n', name: 'pasted.csv' }),
+      })
+      expect(pasteRes.status).toBe(410)
+      expect(await pasteRes.json()).toMatchObject({ ok: false, code: 'PASTE_CSV_REMOVED' })
+
+      const outOfScope = await fetch(`${server.url}api/cleaning/source`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'path', path: old }),
+      })
+      expect(outOfScope.status).toBe(403)
+      expect(await outOfScope.json()).toMatchObject({ ok: false, code: 'SOURCE_OUT_OF_SCOPE' })
+
+      // A new file produced while session B is active is only visible to B.
+      const dirB = join(root, 'out', 'b')
+      await mkdir(dirB, { recursive: true })
+      const fileB = join(dirB, 'raw-b.csv')
+      const fileB2 = join(dirB, 'raw-b2.csv')
+      await writeFile(fileB, CSV_4, 'utf8')
+      await utimes(fileB, new Date(base - 30_000), new Date(base - 30_000))
+      await writeFile(fileB2, CSV_3, 'utf8')
+      await utimes(fileB2, new Date(base - 25_000), new Date(base - 25_000))
+      const switchB = await fetch(`${server.url}api/cleaning/workspace`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ workspaceDir: root, projectRoot: repo, sessionId: 'sB', sessionCreatedAt: base - 60_000 }),
+      })
+      expect(switchB.status).toBe(200)
+      const stateB = (await switchB.json() as Record<string, any>).state
+      expect(stateB.input.path).toBe(fileB2)
+      expect(stateB.conversation.files.map((file: any) => file.path).sort()).toEqual([fileB, fileB2].sort())
+
+      // Selecting history raw-b.csv updates the read-only audit snapshot too (rows 4 vs latest raw-b2 3).
+      const selectB = await fetch(`${server.url}api/cleaning/source`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'history', path: 'out/b/raw-b.csv', clientId: 'embed-history' }),
+      })
+      expect(selectB.status).toBe(200)
+      const boundB = await selectB.json() as Record<string, any>
+      expect(boundB.source).toMatchObject({ kind: 'file', mode: 'history' })
+      expect(boundB.input.path).toBe(fileB)
+      expect(boundB.rowCount).toBe(4)
+      expect(boundB.conversation.latestPath).toBe(fileB2)
+      expect(boundB.conversation.selectedPath).toBe(fileB)
+      const snapB = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(snapB.live.rows).toBe(4)
+      expect(snapB.live.input.path).toBe(fileB)
+
+      // Session A's file is out of scope for session B (403, no switch).
+      const crossSession = await fetch(`${server.url}api/cleaning/source`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'history', path: fileA }),
+      })
+      expect(crossSession.status).toBe(403)
+      expect(await crossSession.json()).toMatchObject({ ok: false, code: 'SOURCE_OUT_OF_SCOPE' })
+
+      // Switching back to session A restores A's isolated data range (only raw-a.csv).
+      const switchA = await fetch(`${server.url}api/cleaning/workspace`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ workspaceDir: root, projectRoot: repo, sessionId: 'sA', sessionCreatedAt: base - 120_000 }),
+      })
+      expect(switchA.status).toBe(200)
+      const backA = (await switchA.json() as Record<string, any>).state
+      expect(backA.input.path).toBe(fileA)
+      expect(backA.conversation.files.map((file: any) => file.path)).toEqual([fileA])
+      const snapBackA = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(snapBackA.live.rows).toBe(2)
+      expect(snapBackA.live.input.path).toBe(fileA)
+      expect(mock.calls).toHaveLength(0)
+      expect(existsSync(join(stateDir, 'cleaning-sources'))).toBe(false)
     } finally {
       await server.close()
     }

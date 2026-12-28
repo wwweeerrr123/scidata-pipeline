@@ -44,6 +44,39 @@ export function invocationWorkspaceDir(invocation: unknown): string | null {
   }
 }
 
+/** 0.3.22: read the DSH conversation session id (isolates data panel per conversation). */
+export function invocationSessionId(invocation: unknown): string | null {
+  try {
+    const session = (invocation as {
+      agent?: { session?: { id?: unknown; header?: { id?: unknown } } }
+    } | null)?.agent?.session
+    const id = session?.id ?? session?.header?.id
+    return typeof id === 'string' && id.trim() !== '' ? id.trim() : null
+  } catch {
+    return null
+  }
+}
+
+/** 0.3.22: read the DSH session creation time (epoch ms or ISO) for current-conversation file scoping. */
+export function invocationSessionCreatedAt(invocation: unknown): number | string | null {
+  try {
+    const session = (invocation as {
+      agent?: { session?: { createdAt?: unknown; header?: { createdAt?: unknown } } }
+    } | null)?.agent?.session
+    const value = session?.header?.createdAt ?? session?.createdAt
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+    if (typeof value === 'string' && value.trim() !== '') {
+      const asNumber = Number(value)
+      if (Number.isFinite(asNumber) && asNumber > 0) return asNumber
+      const parsed = Date.parse(value)
+      if (Number.isFinite(parsed) && parsed > 0) return parsed
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Build the `/scidata-floating` command. The host orchestration module is
  * imported lazily on first use so registering the command costs nothing at
@@ -68,9 +101,14 @@ export function createFloatingCommand(options: FloatingCommandOptions = {}): Com
         // (e.g. C:\Users\...\Deepseek_2); pass it so the host can locate the
         // actual scidata-pipeline checkout / CSV files instead of the profile dir.
         const sessionCwd = invocationWorkspaceDir(invocation)
-        const hostOptions: FloatingHostOptions = sessionCwd && !options.workspaceDir
-          ? { ...options, workspaceDir: sessionCwd }
-          : { ...options }
+        const sessionId = invocationSessionId(invocation)
+        const sessionCreatedAt = invocationSessionCreatedAt(invocation)
+        const hostOptions: FloatingHostOptions = {
+          ...options,
+          ...(sessionCwd && !options.workspaceDir ? { workspaceDir: sessionCwd } : {}),
+          ...(sessionId && !options.sessionId ? { sessionId } : {}),
+          ...(sessionCreatedAt !== null && options.sessionCreatedAt === undefined ? { sessionCreatedAt } : {}),
+        }
         let status: FloatingStatusPayload
         if (parsed.mode === 'open') status = await host.openFloatingWindow(hostOptions)
         else if (parsed.mode === 'close') status = await host.closeFloatingWindow(hostOptions)

@@ -31,7 +31,7 @@ import {
   sameCleaningRules,
   type CleaningRules,
 } from '../cleaning/rules.ts'
-import type { CleaningRunRecord, CleaningStatePayload } from './cleaning.ts'
+import type { CleaningRunRecord, CleaningStatePayload, ConversationDataFile, ConversationScopeInfo } from './cleaning.ts'
 
 type AnyRec = Record<string, any>
 
@@ -1458,9 +1458,6 @@ let cleaningBaselineBusy = false
 let cleaningName = ''
 // 0.3.16: explicit CSV source binding controls (shared state on the server).
 let cleaningSourcePath = ''
-let cleaningPasteOpen = false
-let cleaningPasteText = ''
-let cleaningSourceName = ''
 let cleaningSourceBusy = false
 let cleaningFetching = false
 let autoScanTimer: number | null = null
@@ -1569,7 +1566,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.21')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.22')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -2177,7 +2174,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${flashText || esc(`下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.21'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.22'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -2265,6 +2262,72 @@ function renderCleanerRun(run: CleaningRunRecord | null): string {
     <div class="cl-trace-path" title="${esc(run.artifacts.dir)}">run ${esc(run.id)} · ${esc(clockTime(run.createdAt))}<br>${esc(run.artifacts.dir)}</div>`
 }
 
+function cleanerFileTime(iso: string): string {
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return iso || '时间未知'
+  const d = new Date(ms)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** 0.3.22: normalize the conversation scope payload (tolerates older server fixtures in tests). */
+function cleanerConversation(st: CleaningStatePayload): ConversationScopeInfo {
+  const raw = st.conversation
+  if (raw && Array.isArray(raw.groups) && Array.isArray(raw.files)) return raw
+  return {
+    bound: Boolean(st.session?.bound),
+    isolated: true,
+    label: '当前对话隔离',
+    note: '仅展示当前对话内产生的数据，不跨对话扫描',
+    createdAt: st.session?.createdAt ?? null,
+    workspaceDir: st.session?.workspaceDir ?? st.workspaceDir ?? null,
+    mode: st.sourceMode === 'history' ? 'history' : 'latest',
+    latestPath: st.source?.kind === 'auto' ? st.input.path : null,
+    latestName: st.source?.kind === 'auto' ? st.input.name : null,
+    selectedPath: st.source?.bound ? st.input.path : null,
+    total: 0,
+    rawCount: 0,
+    derivedCount: 0,
+    groups: [],
+    files: [],
+  }
+}
+
+function conversationSignature(st: CleaningStatePayload): string {
+  const conv = st.conversation
+  if (!conv) return ''
+  const files = (conv.files ?? []).map((file) => [
+    file.path, file.role, file.rowCount ?? 'x', file.modifiedMs ?? file.modifiedAt, file.latest ? 'L' : 'H',
+    file.selected ? 'S' : '-', file.sourceLabel, file.runId ?? '',
+  ].join('~')).join('|')
+  return `${st.sourceMode ?? conv.mode ?? ''}#${conv.total ?? 0}#${conv.rawCount ?? 0}#${conv.derivedCount ?? 0}#${conv.selectedPath ?? ''}#${files}`
+}
+
+function renderConversationItem(file: ConversationDataFile): string {
+  const badges = [
+    `<span class="cl-src-badge ${file.latest ? 'is-latest' : 'is-history'}">${file.latest ? '最新' : '历史'}</span>`,
+    `<span class="cl-src-badge ${file.derived ? 'is-derived' : 'is-raw'}">${esc(file.roleLabel)}</span>`,
+    file.selected ? '<span class="cl-src-badge is-selected">已选择</span>' : '',
+  ].join('')
+  const rows = file.rowCount !== null && file.rowCount !== undefined ? `${fmtInt(file.rowCount)} 行` : '行数待读取'
+  return `<button type="button" class="cl-src-item${file.selected ? ' is-active' : ''}${file.derived ? ' is-derived' : ''}" data-act="cleaning-source-select" data-path="${esc(file.path)}" data-source-role="${esc(file.role)}" aria-pressed="${file.selected ? 'true' : 'false'}" title="${esc(file.path)}">
+      <span class="cl-src-top"><span class="cl-src-name">${esc(file.name)}</span>${badges}</span>
+      <span class="cl-src-meta"><span>${esc(file.formatLabel)}</span><span>${rows}</span><span>${esc(cleanerFileTime(file.modifiedAt))}</span></span>
+      <span class="cl-src-path">${esc(file.relativePath)} · ${esc(file.sourceLabel)}</span>
+    </button>`
+}
+
+function renderConversationHistory(conversation: ConversationScopeInfo): string {
+  const groups = conversation.groups ?? []
+  if (groups.length === 0 || groups.every((group) => group.files.length === 0)) {
+    return '<div class="cl-empty-inline" data-role="cleaner-history-empty">当前对话暂无产出的 CSV / JSONL / Parquet 文件；只有本对话内产生的数据可被展示、审计和清洗。</div>'
+  }
+  return `<div class="cl-history" data-role="cleaner-conversation-history">${groups.map((group) => `<div class="cl-history-group" data-source-group="${esc(group.id)}">
+        <div class="cl-history-title"><span>${esc(group.label)}</span><span class="cl-hint">${fmtInt(group.count)} 个文件</span></div>
+        ${group.files.map(renderConversationItem).join('')}
+      </div>`).join('')}</div>`
+}
+
 function renderCleaner(): void {
   const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
   if (!host) return
@@ -2288,6 +2351,13 @@ function renderCleaner(): void {
   const sourceBound = Boolean(sourceInfo.bound)
   const sourceBad = !st.input.exists || cols.length === 0
   const sourceKind = String(sourceInfo.kind ?? 'default')
+  const conversation = cleanerConversation(st)
+  const sourceMode: 'latest' | 'history' = st.sourceMode === 'history' || sourceInfo.mode === 'history' ? 'history' : 'latest'
+  const sourceChip = sourceMode === 'history'
+    ? (sourceKind === 'file' ? (sourceInfo.derived === true ? '本对话历史 · 派生结果' : '本对话历史 · 原始输入') : '本对话历史 · 待选择')
+    : sourceKind === 'auto'
+      ? '当前对话 · 最新原始输入'
+      : '当前对话 · 同源 demo.yaml'
   const sourceHint = String(st.sourceHint ?? '')
   const rulesOriginHint = cleanerRulesOriginHint(st)
   const baseline = st.baseline
@@ -2311,25 +2381,38 @@ function renderCleaner(): void {
         <span class="cl-ico">✦</span>
         <div><b>数据清洗规则面板</b><span class="cl-sub">只读审计 · 两侧同步 · 确认后才清洗</span></div>
       </div>
-      <span class="chip cl-chip" title="${esc(st.defaultsSource)}">${sourceKind === 'pasted' ? '已绑定粘贴 CSV' : sourceKind === 'auto' ? '自动绑定最新原始输入' : sourceInfo.derived === true ? '派生输出（已清洗）' : sourceBound ? '已绑定原始数据文件' : '同源 demo.yaml'}</span>
+      <span class="chip cl-chip" title="${esc(st.defaultsSource)}">${esc(sourceChip)}</span>
     </div>
     <div class="cl-body">
-      <section class="cl-sec" data-cleaning-source-kind="${esc(sourceKind)}">
+      <section class="cl-sec" data-cleaning-source-kind="${esc(sourceKind)}" data-cleaning-source-mode="${esc(sourceMode)}">
         <div class="cl-label">数据源 <span class="cl-hint">${st.input.exists ? `${esc(st.input.name)} · ${fmtInt(st.rowCount)} 行` : '未找到数据文件'}</span></div>
         <div class="cl-source-box${sourceBad ? ' is-bad' : sourceBound ? ' is-bound' : ''}" data-cleaning-source="true">
-          <div class="cl-preset-row">
-            <input class="cl-input" data-role="cleaner-source-path" type="text" placeholder="绑定 CSV / JSONL / Parquet 路径（相对会话目录或绝对路径）" value="${esc(cleaningSourcePath)}" aria-label="绑定数据文件路径">
-            <button type="button" class="cl-mini cl-save" data-act="cleaning-source-path" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningSourceBusy ? '绑定中…' : '绑定'}</button>
+          <div class="cl-scope" data-role="cleaner-conversation-scope">
+            <span class="cl-scope-tag">${esc(conversation.label)}</span>
+            <span class="cl-scope-note">${esc(conversation.note)}</span>
           </div>
-          <div class="cl-source-actions">
-            <button type="button" class="cl-mini" data-act="cleaning-source-paste-toggle" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningPasteOpen ? '收起粘贴 CSV' : '粘贴 CSV 内容'}</button>
-            ${sourceBound ? `<button type="button" class="cl-mini" data-act="cleaning-source-default" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>恢复自动/默认源</button>` : ''}
-          </div>
-          ${cleaningPasteOpen ? `<div class="cl-source-paste" data-clean-source-paste="true">
-            <input class="cl-input" data-role="cleaner-source-name" type="text" maxlength="60" placeholder="来源名称（可选，如 pasted.csv）" value="${esc(cleaningSourceName)}" aria-label="粘贴 CSV 来源名称">
-            <textarea class="cl-input cl-textarea" data-role="cleaner-source-paste" placeholder="粘贴 CSV 文本（首行为表头，至少 1 行数据）…" aria-label="粘贴 CSV 内容">${esc(cleaningPasteText)}</textarea>
-            <button type="button" class="cl-mini cl-save" data-act="cleaning-source-csv" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningSourceBusy ? '绑定中…' : '绑定粘贴数据'}</button>
-          </div>` : ''}
+          <label class="cl-field cl-source-mode">
+            <span>数据源范围</span>
+            <select class="cl-select" data-clean-field="sourceMode" data-role="cleaner-source-mode" aria-label="切换当下最新数据或本对话历史数据" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>
+              ${optionHtml('latest', `当下最新数据${conversation.latestName ? `（${conversation.latestName}）` : '（本对话无原始产出时回退同源 demo）'}`, sourceMode === 'latest')}
+              ${optionHtml('history', `本对话历史数据（${fmtInt(conversation.total)} 个文件）`, sourceMode === 'history')}
+            </select>
+          </label>
+          ${sourceMode === 'latest'
+            ? `<div class="cl-source-current" data-role="cleaner-latest-source">
+                <div class="cl-src-top"><span class="cl-src-name">${conversation.latestName ? esc(conversation.latestName) : '同源默认 demo（本对话暂无原始产出）'}</span>${conversation.latestName ? '<span class="cl-src-badge is-latest">最新</span>' : ''}</div>
+                <div class="cl-hint">${conversation.latestName ? '自动跟随本对话最新产出的原始输入；新文件产出时只读自动切换，不自动清洗' : `当前对话原始输入 0 个 · 派生结果 ${fmtInt(conversation.derivedCount)} 个${conversation.derivedCount > 0 ? '，可在「本对话历史数据」中查看' : ''}`}</div>
+              </div>`
+            : renderConversationHistory(conversation)}
+          ${sourceBound || sourceKind === 'file' ? `<div class="cl-source-actions"><button type="button" class="cl-mini" data-act="cleaning-source-default" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>回到当下最新数据</button></div>` : ''}
+          <details class="cl-advanced" data-role="cleaner-advanced">
+            <summary>高级：按路径选择本对话历史文件</summary>
+            <div class="cl-preset-row">
+              <input class="cl-input" data-role="cleaner-source-path" type="text" placeholder="仅限本对话历史内文件（相对当前对话目录或绝对路径）" value="${esc(cleaningSourcePath)}" aria-label="选择本对话历史数据文件路径">
+              <button type="button" class="cl-mini cl-save" data-act="cleaning-source-path" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningSourceBusy ? '选择中…' : '选择'}</button>
+            </div>
+            <div class="cl-hint">仅可切换到当前对话历史列表中的原始输入或派生结果；不属于本对话的文件会被拒绝，不跨对话扫描。</div>
+          </details>
           ${sourceHint ? `<div class="cl-source-hint${sourceBad ? ' is-bad' : sourceBound ? ' is-ok' : ''}" data-role="cleaner-source-hint">${esc(sourceHint)}</div>` : ''}
         </div>
       </section>
@@ -2424,7 +2507,8 @@ function cleaningRenderKey(st: CleaningStatePayload): string {
     error: st.error,
     inputExists: st.input.exists,
     inputKey: `${st.input.name}|${st.input.path}|${st.input.sha256 ?? ''}|${st.rowCount}|${st.columns?.join(',') ?? ''}`,
-    sourceKey: `${st.source?.kind ?? ''}|${st.source?.bound ?? false}|${String(st.source?.role ?? '')}|${String(st.source?.derived ?? false)}|${st.sourceHint ?? ''}`,
+    sourceKey: `${st.source?.kind ?? ''}|${st.source?.mode ?? ''}|${st.source?.bound ?? false}|${String(st.source?.role ?? '')}|${String(st.source?.derived ?? false)}|${st.sourceHint ?? ''}`,
+    conversationKey: conversationSignature(st),
     baselineKey: `${st.baseline?.status ?? ''}|${st.baseline?.applicable ?? false}|${st.baseline?.managed ?? false}|${st.baseline?.path ?? ''}|${st.baseline?.createdAt ?? ''}|${st.baseline?.message ?? ''}`,
     presetClient: st.draftClientId,
   })
@@ -2481,6 +2565,9 @@ function applyCleaningState(next: CleaningStatePayload | null, options: { force?
     || next.rowCount !== prev.rowCount
     || next.source?.kind !== prev.source?.kind
     || next.source?.bound !== prev.source?.bound
+    || next.source?.mode !== prev.source?.mode
+    || next.sourceMode !== prev.sourceMode
+    || conversationSignature(next) !== conversationSignature(prev)
     || next.sourceHint !== prev.sourceHint
     || next.lastRun?.id !== prev.lastRun?.id
     || next.lastRun?.createdAt !== prev.lastRun?.createdAt
@@ -2512,8 +2599,11 @@ async function fetchCleaningState(force = false): Promise<void> {
       return
     }
     const parsed = (await response.json()) as CleaningStatePayload
-    const prevKey = cleaningState ? `${cleaningState.input?.path ?? ''}|${cleaningState.source?.kind ?? ''}|${cleaningState.sourceHint ?? ''}` : ''
-    const nextKey = `${parsed.input?.path ?? ''}|${parsed.source?.kind ?? ''}|${parsed.sourceHint ?? ''}`
+    const stateKey = (value: CleaningStatePayload | null): string => value
+      ? `${value.input?.path ?? ''}|${value.source?.kind ?? ''}|${value.sourceMode ?? ''}|${value.conversation?.selectedPath ?? ''}|${conversationSignature(value)}|${value.sourceHint ?? ''}`
+      : ''
+    const prevKey = stateKey(cleaningState)
+    const nextKey = stateKey(parsed)
     cleaningError = null
     applyCleaningState(parsed, { force })
     // 0.3.20: when polling detects an auto source change, refresh the snapshot
@@ -2631,30 +2721,23 @@ function resetCleaningDefaults(): void {
   updateCleanerMeta()
 }
 
-async function bindCleaningSource(kind: 'default' | 'path' | 'csv'): Promise<void> {
+async function bindCleaningSource(kind: 'latest' | 'history' | 'path' | 'default', selectedPath?: string): Promise<void> {
   if (!cleaningState || cleaningSourceBusy || cleaningBusy) return
   const body: Record<string, unknown> = { clientId: CLEANER_CLIENT_ID }
   if (kind === 'path') {
-    const path = cleaningSourcePath.trim()
+    const path = (selectedPath ?? cleaningSourcePath).trim()
     if (!path) {
-      cleaningError = '请输入要绑定的 CSV 文件路径（可相对当前会话目录）'
+      cleaningError = '请输入要选择的本对话历史数据文件路径（可相对当前对话目录）'
       renderCleaner()
       return
     }
     body.kind = 'path'
     body.path = path
-  } else if (kind === 'csv') {
-    const csvText = cleaningPasteText.trim()
-    if (!csvText) {
-      cleaningError = '请粘贴包含表头和数据的 CSV 内容'
-      renderCleaner()
-      return
-    }
-    body.kind = 'csv'
-    body.csvText = csvText
-    if (cleaningSourceName.trim()) body.name = cleaningSourceName.trim()
+  } else if (kind === 'history') {
+    body.kind = 'history'
+    if (selectedPath && selectedPath.trim()) body.path = selectedPath.trim()
   } else {
-    body.kind = 'default'
+    body.kind = kind === 'default' ? 'default' : 'latest'
   }
   cleaningSourceBusy = true
   cleaningError = null
@@ -2664,16 +2747,23 @@ async function bindCleaningSource(kind: 'default' | 'path' | 'csv'): Promise<voi
   if (result.ok && result.data?.ok) {
     cleaningError = null
     if (kind === 'path') cleaningSourcePath = ''
-    if (kind === 'csv') { cleaningPasteText = ''; cleaningSourceName = ''; cleaningPasteOpen = false }
     const state = result.data as unknown as CleaningStatePayload
     applyCleaningState(state, { force: true })
+    // 0.3.22: switching range/file only refreshes read-only audit + charts;
+    // never runs cleaning (confirm remains the only trigger).
     await fetchSnapshot()
     const cols = state.availableColumns?.length ?? 0
-    flash(`已绑定数据源 · 保留只读 · ${fmtInt(state.rowCount)} 行 · ${cols} 个可用数值列 · 尚未清洗`)
+    const action = state.sourceMode === 'history' ? '已切换本对话历史数据' : '已切换到当下最新数据'
+    flash(`${action} · ${state.input.name} · ${fmtInt(state.rowCount)} 行 · ${cols} 个可用数值列 · 只读审计未清洗`)
   } else {
-    cleaningError = String(result.data?.error ?? `绑定数据源失败 (${result.status})`)
+    cleaningError = String(result.data?.error ?? `切换数据源失败 (${result.status})`)
     renderCleaner()
   }
+}
+
+async function selectCleaningHistoryFile(path: string): Promise<void> {
+  if (!path) return
+  await bindCleaningSource('history', path)
 }
 
 async function confirmCleaning(): Promise<void> {
@@ -2738,6 +2828,11 @@ function onCleaningChange(event: Event): void {
   if (!target || !cleaningState) return
   const field = target.dataset.cleanField
   if (!field) return
+  if (field === 'sourceMode') {
+    if (target.value === 'history') void bindCleaningSource('history')
+    else if (target.value === 'latest') void bindCleaningSource('latest')
+    return
+  }
   if (field === 'preset') {
     if (target.value) void selectCleaningPreset(target.value)
     return
@@ -3073,11 +3168,10 @@ function onClick(event: Event): void {
   if (act === 'cleaning-confirm') { void confirmCleaning(); return }
   if (act === 'baseline-rebuild') { void rebuildBaseline(); return }
   if (act === 'cleaning-source-path') { void bindCleaningSource('path'); return }
-  if (act === 'cleaning-source-default') { void bindCleaningSource('default'); return }
-  if (act === 'cleaning-source-csv') { void bindCleaningSource('csv'); return }
-  if (act === 'cleaning-source-paste-toggle') {
-    cleaningPasteOpen = !cleaningPasteOpen
-    renderCleaner()
+  if (act === 'cleaning-source-default') { void bindCleaningSource('latest'); return }
+  if (act === 'cleaning-source-select') {
+    const path = node.dataset.path ?? ''
+    if (path) void selectCleaningHistoryFile(path)
     return
   }
   if (act === 'insp-toggle') { toggleInspector(); return }
@@ -3120,14 +3214,6 @@ function onInput(event: Event): void {
   }
   if (target.dataset.role === 'cleaner-source-path') {
     cleaningSourcePath = target.value
-    return
-  }
-  if (target.dataset.role === 'cleaner-source-name') {
-    cleaningSourceName = target.value
-    return
-  }
-  if (target.dataset.role === 'cleaner-source-paste') {
-    cleaningPasteText = target.value
     return
   }
   if (target.dataset.role !== 'search') return

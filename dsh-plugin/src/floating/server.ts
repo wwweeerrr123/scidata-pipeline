@@ -43,6 +43,9 @@ export interface FloatingServerOptions {
   readonly projectRoot?: string | null
   /** DSH conversation workspace directory (`agent.session.header.cwd`). */
   readonly workspaceDir?: string | null
+  /** 0.3.22: current DSH conversation session id + creation time (isolates data panel per conversation). */
+  readonly sessionId?: string | null
+  readonly sessionCreatedAt?: number | string | null
   readonly embedded?: JsonRecord
   readonly seedFile?: string | null
   readonly assets?: FloatingAssets
@@ -154,6 +157,8 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     stateDir,
     projectRoot: options.projectRoot ?? null,
     workspaceDir: options.workspaceDir ?? null,
+    sessionId: options.sessionId ?? null,
+    sessionCreatedAt: options.sessionCreatedAt ?? null,
     auditDir,
     env,
     pythonPath: options.pythonPath ?? null,
@@ -679,7 +684,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       if (method === 'POST' && path === '/api/cleaning/source') {
         const body = await readJsonObject(req)
         const state = await cleaning.bindSource(
-          { kind: body.kind, path: body.path, csvText: body.csvText, name: body.name },
+          { kind: body.kind, path: body.path, name: body.name },
           typeof body.clientId === 'string' ? body.clientId : null,
         )
         const changed = await syncActiveDatasetSnapshot(true)
@@ -697,15 +702,19 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         const state = await cleaning.setWorkspace(
           typeof body.workspaceDir === 'string' ? body.workspaceDir : null,
           typeof body.projectRoot === 'string' ? body.projectRoot : null,
+          {
+            sessionId: typeof body.sessionId === 'string' ? body.sessionId : null,
+            sessionCreatedAt: body.sessionCreatedAt,
+          },
         )
         const changed = await syncActiveDatasetSnapshot(true)
         if (changed) {
           bump()
           broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
         }
-        if (state.projectRoot !== options.projectRoot || state.workspaceDir !== (options.workspaceDir ?? null)) {
-          announceCleaning('workspace-updated')
-        } else if (state.input.path !== before.input.path || state.source.kind !== before.source.kind) {
+        if (state.projectRoot !== before.projectRoot || state.workspaceDir !== before.workspaceDir) {
+          announceCleaning('workspace-updated', { sourceKind: state.source.kind, path: state.input.path })
+        } else if (state.input.path !== before.input.path || state.source.kind !== before.source.kind || state.sourceMode !== before.sourceMode) {
           announceCleaning('source-auto', { sourceKind: state.source.kind, path: state.input.path })
         }
         sendJson(res, 200, { ok: true, state })
@@ -860,6 +869,8 @@ interface CliArgs {
   auditDir: string | null
   projectRoot: string | null
   workspaceDir?: string | null
+  sessionId?: string | null
+  sessionCreatedAt?: string | null
   port: number
   seedFile: string | null
   assetsDir: string | null
@@ -877,6 +888,8 @@ export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
     else if (flag === '--audit-dir') { out.auditDir = next(); i += 1 }
     else if (flag === '--project-root') { out.projectRoot = next(); i += 1 }
     else if (flag === '--workspace-dir') { out.workspaceDir = next(); i += 1 }
+    else if (flag === '--session-id') { out.sessionId = next(); i += 1 }
+    else if (flag === '--session-created-at') { out.sessionCreatedAt = next(); i += 1 }
     else if (flag === '--port') { const parsed = Number(next()); out.port = Number.isFinite(parsed) && parsed >= 0 ? Math.trunc(parsed) : 0; i += 1 }
     else if (flag === '--seed') { out.seedFile = next(); i += 1 }
     else if (flag === '--assets-dir') { out.assetsDir = next(); i += 1 }
@@ -899,6 +912,8 @@ export async function runFloatingServerMain(argv: readonly string[]): Promise<Fl
     auditDir: parsed.auditDir,
     projectRoot: parsed.projectRoot,
     workspaceDir: parsed.workspaceDir,
+    sessionId: parsed.sessionId ?? null,
+    sessionCreatedAt: parsed.sessionCreatedAt ?? null,
     seedFile: parsed.seedFile,
     assetsDir: parsed.assetsDir ?? undefined,
     mediaDir: parsed.mediaDir,

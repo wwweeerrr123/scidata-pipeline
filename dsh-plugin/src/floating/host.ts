@@ -90,6 +90,10 @@ export interface FloatingHostOptions {
   readonly projectRoot?: string
   /** DSH session workspace directory (`agent.session.header.cwd`); used to locate the repo/CSV. */
   readonly workspaceDir?: string
+  /** 0.3.22: DSH conversation session id (isolates data discovery/audit per conversation). */
+  readonly sessionId?: string | null
+  /** 0.3.22: DSH conversation creation time (epoch ms or ISO). */
+  readonly sessionCreatedAt?: number | string | null
   readonly auditDir?: string
   readonly pluginRoot?: string
   readonly stateDir?: string
@@ -116,6 +120,8 @@ interface ResolvedContext {
   platform: NodeJS.Platform
   projectRoot: string
   workspaceDir: string | null
+  sessionId: string | null
+  sessionCreatedAt: number | string | null
   auditDir: string
   pluginRoot: string
   stateDir: string
@@ -234,6 +240,15 @@ function resolveContext(options: FloatingHostOptions): ResolvedContext {
   const workspaceDir = typeof options.workspaceDir === 'string' && options.workspaceDir.trim() !== ''
     ? resolvePath(options.workspaceDir.trim())
     : null
+  const sessionId = typeof options.sessionId === 'string' && options.sessionId.trim() !== ''
+    ? options.sessionId.trim()
+    : null
+  const rawCreatedAt = options.sessionCreatedAt
+  const sessionCreatedAt = typeof rawCreatedAt === 'number' && Number.isFinite(rawCreatedAt) && rawCreatedAt > 0
+    ? rawCreatedAt
+    : typeof rawCreatedAt === 'string' && rawCreatedAt.trim() !== ''
+      ? rawCreatedAt.trim()
+      : null
   // 0.3.16: DSH runs the plugin from the profile directory, which has no
   // configs/demo.yaml. Resolve the real checkout below the session workspace
   // so the cleaning panel sees the same default source as conversation calls.
@@ -250,6 +265,8 @@ function resolveContext(options: FloatingHostOptions): ResolvedContext {
     platform: options.platform ?? process.platform,
     projectRoot,
     workspaceDir,
+    sessionId,
+    sessionCreatedAt,
     auditDir,
     pluginRoot,
     stateDir: options.stateDir ? resolvePath(options.stateDir) : resolveFloatingStateDir(env),
@@ -422,6 +439,8 @@ export async function ensureFloatingServer(
   ]
   if (ctx.pythonPath) args.push('--python', ctx.pythonPath)
   if (ctx.workspaceDir) args.push('--workspace-dir', ctx.workspaceDir)
+  if (ctx.sessionId) args.push('--session-id', ctx.sessionId)
+  if (ctx.sessionCreatedAt !== null) args.push('--session-created-at', String(ctx.sessionCreatedAt))
   if (seed) args.push('--seed', paths.seedFile)
   const child = await doSpawn(ctx, process.execPath, args, {
     detached: true,
@@ -635,7 +654,12 @@ export async function openFloatingWindow(options: FloatingHostOptions = {}): Pro
   // route is read-only (re-reads metadata, never runs Python).
   await httpJson(ctx, `http://127.0.0.1:${server.info.port}/api/cleaning/workspace`, {
     method: 'POST',
-    body: { workspaceDir: ctx.workspaceDir, projectRoot: ctx.projectRoot },
+    body: {
+      workspaceDir: ctx.workspaceDir,
+      projectRoot: ctx.projectRoot,
+      sessionId: ctx.sessionId,
+      sessionCreatedAt: ctx.sessionCreatedAt,
+    },
     timeoutMs: 2500,
   })
 
@@ -784,6 +808,18 @@ export async function refreshFloatingWindow(options: FloatingHostOptions = {}): 
   if (!info || !pidAlive(info.pid)) {
     return { ...base, ok: false, message: '系统浮窗服务未运行，请先执行 /scidata-floating open', reason: 'server-not-running' }
   }
+  // 0.3.22: a reused loopback server serves whichever conversation invoked
+  // `/scidata-floating refresh`; rebind its session scope before re-reading.
+  await httpJson(ctx, `http://127.0.0.1:${info.port}/api/cleaning/workspace`, {
+    method: 'POST',
+    body: {
+      workspaceDir: ctx.workspaceDir,
+      projectRoot: ctx.projectRoot,
+      sessionId: ctx.sessionId,
+      sessionCreatedAt: ctx.sessionCreatedAt,
+    },
+    timeoutMs: 2500,
+  })
   const result = await httpJson(ctx, `http://127.0.0.1:${info.port}/api/refresh`, { method: 'POST', timeoutMs: 4000 })
   const refreshed = await getFloatingStatus(options)
   const okFlag = result.ok && result.json?.ok === true

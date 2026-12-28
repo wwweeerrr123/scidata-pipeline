@@ -71,6 +71,8 @@ export interface CleaningRunRecord {
   readonly schema: typeof CLEANING_TRACE_SCHEMA
   readonly createdAt: string
   readonly triggeredBy: 'explicit-confirm'
+  /** 0.3.22: conversation that explicitly confirmed this run (used to isolate history lists). */
+  readonly sessionId?: string | null
   readonly rules: CleaningRules
   readonly presetId: string | null
   readonly presetName: string | null
@@ -109,22 +111,70 @@ export interface CleaningRunRecord {
 }
 
 export interface CleaningSourceInfo {
-  /** `default` = configs/demo.yaml + its input; `auto` = newest workspace/session CSV/JSONL/Parquet output; `file` = user-bound path; `pasted` = derived copy of pasted CSV. */
-  readonly kind: 'default' | 'auto' | 'file' | 'pasted'
+  /** `default` = same-source configs/demo.yaml + input; `auto` = current conversation newest raw input; `file` = selected current-conversation history file (raw or derived). */
+  readonly kind: 'default' | 'auto' | 'file'
+  /** 0.3.22: `latest` follows the current conversation's newest raw input; `history` keeps an explicit conversation-history file selected. */
+  readonly mode: 'latest' | 'history'
   readonly label: string
   readonly path: string
   readonly exists: boolean
   readonly bytes: number
   readonly sha256: string | null
   readonly bound: boolean
-  /** True when the source was auto-discovered from the current workspace/session. */
+  /** True when the source was auto-discovered from the current conversation. */
   readonly auto: boolean
   /** Data format detected from the path suffix: csv / jsonl / json / parquet / unknown. */
   readonly format: string
-  /** 0.3.20: true when a manually bound path looks like a cleaned/derived output. */
+  /** 0.3.20: true when the bound path looks like a cleaned/derived output. */
   readonly derived: boolean
   /** 0.3.20: explicit distinction between original inputs and derived outputs. */
-  readonly role: 'raw-input' | 'derived-output' | 'default-demo' | 'pasted-input'
+  readonly role: 'raw-input' | 'derived-output' | 'default-demo'
+}
+
+export interface ConversationDataFile {
+  readonly path: string
+  readonly name: string
+  readonly relativePath: string
+  readonly batch: string
+  readonly format: string
+  readonly formatLabel: string
+  readonly bytes: number
+  readonly rowCount: number | null
+  readonly modifiedAt: string
+  readonly modifiedMs: number
+  readonly role: 'raw-input' | 'derived-output'
+  readonly roleLabel: string
+  readonly latest: boolean
+  readonly status: 'latest' | 'history'
+  readonly derived: boolean
+  readonly selected: boolean
+  readonly sourceLabel: string
+  readonly runId: string | null
+}
+
+export interface ConversationDataGroup {
+  readonly id: 'raw' | 'derived'
+  readonly label: string
+  readonly count: number
+  readonly files: ConversationDataFile[]
+}
+
+export interface ConversationScopeInfo {
+  readonly bound: boolean
+  readonly isolated: true
+  readonly label: string
+  readonly note: string
+  readonly createdAt: string | null
+  readonly workspaceDir: string | null
+  readonly mode: 'latest' | 'history'
+  readonly latestPath: string | null
+  readonly latestName: string | null
+  readonly selectedPath: string | null
+  readonly total: number
+  readonly rawCount: number
+  readonly derivedCount: number
+  readonly groups: ConversationDataGroup[]
+  readonly files: ConversationDataFile[]
 }
 
 export interface CleaningStatePayload {
@@ -138,6 +188,12 @@ export interface CleaningStatePayload {
   readonly defaultsConfigSha256: string | null
   readonly projectRoot: string
   readonly workspaceDir: string | null
+  /** 0.3.22: current-conversation scope metadata (never exposes the raw session id). */
+  readonly session: { readonly bound: boolean; readonly createdAt: string | null; readonly workspaceDir: string | null }
+  /** 0.3.22: selected data-range mode (`latest` follows newest raw; `history` keeps an explicit file). */
+  readonly sourceMode: 'latest' | 'history'
+  /** 0.3.22: current-conversation files grouped into raw inputs vs derived results. */
+  readonly conversation: ConversationScopeInfo
   readonly columns: string[]
   readonly availableColumns: string[]
   readonly numericColumns: string[]
@@ -180,8 +236,12 @@ export class CleaningError extends Error {
 export interface CleaningManagerOptions {
   readonly stateDir: string
   readonly projectRoot?: string | null
-  /** Session workspace directory used to locate the real repository / bound CSV files. */
+  /** Session workspace directory used to locate the real repository / conversation data files. */
   readonly workspaceDir?: string | null
+  /** 0.3.22: DSH session identity (`agent.session.id` / header.id); isolates data panel per conversation. */
+  readonly sessionId?: string | null
+  /** 0.3.22: DSH session creation time (epoch ms); only files created/updated during this conversation are recognised. */
+  readonly sessionCreatedAt?: number | string | null
   readonly auditDir?: string | null
   readonly env?: NodeJS.ProcessEnv
   readonly pythonPath?: string | null
@@ -191,10 +251,31 @@ export interface CleaningManagerOptions {
   readonly now?: () => Date
 }
 
-interface SourceOverride {
-  readonly kind: 'file' | 'pasted'
-  readonly path: string
-  readonly name?: string
+type SourceMode = 'latest' | 'history'
+
+interface SessionFileRecord {
+  path: string
+  name: string
+  firstSeenAt: number
+  lastSeenAt: number
+  mtimeMs: number
+  bytes: number
+  rowCount: number | null
+  role: 'raw-input' | 'derived-output'
+  source: 'workspace' | 'cleaning-run'
+  runId?: string | null
+}
+
+interface SessionFileLedger {
+  schema: 'scidata-session-files/v1'
+  sessionId: string
+  workspaceDir: string | null
+  createdAtMs: number | null
+  attachedAtMs: number
+  sourceMode: SourceMode
+  selectedPath: string | null
+  files: SessionFileRecord[]
+  updatedAt: string
 }
 
 /** 0.3.21: index entry for an explicitly rebuilt baseline contract stored under stateDir/baselines. */
@@ -226,7 +307,6 @@ interface PersistedState {
   draftClientId: string | null
   draftUpdatedAt: string | null
   history: CleaningRunRecord[]
-  sourceOverride?: SourceOverride | null
   baselines?: CleaningBaselineRecord[]
 }
 
@@ -252,11 +332,10 @@ interface DatasetInfo {
   readonly input: { path: string; name: string; exists: boolean; bytes: number; sha256: string | null }
 }
 
-const MAX_PASTED_CSV_BYTES = 5 * 1024 * 1024
 const SUPPORTED_DATA_SUFFIXES = new Set(['.csv', '.jsonl', '.ndjson', '.json', '.parquet'])
 // Auto-discovery only considers tabular data formats (never arbitrary .json
 // manifests such as package.json / tsconfig.json / summaries); manual path
-// binding still accepts .json as before.
+// binding only accepts files already recorded in the current conversation.
 const AUTO_DATA_SUFFIXES = new Set(['.csv', '.jsonl', '.ndjson', '.parquet'])
 // Workspace auto-discovery skips dependency/VCS/build/scratch folders and the
 // plugin's own derived state; user-facing output dirs (output/outputs/exports/
@@ -341,17 +420,24 @@ function isWithinDir(candidate: string, parent: string): boolean {
   return c === p || c.startsWith(p.endsWith('/') ? p : `${p}/`)
 }
 
+interface WorkspaceDataCandidate {
+  readonly path: string
+  readonly name: string
+  readonly mtimeMs: number
+  readonly size: number
+  readonly derived: boolean
+}
+
 /**
- * 0.3.18: locate the newest conversation/workspace-produced tabular data file
- * (CSV / JSONL / NDJSON / JSON / Parquet). Metadata-only (stat) read; the
- * chosen file is inspected read-only by `readDatasetInfo`, never modified.
+ * 0.3.22: metadata-only scan of the current conversation workspace. Session
+ * ownership is decided by the caller using the session ledger + session
+ * creation time; this helper never reads file contents.
  */
-async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: string, stateDir: string): Promise<{ pick: { path: string; mtimeMs: number; size: number } | null; skippedDerived: string[] }> {
+async function discoverWorkspaceDataFiles(workspaceDir: string, projectRoot: string, stateDir: string): Promise<WorkspaceDataCandidate[]> {
   const root = resolve(workspaceDir)
   const rootInfo = await stat(root).catch(() => null)
-  if (!rootInfo?.isDirectory()) return { pick: null, skippedDerived: [] }
-  const candidates: Array<{ path: string; mtimeMs: number; size: number }> = []
-  const skippedDerived: string[] = []
+  if (!rootInfo?.isDirectory()) return []
+  const candidates: WorkspaceDataCandidate[] = []
   let visitedDirs = 0
   let visitedEntries = 0
   const MAX_DEPTH = 6
@@ -385,24 +471,44 @@ async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: st
       try { info = await stat(full) } catch { continue }
       if (!info.isFile() || info.size <= 0) continue
       const resolved = resolve(full)
-      // 0.3.20: never auto-bind pipeline-derived outputs (e.g. cleaned.csv):
-      // auditing an already-cleaned result shows 0 missing / 0 clipped and
-      // hides the raw input's real state. Manual path binding still works and
-      // is labeled as a derived output.
-      if (isDerivedOutputPath(resolved)) {
-        skippedDerived.push(resolved)
-        continue
-      }
-      candidates.push({ path: resolved, mtimeMs: info.mtimeMs, size: Number(info.size) })
+      candidates.push({
+        path: resolved,
+        name: entry.name,
+        mtimeMs: info.mtimeMs,
+        size: Number(info.size),
+        derived: isDerivedOutputPath(resolved),
+      })
     }
   }
   await walk(root, 0)
-  if (candidates.length === 0) return { pick: null, skippedDerived }
-  // Derived outputs (cleaned.csv etc.) were already excluded above, so the
-  // newest remaining candidate is the newest raw/original table; a sibling
-  // raw.csv therefore wins over the newer cleaned.csv produced from it.
   candidates.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.path.localeCompare(b.path))
-  return { pick: candidates[0], skippedDerived }
+  return candidates
+}
+
+function sameResolvedPath(a: string, b: string): boolean {
+  const left = resolve(a)
+  const right = resolve(b)
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
+function parseSessionCreatedAt(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.trunc(value)
+  if (typeof value === 'string' && value.trim() !== '') {
+    const asNumber = Number(value)
+    if (Number.isFinite(asNumber) && asNumber > 0) return Math.trunc(asNumber)
+    const parsed = Date.parse(value)
+    if (Number.isFinite(parsed) && parsed > 0) return Math.trunc(parsed)
+  }
+  return null
+}
+
+function countCsvRows(text: string): number {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim() !== '')
+  return Math.max(0, lines.length - 1)
+}
+
+function countJsonlRows(text: string): number {
+  return text.replace(/^\uFEFF/, '').split(/\r?\n/).filter((line) => line.trim() !== '').length
 }
 
 const MAX_HISTORY = 20
@@ -667,6 +773,12 @@ export class CleaningManager {
   private readonly explicitProjectRoot: string
   private projectRoot: string
   private workspaceDir: string | null
+  private sessionId: string | null
+  private sessionCreatedAtMs: number | null
+  private sessionLedger: SessionFileLedger | null = null
+  private sessionLedgerFile: string | null = null
+  private sourceMode: SourceMode = 'latest'
+  private selectedSource: { kind: 'file'; path: string; name: string } | null = null
   private readonly auditDir: string | null
   private readonly env: NodeJS.ProcessEnv
   private readonly explicitPython: string | null
@@ -676,11 +788,11 @@ export class CleaningManager {
   private readonly now: () => Date
   private readonly stateFile: string
   private readonly runsDir: string
-  private readonly sourcesDir: string
+  private readonly sessionsDir: string
   private readonly baselinesDir: string
   private defaultsConfigPath: string
-  private sourceOverride: SourceOverride | null = null
-  private autoSource: SourceOverride | null = null
+  private defaultInputPath = ''
+  private autoSource: { kind: 'file'; path: string; name: string } | null = null
   private autoStamp: string | null = null
   private skippedDerived: string[] = []
   private autoRescanInFlight: Promise<boolean> | null = null
@@ -716,6 +828,14 @@ export class CleaningManager {
     this.workspaceDir = typeof options.workspaceDir === 'string' && options.workspaceDir.trim() !== ''
       ? resolve(options.workspaceDir.trim())
       : null
+    const explicitSession = typeof options.sessionId === 'string' && options.sessionId.trim() !== ''
+      ? options.sessionId.trim()
+      : null
+    // Legacy unit/standalone callers that only provide a workspace dir keep
+    // working with an isolated local pseudo-session; every DSH command
+    // invocation passes the real session id + creation time.
+    this.sessionId = explicitSession ?? (this.workspaceDir ? 'local-session' : null)
+    this.sessionCreatedAtMs = parseSessionCreatedAt(options.sessionCreatedAt) ?? (this.sessionId ? 0 : null)
     this.explicitProjectRoot = resolve(options.projectRoot ?? process.cwd())
     this.projectRoot = resolveScidataProjectRootSync({
       explicit: this.explicitProjectRoot,
@@ -731,55 +851,281 @@ export class CleaningManager {
     this.now = options.now ?? (() => new Date())
     this.stateFile = join(this.stateDir, 'cleaning-state.json')
     this.runsDir = join(this.stateDir, 'cleaning-runs')
-    this.sourcesDir = join(this.stateDir, 'cleaning-sources')
+    this.sessionsDir = join(this.stateDir, 'session-files')
     this.baselinesDir = join(this.stateDir, 'baselines')
     this.defaultsConfigPath = join(this.projectRoot, 'configs', 'demo.yaml')
   }
 
-  /** Load defaults, dataset metadata, presets and the last confirmed run (read-only; never runs Python). */
+  /** Load defaults, conversation files, presets and the last confirmed run (read-only; never runs Python). */
   async init(): Promise<void> {
     await mkdir(this.runsDir, { recursive: true })
-    await this.restoreSourceOverride()
+    await this.loadSessionLedger()
     await this.refreshAutoSource()
     await this.loadSources(true)
     await this.loadPersistedState()
-    // When the panel opened on an auto-bound workspace output (or a restored
-    // manual file binding), keep the draft's columns valid for that dataset.
+    // Restored cleaning runs from this conversation also belong to its history.
+    await this.refreshAutoSource()
     this.normalizeDraftForDataset()
   }
 
-  /** Re-scan the current workspace/session for its newest produced data file (metadata-only). */
+  private sessionLedgerPath(): string | null {
+    if (!this.sessionId) return null
+    return join(this.sessionsDir, `session-${sha256Text(this.sessionId).slice(0, 24)}.json`)
+  }
+
+  private async loadSessionLedger(): Promise<void> {
+    const ledgerPath = this.sessionLedgerPath()
+    this.sessionLedgerFile = ledgerPath
+    if (!this.sessionId || !ledgerPath) {
+      this.sessionLedger = null
+      this.sourceMode = 'latest'
+      this.selectedSource = null
+      return
+    }
+    const raw = await readJsonRecord(ledgerPath)
+    const nowMs = this.now().getTime()
+    let ledger: SessionFileLedger | null = null
+    if (raw && raw.schema === 'scidata-session-files/v1' && raw.sessionId === this.sessionId) {
+      const files: SessionFileRecord[] = []
+      if (Array.isArray(raw.files)) {
+        for (const entry of raw.files) {
+          if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+          const item = entry as Record<string, unknown>
+          const path = typeof item.path === 'string' && item.path.trim() !== '' ? resolve(item.path.trim()) : ''
+          const mtimeMs = Number(item.mtimeMs)
+          if (!path || !Number.isFinite(mtimeMs)) continue
+          const role = item.role === 'derived-output' ? 'derived-output' : 'raw-input'
+          const source = item.source === 'cleaning-run' ? 'cleaning-run' : 'workspace'
+          const rowCountValue = item.rowCount === null || item.rowCount === undefined ? null : Number(item.rowCount)
+          files.push({
+            path,
+            name: typeof item.name === 'string' && item.name.trim() !== '' ? item.name.trim() : basename(path),
+            firstSeenAt: Number.isFinite(Number(item.firstSeenAt)) ? Number(item.firstSeenAt) : nowMs,
+            lastSeenAt: Number.isFinite(Number(item.lastSeenAt)) ? Number(item.lastSeenAt) : nowMs,
+            mtimeMs,
+            bytes: Number.isFinite(Number(item.bytes)) ? Number(item.bytes) : 0,
+            rowCount: rowCountValue !== null && Number.isFinite(rowCountValue) ? Math.trunc(rowCountValue) : null,
+            role,
+            source,
+            runId: typeof item.runId === 'string' && item.runId ? item.runId : null,
+          })
+        }
+      }
+      ledger = {
+        schema: 'scidata-session-files/v1',
+        sessionId: this.sessionId,
+        workspaceDir: this.workspaceDir,
+        createdAtMs: this.sessionCreatedAtMs,
+        attachedAtMs: Number.isFinite(Number(raw.attachedAtMs)) ? Number(raw.attachedAtMs) : nowMs,
+        sourceMode: raw.sourceMode === 'history' ? 'history' : 'latest',
+        selectedPath: typeof raw.selectedPath === 'string' && raw.selectedPath.trim() !== '' ? resolve(raw.selectedPath.trim()) : null,
+        files,
+        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : this.now().toISOString(),
+      }
+    }
+    if (!ledger) {
+      ledger = {
+        schema: 'scidata-session-files/v1',
+        sessionId: this.sessionId,
+        workspaceDir: this.workspaceDir,
+        createdAtMs: this.sessionCreatedAtMs,
+        attachedAtMs: nowMs,
+        sourceMode: 'latest',
+        selectedPath: null,
+        files: [],
+        updatedAt: this.now().toISOString(),
+      }
+    }
+    ledger.workspaceDir = this.workspaceDir
+    ledger.createdAtMs = this.sessionCreatedAtMs
+    this.sessionLedger = ledger
+    this.sourceMode = ledger.sourceMode
+  }
+
+  private async persistSessionLedger(): Promise<void> {
+    if (!this.sessionLedger || !this.sessionLedgerFile) return
+    this.sessionLedger.updatedAt = this.now().toISOString()
+    await writeFileAtomic(this.sessionLedgerFile, `${JSON.stringify(this.sessionLedger, null, 2)}\n`)
+  }
+
+  private async readOtherSessionFiles(): Promise<Map<string, { mtimeMs: number; bytes: number }>> {
+    const others = new Map<string, { mtimeMs: number; bytes: number }>()
+    if (!this.sessionLedgerFile) return others
+    const currentName = basename(this.sessionLedgerFile)
+    let entries: string[] = []
+    try { entries = await readdir(this.sessionsDir) } catch { return others }
+    for (const entry of entries) {
+      if (!entry.endsWith('.json') || entry === currentName) continue
+      const raw = await readJsonRecord(join(this.sessionsDir, entry))
+      if (!raw || raw.schema !== 'scidata-session-files/v1' || !Array.isArray(raw.files)) continue
+      for (const item of raw.files) {
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
+        const rec = item as Record<string, unknown>
+        const path = typeof rec.path === 'string' ? resolve(rec.path) : ''
+        const mtimeMs = Number(rec.mtimeMs)
+        const bytes = Number(rec.bytes)
+        if (!path || !Number.isFinite(mtimeMs)) continue
+        const key = process.platform === 'win32' ? path.toLowerCase() : path
+        const prev = others.get(key)
+        if (!prev || mtimeMs > prev.mtimeMs) others.set(key, { mtimeMs, bytes: Number.isFinite(bytes) ? bytes : 0 })
+      }
+    }
+    return others
+  }
+
+  private async probeRowCount(path: string, format: DatasetFormat, size: number): Promise<number | null> {
+    try {
+      if (format === 'csv') {
+        if (size > 32 * 1024 * 1024) return null
+        return countCsvRows(await readFile(path, 'utf8'))
+      }
+      if (format === 'jsonl') {
+        if (size > 32 * 1024 * 1024) return null
+        return countJsonlRows(await readFile(path, 'utf8'))
+      }
+      // Parquet row counts require a read-only Python inspect; defer that to
+      // the selected dataset's single inspection instead of probing twice.
+    } catch { /* row count is best-effort metadata; selection still works */ }
+    return null
+  }
+
+  /**
+   * 0.3.22: rescan ONLY the current conversation's produced files. Files that
+   * predate the session, belong to another session ledger, or live outside the
+   * session workspace are never discovered. Never runs cleaning.
+   */
   private async refreshAutoSource(): Promise<boolean> {
-    if (this.sourceOverride || !this.workspaceDir) {
-      const had = this.autoSource !== null || this.autoStamp !== null
+    const prevPath = this.selectedSource?.path ?? this.autoSource?.path ?? null
+    const prevStamp = this.autoStamp
+    const prevMode = this.sourceMode
+    const prevSelected = this.sessionLedger?.selectedPath ?? null
+    const ledger = this.sessionLedger
+    if (!this.workspaceDir || !ledger || !this.sessionId) {
+      const had = this.autoSource !== null || this.selectedSource !== null || this.autoStamp !== null || prevMode !== 'latest'
       this.autoSource = null
+      this.selectedSource = null
       this.autoStamp = null
+      this.skippedDerived = []
+      this.sourceMode = 'latest'
       return had
     }
-    const discovered = await discoverLatestWorkspaceData(this.workspaceDir, this.projectRoot, this.stateDir)
-    this.skippedDerived = discovered.skippedDerived
-    const found = discovered.pick
-    if (!found) {
-      const had = this.autoSource !== null || this.autoStamp !== null
-      this.autoSource = null
-      this.autoStamp = null
-      return had
+    const nowMs = this.now().getTime()
+    const others = await this.readOtherSessionFiles()
+    const candidates = await discoverWorkspaceDataFiles(this.workspaceDir, this.projectRoot, this.stateDir)
+    const ledgerChangedBefore = ledger.files.map((f) => `${f.path}|${f.mtimeMs}|${f.bytes}|${f.rowCount}|${f.role}|${f.source}|${f.runId ?? ''}`).join('\n')
+    const nextFiles: SessionFileRecord[] = []
+    const seen = new Set<string>()
+    for (const candidate of candidates) {
+      const key = process.platform === 'win32' ? candidate.path.toLowerCase() : candidate.path
+      const existing = ledger.files.find((f) => sameResolvedPath(f.path, candidate.path))
+      const other = others.get(key)
+      if (!existing) {
+        const withinConversation = this.sessionCreatedAtMs === null || candidate.mtimeMs >= this.sessionCreatedAtMs - 2000
+        if (!withinConversation) continue
+        // If another conversation already recorded this exact file version, it
+        // belongs there; only a later rewrite during this conversation may claim it.
+        if (other && candidate.mtimeMs <= other.mtimeMs + 1 && candidate.size === other.bytes) continue
+      }
+      let rec: SessionFileRecord
+      if (!existing) {
+        rec = {
+          path: candidate.path,
+          name: candidate.name,
+          firstSeenAt: nowMs,
+          lastSeenAt: nowMs,
+          mtimeMs: candidate.mtimeMs,
+          bytes: candidate.size,
+          rowCount: await this.probeRowCount(candidate.path, detectDataFormat(candidate.path), candidate.size),
+          role: candidate.derived ? 'derived-output' : 'raw-input',
+          source: 'workspace',
+          runId: null,
+        }
+      } else if (existing.mtimeMs !== candidate.mtimeMs || existing.bytes !== candidate.size) {
+        rec = {
+          ...existing,
+          name: candidate.name,
+          lastSeenAt: nowMs,
+          mtimeMs: candidate.mtimeMs,
+          bytes: candidate.size,
+          rowCount: await this.probeRowCount(candidate.path, detectDataFormat(candidate.path), candidate.size),
+          role: candidate.derived ? 'derived-output' : 'raw-input',
+        }
+      } else {
+        rec = {
+          ...existing,
+          name: candidate.name,
+          lastSeenAt: nowMs,
+          role: candidate.derived ? 'derived-output' : 'raw-input',
+        }
+      }
+      nextFiles.push(rec)
+      seen.add(key)
     }
-    const nextStamp = `${found.path}|${found.mtimeMs}|${found.size}`
-    const changed = this.autoSource?.path !== found.path || this.autoStamp !== nextStamp
-    this.autoSource = { kind: 'file', path: found.path, name: basename(found.path) }
+    // Confirmed cleaning runs explicitly triggered in this conversation are
+    // derived results too; expose them in the grouped history (never auto-bind).
+    for (const run of this.history) {
+      if (!run.sessionId || run.sessionId !== this.sessionId) continue
+      const cleanedPath = run.artifacts.cleaned
+      if (!cleanedPath) continue
+      const info = await stat(cleanedPath).catch(() => null)
+      if (!info?.isFile() || info.size <= 0) continue
+      const key = process.platform === 'win32' ? resolve(cleanedPath).toLowerCase() : resolve(cleanedPath)
+      if (seen.has(key)) continue
+      const existing = nextFiles.find((f) => sameResolvedPath(f.path, cleanedPath))
+      const rowCount = Number.isFinite(Number(run.results.rowsOut)) ? Math.trunc(Number(run.results.rowsOut)) : existing?.rowCount ?? null
+      const rec: SessionFileRecord = existing
+        ? { ...existing, lastSeenAt: nowMs, mtimeMs: info.mtimeMs, bytes: Number(info.size), rowCount, role: 'derived-output', source: 'cleaning-run', runId: run.id }
+        : { path: resolve(cleanedPath), name: basename(cleanedPath), firstSeenAt: nowMs, lastSeenAt: nowMs, mtimeMs: info.mtimeMs, bytes: Number(info.size), rowCount, role: 'derived-output', source: 'cleaning-run', runId: run.id }
+      nextFiles.push(rec)
+      seen.add(key)
+    }
+    nextFiles.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.path.localeCompare(b.path))
+    ledger.files = nextFiles
+    const latestRaw = nextFiles.find((file) => file.role === 'raw-input') ?? null
+    this.skippedDerived = nextFiles.filter((file) => file.role === 'derived-output').map((file) => file.path)
+    if (ledger.sourceMode === 'history') {
+      let selected = ledger.selectedPath ? nextFiles.find((file) => sameResolvedPath(file.path, ledger.selectedPath as string)) ?? null : null
+      if (!selected && ledger.selectedPath) {
+        // Explicit history selection disappeared; fall back honestly to latest.
+        ledger.sourceMode = 'latest'
+        ledger.selectedPath = null
+      }
+      if (!selected && ledger.sourceMode === 'history') {
+        const fallback = latestRaw ?? nextFiles[0] ?? null
+        if (fallback) {
+          ledger.selectedPath = fallback.path
+          selected = fallback
+        } else {
+          ledger.sourceMode = 'latest'
+          ledger.selectedPath = null
+        }
+      }
+      this.selectedSource = selected ? { kind: 'file', path: selected.path, name: selected.name } : null
+    } else {
+      ledger.selectedPath = null
+      this.selectedSource = null
+    }
+    this.sourceMode = ledger.sourceMode
+    this.autoSource = latestRaw ? { kind: 'file', path: latestRaw.path, name: latestRaw.name } : null
+    const activePath = this.selectedSource?.path ?? latestRaw?.path ?? null
+    const activeRec = activePath ? nextFiles.find((file) => sameResolvedPath(file.path, activePath)) ?? null : null
+    const nextStamp = activePath && activeRec ? `${activePath}|${activeRec.mtimeMs}|${activeRec.bytes}` : null
+    const changed = prevPath !== activePath || prevStamp !== nextStamp || prevMode !== ledger.sourceMode || prevSelected !== ledger.selectedPath
     this.autoStamp = nextStamp
+    ledger.workspaceDir = this.workspaceDir
+    ledger.createdAtMs = this.sessionCreatedAtMs
+    const ledgerChangedAfter = ledger.files.map((f) => `${f.path}|${f.mtimeMs}|${f.bytes}|${f.rowCount}|${f.role}|${f.source}|${f.runId ?? ''}`).join('\n')
+    if (changed || prevMode !== ledger.sourceMode || prevSelected !== ledger.selectedPath || ledgerChangedBefore !== ledgerChangedAfter) {
+      await this.persistSessionLedger()
+    }
     return changed
   }
 
   /**
-   * 0.3.19: re-discover the newest workspace/session output and reload the
-   * read-only dataset metadata when the auto-bound file appeared, was updated
-   * or disappeared. No-op while a manual path/pasted-CSV override is active.
-   * Never runs cleaning.
+   * 0.3.19/0.3.22: re-discover current-conversation data and reload read-only
+   * dataset metadata only when the active input changed. Never runs cleaning.
    */
   async rescanAutoSource(): Promise<boolean> {
-    if (this.sourceOverride || !this.workspaceDir) return false
     if (this.autoRescanInFlight) return this.autoRescanInFlight
     this.autoRescanInFlight = (async () => {
       const changed = await this.refreshAutoSource()
@@ -793,8 +1139,12 @@ export class CleaningManager {
     return this.autoRescanInFlight
   }
 
-  /** Re-resolve the repository/workspace when the host opens a session from another folder. */
-  async setWorkspace(workspaceDir: string | null, projectRoot?: string | null): Promise<CleaningStatePayload> {
+  /** Re-resolve the repository/workspace/session when the host opens a conversation from another folder or session. */
+  async setWorkspace(
+    workspaceDir: string | null,
+    projectRoot?: string | null,
+    session?: { sessionId?: unknown; sessionCreatedAt?: unknown } | null,
+  ): Promise<CleaningStatePayload> {
     const nextWorkspace = typeof workspaceDir === 'string' && workspaceDir.trim() !== '' ? resolve(workspaceDir.trim()) : null
     const explicitRoot = typeof projectRoot === 'string' && projectRoot.trim() !== '' ? resolve(projectRoot.trim()) : this.explicitProjectRoot
     const nextRoot = resolveScidataProjectRootSync({
@@ -803,38 +1153,41 @@ export class CleaningManager {
       cwd: process.cwd(),
       workspaceDir: nextWorkspace,
     })
-    if (nextRoot === this.projectRoot && nextWorkspace === this.workspaceDir) {
-      // Same workspace/session reopen: re-scan for the newest produced output
-      // unless the user explicitly bound a file/pasted CSV override.
-      await this.rescanAutoSource()
+    const explicitSession = typeof session?.sessionId === 'string' && session.sessionId.trim() !== ''
+      ? session.sessionId.trim()
+      : null
+    const nextSessionId = explicitSession ?? (nextWorkspace ? 'local-session' : null)
+    const nextCreatedAt = parseSessionCreatedAt(session?.sessionCreatedAt) ?? (nextSessionId ? 0 : null)
+    const sameScope = nextRoot === this.projectRoot
+      && nextWorkspace === this.workspaceDir
+      && nextSessionId === this.sessionId
+      && nextCreatedAt === this.sessionCreatedAtMs
+    if (sameScope) {
+      const changed = await this.rescanAutoSource()
+      if (changed) {
+        await this.loadSources(false)
+        this.normalizeDraftForDataset()
+        await this.persist()
+      }
       return this.getState()
     }
     this.workspaceDir = nextWorkspace
     this.projectRoot = nextRoot
     this.defaultsConfigPath = join(this.projectRoot, 'configs', 'demo.yaml')
+    this.sessionId = nextSessionId
+    this.sessionCreatedAtMs = nextCreatedAt
+    this.sessionLedger = null
+    this.sessionLedgerFile = null
+    this.selectedSource = null
     this.autoSource = null
     this.autoStamp = null
+    this.skippedDerived = []
+    await this.loadSessionLedger()
     await this.refreshAutoSource()
     await this.loadSources(false)
     this.normalizeDraftForDataset()
     await this.persist()
     return this.getState()
-  }
-
-  private async restoreSourceOverride(): Promise<void> {
-    const raw = await readJsonRecord(this.stateFile)
-    const candidate = raw && typeof raw.sourceOverride === 'object' && raw.sourceOverride !== null && !Array.isArray(raw.sourceOverride)
-      ? (raw.sourceOverride as Record<string, unknown>)
-      : null
-    if (!candidate) { this.sourceOverride = null; return }
-    const kind = candidate.kind === 'pasted' ? 'pasted' : candidate.kind === 'file' ? 'file' : null
-    const path = typeof candidate.path === 'string' && candidate.path.trim() !== '' ? candidate.path.trim() : ''
-    if (!kind || !path) { this.sourceOverride = null; return }
-    this.sourceOverride = {
-      kind,
-      path: isAbsolute(path) ? path : resolve(this.projectRoot, path),
-      name: typeof candidate.name === 'string' ? candidate.name : undefined,
-    }
   }
 
   private async loadSources(initializePanels: boolean): Promise<void> {
@@ -875,7 +1228,8 @@ export class CleaningManager {
       this.defaultsConfigSha256 = null
     }
     const defaultInputPath = this.baseConfig?.inputPath ?? join(this.projectRoot, 'examples', 'sample_raw.csv')
-    const activeInputPath = this.sourceOverride?.path ?? this.autoSource?.path ?? defaultInputPath
+    this.defaultInputPath = defaultInputPath
+    const activeInputPath = this.selectedSource?.path ?? this.autoSource?.path ?? defaultInputPath
     // Every explicit confirm still derives from configs/demo.yaml-shaped fields;
     // when the file is absent we synthesize those same default fields in memory.
     this.baseConfig = {
@@ -887,6 +1241,13 @@ export class CleaningManager {
       inputPath: activeInputPath,
     }
     this.dataset = await this.readDatasetInfo(activeInputPath, this.defaults.idColumns)
+    if (this.sessionLedger) {
+      const rec = this.sessionLedger.files.find((file) => sameResolvedPath(file.path, activeInputPath))
+      if (rec && rec.rowCount !== this.dataset.rowCount && this.dataset.input.exists) {
+        rec.rowCount = this.dataset.rowCount
+        await this.persistSessionLedger()
+      }
+    }
     await this.refreshBaselineInfo()
     // The built-in default preset must always exist and point at the same rules.
     const builtin = this.builtinPreset()
@@ -1118,6 +1479,7 @@ export class CleaningManager {
       schema: CLEANING_TRACE_SCHEMA,
       createdAt: typeof record.createdAt === 'string' ? record.createdAt : '',
       triggeredBy: 'explicit-confirm',
+      sessionId: typeof record.sessionId === 'string' && record.sessionId.trim() ? record.sessionId.trim() : null,
       rules: rulesParsed.rules,
       presetId: typeof record.presetId === 'string' ? record.presetId : null,
       presetName: typeof record.presetName === 'string' ? record.presetName : null,
@@ -1178,7 +1540,6 @@ export class CleaningManager {
       draftClientId: this.draftClientId,
       draftUpdatedAt: this.draftUpdatedAt,
       history: this.history,
-      sourceOverride: this.sourceOverride,
       baselines: this.baselines,
     }
     await writeFileAtomic(this.stateFile, `${JSON.stringify(persisted, null, 2)}\n`)
@@ -1237,35 +1598,29 @@ export class CleaningManager {
   }
 
   private currentSourceInfo(): CleaningSourceInfo {
-    const autoKind = !this.sourceOverride && this.autoSource ? true : false
-    const kind: CleaningSourceInfo['kind'] = this.sourceOverride
-      ? this.sourceOverride.kind === 'pasted' ? 'pasted' : 'file'
-      : autoKind ? 'auto' : 'default'
+    const kind: CleaningSourceInfo['kind'] = this.selectedSource ? 'file' : this.autoSource ? 'auto' : 'default'
     const derived = kind === 'file' ? isDerivedOutputPath(this.dataset.input.path) : false
-    const role: CleaningSourceInfo['role'] = kind === 'pasted'
-      ? 'pasted-input'
-      : kind === 'file'
-        ? (derived ? 'derived-output' : 'raw-input')
-        : kind === 'auto'
-          ? 'raw-input'
-          : 'default-demo'
-    const label = kind === 'pasted'
-      ? `粘贴 CSV（${this.sourceOverride?.name || this.dataset.input.name}）`
-      : kind === 'file'
-        ? (derived ? `派生输出（${this.dataset.input.name}）` : `当前原始数据文件（${this.dataset.input.name}）`)
-        : kind === 'auto'
-          ? `自动绑定最新原始输入（${this.dataset.input.name}）`
-          : this.baseConfigFound
-            ? `默认数据源（${this.dataset.input.name}）`
-            : `内置默认数据源（${this.dataset.input.name}）`
+    const role: CleaningSourceInfo['role'] = kind === 'file'
+      ? (derived ? 'derived-output' : 'raw-input')
+      : kind === 'auto'
+        ? 'raw-input'
+        : 'default-demo'
+    const label = kind === 'file'
+      ? (derived ? `本对话历史·派生输出（${this.dataset.input.name}）` : `本对话历史·原始输入（${this.dataset.input.name}）`)
+      : kind === 'auto'
+        ? `当前对话最新原始输入（${this.dataset.input.name}）`
+        : this.baseConfigFound
+          ? `默认数据源（${this.dataset.input.name}）`
+          : `内置默认数据源（${this.dataset.input.name}）`
     return {
       kind,
+      mode: this.selectedSource ? 'history' : 'latest',
       label,
       path: this.dataset.input.path,
       exists: this.dataset.input.exists,
       bytes: this.dataset.input.bytes,
       sha256: this.dataset.input.sha256,
-      bound: Boolean(this.sourceOverride || this.autoSource),
+      bound: Boolean(this.selectedSource || this.autoSource),
       auto: kind === 'auto',
       format: this.dataset.format === 'unknown' ? detectDataFormat(this.dataset.input.path) : this.dataset.format,
       derived,
@@ -1276,124 +1631,211 @@ export class CleaningManager {
   private currentSourceHint(): string {
     if (!this.dataset.input.exists) {
       const where = this.workspaceDir ? `当前会话目录：${this.workspaceDir}` : `当前项目目录：${this.projectRoot}`
-      return `未找到输入数据文件（${this.dataset.input.path || '未配置'}）。请在下方绑定当前数据文件路径（CSV / JSONL / Parquet）或粘贴 CSV 内容；${where}。原始文件只读，不会自动修改。`
+      return `未找到输入数据文件（${this.dataset.input.path || '未配置'}）。请在「本对话历史数据」中选择当前对话产出的数据文件（CSV / JSONL / Parquet），或确认本对话工作区 ${where} 内是否有新产出；原始文件只读，不会自动修改。`
     }
     const fmt = formatLabel(detectDataFormat(this.dataset.input.path))
     if (this.dataset.readError) {
-      return `已绑定${fmt}数据文件：${this.dataset.input.name}（${this.dataset.input.bytes} B），但只读审计读取失败：${this.dataset.readError}。原始文件只读未改动；可修正文件或绑定其他 CSV / JSONL / Parquet 文件。`
+      return `已绑定${fmt}数据文件：${this.dataset.input.name}（${this.dataset.input.bytes} B），但只读审计读取失败：${this.dataset.readError}。原始文件只读未改动；可修正文件或在「本对话历史数据」中选择其他 CSV / JSONL / Parquet 文件。`
     }
     if (this.dataset.availableColumns.length === 0) {
       const cols = this.dataset.columns.length > 0 ? this.dataset.columns.join('、') : '（未解析到表头）'
-      return `已读取 ${fmt} 数据 ${this.dataset.input.name}（${this.dataset.rowCount} 行，列：${cols}），但未识别到可用数值列。请确认目标列包含数值，或绑定包含数值列的 CSV / JSONL / Parquet 文件。`
+      return `已读取 ${fmt} 数据 ${this.dataset.input.name}（${this.dataset.rowCount} 行，列：${cols}），但未识别到可用数值列。请确认目标列包含数值，或在「本对话历史数据」中选择包含数值列的 CSV / JSONL / Parquet 文件。`
     }
-    if (this.sourceOverride) {
-      if (this.sourceOverride.kind === 'file' && isDerivedOutputPath(this.dataset.input.path)) {
-        return `已手动绑定派生输出（已清洗文件）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）。该文件看起来是已清洗结果，缺失/截断可能全为 0；建议改绑原始输入文件，或点击“恢复自动/默认源”自动绑定最新原始输入。原始文件只读未改动。`
+    if (this.selectedSource) {
+      if (isDerivedOutputPath(this.dataset.input.path)) {
+        return `已选择本对话历史派生输出（已清洗文件）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）。该文件看起来是已清洗结果，缺失/截断可能全为 0；建议改绑原始输入文件（可在「本对话历史数据」的原始输入分组中选择）。原始文件只读未改动。`
       }
-      return `已绑定${this.sourceOverride.kind === 'pasted' ? '粘贴 CSV' : `当前${fmt}原始数据文件`}：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
+      return `已选择本对话历史原始输入（${fmt}）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
     }
     if (this.autoSource) {
-      return `已自动绑定当前工作区/会话最新产出的原始输入（${fmt}）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；已自动跳过 cleaned 等已清洗派生输出，只读审计已识别列，未执行清洗；原始文件只读未改动。可在下方绑定路径或粘贴 CSV 覆盖。`
+      return `已自动绑定当前工作区/会话最新产出的原始输入（仅限当前对话隔离识别，${fmt}）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；已自动跳过 cleaned 等已清洗派生输出，只读审计已识别列，未执行清洗；原始文件只读未改动。可在数据源选择框切到「本对话历史数据」浏览本对话产出。`
     }
     if (this.skippedDerived.length > 0) {
-      return `当前工作区只发现已清洗派生输出（${this.skippedDerived.map((item) => basename(item)).slice(0, 3).join('、')}），已跳过并回退默认数据源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。如需清洗后的原始输入，请产出原始数据文件或手动绑定原始输入路径。`
+      return `当前对话只发现已清洗派生输出（${this.skippedDerived.map((item) => basename(item)).slice(0, 3).join('、')}），已跳过并回退同源默认数据源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。可在「本对话历史数据」中选择派生结果查看；如需审计原始状态，请在本对话产出原始数据文件。`
     }
-    return `默认数据源与对话调用同源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。`
+    return `默认数据源与对话调用同源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。当前对话暂无可自动绑定的产出数据（仅识别本对话内产生的数据）。`
+  }
+
+  /** 0.3.22: build the grouped current-conversation history view (pure read-only projection). */
+  private conversationView(): ConversationScopeInfo {
+    const ledger = this.sessionLedger
+    const latestRawPath = ledger?.files.find((file) => file.role === 'raw-input')?.path ?? null
+    const activeConversationPath = this.selectedSource?.path ?? this.autoSource?.path ?? null
+    const workspace = this.workspaceDir
+    const toView = (rec: SessionFileRecord): ConversationDataFile => {
+      const format = detectDataFormat(rec.path)
+      let relativePath = rec.name
+      if (workspace && isWithinDir(rec.path, workspace)) {
+        relativePath = relative(workspace, rec.path).replace(/\\/g, '/')
+      } else if (rec.source === 'cleaning-run') {
+        relativePath = `cleaning-runs/${rec.runId ?? 'run'}/${rec.name}`
+      }
+      const dir = dirname(relativePath).replace(/\\/g, '/')
+      const batch = dir === '.' || dir === '' ? '本对话工作区根目录' : dir
+      const latest = Boolean(latestRawPath && sameResolvedPath(rec.path, latestRawPath))
+      const derived = rec.role === 'derived-output'
+      return {
+        path: rec.path,
+        name: rec.name,
+        relativePath,
+        batch,
+        format,
+        formatLabel: formatLabel(format),
+        bytes: rec.bytes,
+        rowCount: rec.rowCount,
+        modifiedAt: new Date(rec.mtimeMs).toISOString(),
+        modifiedMs: rec.mtimeMs,
+        role: rec.role,
+        roleLabel: derived ? '派生结果' : '原始输入',
+        latest,
+        status: latest ? 'latest' : 'history',
+        derived,
+        selected: Boolean(activeConversationPath && sameResolvedPath(rec.path, activeConversationPath)),
+        sourceLabel: rec.source === 'cleaning-run' ? '确认清洗派生' : '本对话工作区产出',
+        runId: rec.runId ?? null,
+      }
+    }
+    const files = [...(ledger?.files ?? [])]
+      .sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.path.localeCompare(b.path))
+      .map(toView)
+    const rawFiles = files.filter((file) => file.role === 'raw-input')
+    const derivedFiles = files.filter((file) => file.role === 'derived-output')
+    const groups: ConversationDataGroup[] = []
+    if (rawFiles.length > 0) groups.push({ id: 'raw', label: '原始输入', count: rawFiles.length, files: rawFiles })
+    if (derivedFiles.length > 0) groups.push({ id: 'derived', label: '派生结果（已清洗）', count: derivedFiles.length, files: derivedFiles })
+    const bound = Boolean(this.sessionId && ledger)
+    const note = !bound
+      ? '未连接当前对话上下文'
+      : files.length === 0
+        ? '当前对话暂无产出数据，已回退同源默认 demo'
+        : `仅展示当前对话内产生的数据（${files.length} 个：${rawFiles.length} 原始 / ${derivedFiles.length} 派生），不跨对话扫描`
+    return {
+      bound,
+      isolated: true,
+      label: '当前对话隔离',
+      note,
+      createdAt: this.sessionCreatedAtMs && this.sessionCreatedAtMs > 0 ? new Date(this.sessionCreatedAtMs).toISOString() : null,
+      workspaceDir: workspace,
+      mode: this.sourceMode,
+      latestPath: latestRawPath,
+      latestName: latestRawPath ? basename(latestRawPath) : null,
+      selectedPath: activeConversationPath,
+      total: files.length,
+      rawCount: rawFiles.length,
+      derivedCount: derivedFiles.length,
+      groups,
+      files,
+    }
   }
 
   /**
-   * Explicitly bind a data source to the cleaning panel (never runs cleaning).
-   * - `default`: clear the manual override; return to the newest workspace
-   *   output when one exists, otherwise configs/demo.yaml + its input file.
-   * - `path`: bind an existing CSV / JSONL / Parquet (or JSON/NDJSON) file
-   *   (relative paths resolve against the session workspace first, then the
-   *   project root); the file is read-only.
-   * - `csv`: write a derived read-only copy under `<stateDir>/cleaning-sources/`
-   *   for CSV text pasted in the conversation, then bind that copy.
+   * 0.3.22: switch the current-conversation data range / selection (never runs cleaning).
+   * - `latest`: follow the newest raw input produced in this conversation
+   *   (same-source demo only when this conversation produced nothing usable).
+   * - `history`: keep an explicit current-conversation history file selected.
+   *   Without `path`, keeps the current file (or picks latest raw / first file).
+   * - `path`: legacy/manual selector, accepted ONLY for files already recorded
+   *   in this conversation's ledger; out-of-conversation paths are rejected 403.
+   * Pasting CSV (`csv`) was removed in 0.3.22 and now returns 410.
    */
   async bindSource(
-    input: { kind?: unknown; path?: unknown; csvText?: unknown; name?: unknown },
+    input: { kind?: unknown; path?: unknown; name?: unknown },
     clientId?: string | null,
   ): Promise<CleaningStatePayload> {
     const kind = typeof input.kind === 'string' ? input.kind.trim().toLowerCase() : ''
-    if (kind === 'default') {
-      this.sourceOverride = null
+    if (kind === 'csv' || kind === 'pasted') {
+      throw new CleaningError(410, 'PASTE_CSV_REMOVED', '「粘贴 CSV 内容」功能已在 0.3.22 移除；请使用数据源选择框切换「当下最新数据」或「本对话历史数据」。')
+    }
+    if (!this.sessionLedger) {
+      throw new CleaningError(409, 'SESSION_UNBOUND', '尚未连接当前对话上下文；请从当前对话打开数据清洗面板。')
+    }
+    const ledger = this.sessionLedger
+    const touchDraftMeta = (): void => {
+      this.lastError = null
+      this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
+      this.draftUpdatedAt = this.now().toISOString()
+    }
+    if (kind === 'latest' || kind === 'default') {
+      ledger.sourceMode = 'latest'
+      ledger.selectedPath = null
+      this.selectedSource = null
       await this.refreshAutoSource()
       await this.loadSources(false)
       this.normalizeDraftForDataset()
-      this.lastError = null
-      this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
-      this.draftUpdatedAt = this.now().toISOString()
+      touchDraftMeta()
+      await this.persistSessionLedger()
       await this.persist()
       return this.getState()
     }
-    if (kind === 'path') {
+    if (kind === 'history' || kind === 'path') {
+      // Rescan first so a just-produced file in this conversation is selectable.
+      await this.refreshAutoSource()
       const rawPath = typeof input.path === 'string' ? input.path.trim().replace(/^["']|["']$/g, '') : ''
-      if (!rawPath) throw new CleaningError(400, 'INVALID_SOURCE_PATH', '请输入要绑定的数据文件路径（CSV / JSONL / Parquet）')
-      const candidates: string[] = []
-      if (isAbsolute(rawPath)) candidates.push(resolve(rawPath))
-      else {
-        if (this.workspaceDir) candidates.push(resolve(this.workspaceDir, rawPath))
-        candidates.push(resolve(this.projectRoot, rawPath))
+      let targetPath = ''
+      if (kind === 'path' && rawPath === '') {
+        throw new CleaningError(400, 'INVALID_SOURCE_PATH', '请输入要选择的本对话历史数据文件路径（CSV / JSONL / Parquet）')
       }
-      let found: string | null = null
-      for (const candidate of candidates) {
-        const info = await stat(candidate).catch(() => null)
-        if (info?.isFile()) { found = candidate; break }
+      if (rawPath !== '') {
+        const candidates: string[] = []
+        if (isAbsolute(rawPath)) candidates.push(resolve(rawPath))
+        else {
+          if (this.workspaceDir) candidates.push(resolve(this.workspaceDir, rawPath))
+          candidates.push(resolve(this.projectRoot, rawPath))
+        }
+        let found: string | null = null
+        for (const candidate of candidates) {
+          const info = await stat(candidate).catch(() => null)
+          if (info?.isFile()) { found = candidate; break }
+        }
+        if (!found) {
+          throw new CleaningError(404, 'SOURCE_NOT_FOUND', `未找到数据文件：${rawPath}${this.workspaceDir ? `（已尝试当前对话目录 ${this.workspaceDir}）` : ''}`)
+        }
+        targetPath = found
+      } else {
+        const current = this.dataset?.input?.path ?? this.selectedSource?.path ?? this.autoSource?.path ?? ''
+        const byCurrent = current ? ledger.files.find((file) => sameResolvedPath(file.path, current)) : null
+        const chosen = byCurrent ?? ledger.files.find((file) => file.role === 'raw-input') ?? ledger.files[0] ?? null
+        if (!chosen) {
+          throw new CleaningError(404, 'NO_CONVERSATION_DATA', '当前对话暂无产出的 CSV / JSONL / Parquet 数据；只有本对话内产生的文件可被展示、审计和清洗。')
+        }
+        targetPath = chosen.path
       }
-      if (!found) {
-        throw new CleaningError(404, 'SOURCE_NOT_FOUND', `未找到数据文件：${rawPath}${this.workspaceDir ? `（已尝试会话目录 ${this.workspaceDir} 与项目目录 ${this.projectRoot}）` : ''}`)
+      const match = ledger.files.find((file) => sameResolvedPath(file.path, targetPath))
+      if (!match) {
+        throw new CleaningError(403, 'SOURCE_OUT_OF_SCOPE', `文件不属于当前对话的历史产出，已拒绝切换：${basename(targetPath)}。数据面板仅识别本对话内产生的数据，不跨对话或全局扫描。`)
       }
-      const boundFormat = detectDataFormat(found)
-      if (boundFormat === 'unknown') {
-        throw new CleaningError(400, 'UNSUPPORTED_SOURCE_FORMAT', `不支持的数据格式：${rawPath}（支持 CSV / JSONL / Parquet）`)
+      const format = detectDataFormat(match.path)
+      if (format === 'unknown') {
+        throw new CleaningError(400, 'UNSUPPORTED_SOURCE_FORMAT', `不支持的数据格式：${match.name}（支持 CSV / JSONL / Parquet）`)
       }
-      const size = await fileBytes(found)
-      if (size === 0) throw new CleaningError(400, 'SOURCE_EMPTY', `数据文件为空：${found}`)
-      const previous = this.sourceOverride
-      this.sourceOverride = { kind: 'file', path: found, name: basename(found) }
+      if (match.bytes <= 0) throw new CleaningError(400, 'SOURCE_EMPTY', `数据文件为空：${match.name}`)
+      ledger.sourceMode = 'history'
+      ledger.selectedPath = match.path
+      await this.refreshAutoSource()
       await this.loadSources(false)
       if (!this.dataset.input.exists) {
-        this.sourceOverride = previous
+        ledger.sourceMode = 'latest'
+        ledger.selectedPath = null
+        await this.refreshAutoSource()
         await this.loadSources(false)
-        throw new CleaningError(400, 'SOURCE_UNREADABLE', `无法读取数据文件：${found}`)
+        throw new CleaningError(400, 'SOURCE_UNREADABLE', `无法读取数据文件：${match.path}`)
       }
       this.normalizeDraftForDataset()
-      this.lastError = null
-      this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
-      this.draftUpdatedAt = this.now().toISOString()
+      touchDraftMeta()
+      await this.persistSessionLedger()
       await this.persist()
       return this.getState()
     }
-    if (kind === 'csv') {
-      const rawText = typeof input.csvText === 'string' ? input.csvText.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim() : ''
-      if (!rawText) throw new CleaningError(400, 'INVALID_SOURCE_CSV', '请粘贴包含表头和数据的 CSV 内容')
-      if (Buffer.byteLength(rawText, 'utf8') > MAX_PASTED_CSV_BYTES) {
-        throw new CleaningError(413, 'SOURCE_TOO_LARGE', '粘贴的 CSV 超过 5 MB 上限，请保存为文件后使用路径绑定')
-      }
-      const lines = rawText.split('\n').filter((line) => line.trim() !== '')
-      if (lines.length < 2) throw new CleaningError(400, 'INVALID_SOURCE_CSV', 'CSV 至少需要表头行和 1 行数据')
-      const header = parseCsvLine(lines[0])
-      if (header.length === 0 || header.every((col) => col === '')) throw new CleaningError(400, 'INVALID_SOURCE_CSV', 'CSV 表头为空')
-      const baseNameRaw = typeof input.name === 'string' && input.name.trim() ? input.name.trim() : 'pasted.csv'
-      const safeName = basename(baseNameRaw).replace(/[^\w.\-\u4e00-\u9fff]+/g, '-').replace(/^-+|-+$/g, '') || 'pasted'
-      const storedName = `${safeName.toLowerCase().endsWith('.csv') ? safeName : `${safeName}.csv`}`
-      const storedPath = join(this.sourcesDir, `pasted-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}-${storedName}`)
-      await mkdir(this.sourcesDir, { recursive: true })
-      await writeFile(storedPath, `${rawText}\n`, 'utf8')
-      this.sourceOverride = { kind: 'pasted', path: storedPath, name: safeName }
-      await this.loadSources(false)
-      this.normalizeDraftForDataset()
-      this.lastError = null
-      this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
-      this.draftUpdatedAt = this.now().toISOString()
-      await this.persist()
-      return this.getState()
-    }
-    throw new CleaningError(400, 'INVALID_SOURCE_KIND', '未知的数据源绑定方式（支持 default / path / csv）')
+    throw new CleaningError(400, 'INVALID_SOURCE_KIND', '未知的数据源选择方式（支持 latest / history / path；粘贴 CSV 已移除）')
   }
 
   getState(): CleaningStatePayload {
+    // 0.3.22: never surface another conversation's confirmed run in this
+    // conversation's cleaning panel; legacy records without sessionId stay visible.
+    const sessionRunVisible = (run: CleaningRunRecord | null): run is CleaningRunRecord =>
+      run !== null && (!run.sessionId || !this.sessionId || run.sessionId === this.sessionId)
+    const visibleHistory = this.history.filter((run) => sessionRunVisible(run))
+    const visibleLastRun = sessionRunVisible(this.lastRun) ? this.lastRun : null
     return {
       ok: true,
       schema: CLEANING_STATE_SCHEMA,
@@ -1405,6 +1847,13 @@ export class CleaningManager {
       defaultsConfigSha256: this.defaultsConfigSha256,
       projectRoot: this.projectRoot,
       workspaceDir: this.workspaceDir,
+      session: {
+        bound: Boolean(this.sessionId && this.sessionLedger),
+        createdAt: this.sessionCreatedAtMs && this.sessionCreatedAtMs > 0 ? new Date(this.sessionCreatedAtMs).toISOString() : null,
+        workspaceDir: this.workspaceDir,
+      },
+      sourceMode: this.sourceMode,
+      conversation: this.conversationView(),
       columns: this.dataset.columns,
       availableColumns: this.dataset.availableColumns,
       numericColumns: this.dataset.numericColumns,
@@ -1422,8 +1871,8 @@ export class CleaningManager {
       draftUpdatedAt: this.draftUpdatedAt,
       running: this.running,
       error: this.lastError,
-      lastRun: this.lastRun,
-      history: this.history,
+      lastRun: visibleLastRun,
+      history: visibleHistory,
       baseline: this.baselineInfo,
       baselineManaged: this.baselineInfo.managed === true,
       baselineCreatedAt: this.baselineInfo.createdAt ?? null,
@@ -1559,7 +2008,7 @@ export class CleaningManager {
    */
   async rebuildBaseline(): Promise<{ state: CleaningStatePayload; baseline: BaselineCompatibility; record: CleaningBaselineRecord }> {
     if (this.running) throw new CleaningError(409, 'CLEANING_RUNNING', '已有清洗正在执行，请稍候')
-    if (!this.sourceOverride && this.workspaceDir) await this.rescanAutoSource()
+    if (this.workspaceDir) await this.rescanAutoSource()
     await this.loadSources(false)
     this.ensureDatasetReady()
     const inputPath = this.dataset.input.path
@@ -1676,7 +2125,7 @@ export class CleaningManager {
    * (which keeps using the embedded build-time snapshot).
    */
   async getSourceReadonlyView(): Promise<SourceReadonlyView | null> {
-    if (!this.sourceOverride && !this.autoSource) return null
+    if (!this.selectedSource && !this.autoSource) return null
     const baseline = await this.currentBaseline()
     const primaryColumn = this.draft.valueColumns.find((col) => this.dataset.columns.includes(col))
       ?? this.dataset.availableColumns[0] ?? this.dataset.numericColumns[0] ?? this.dataset.columns[0] ?? ''
@@ -2107,7 +2556,7 @@ export class CleaningManager {
     if (this.running) throw new CleaningError(409, 'CLEANING_RUNNING', '已有清洗正在执行，请稍候')
     // 0.3.19: never clean a stale demo/previous source when a newer workspace
     // output appeared while the panel was open. Manual overrides stay untouched.
-    const autoChanged = !this.sourceOverride && this.workspaceDir ? await this.rescanAutoSource() : false
+    const autoChanged = this.workspaceDir ? await this.rescanAutoSource() : false
     // A config save may have updated demo.yaml/input; re-read right before the explicit run.
     await this.loadSources(false)
     this.ensureDatasetReady()
@@ -2311,6 +2760,7 @@ export class CleaningManager {
         schema: CLEANING_TRACE_SCHEMA,
         createdAt,
         triggeredBy: 'explicit-confirm',
+        sessionId: this.sessionId,
         rules,
         presetId: preset ? preset.id : null,
         presetName: preset ? preset.name : null,
@@ -2368,6 +2818,9 @@ export class CleaningManager {
       this.lastRunLive = live
       this.history = [record, ...this.history.filter((item) => item.id !== record.id)].slice(0, MAX_HISTORY)
       this.running = false
+      // 0.3.22: the confirmed derived output joins this conversation's grouped
+      // history immediately (never auto-bound as the latest raw input).
+      await this.refreshAutoSource()
       await this.persist()
       return { state: this.getState(), live, run: record }
     } catch (error) {
