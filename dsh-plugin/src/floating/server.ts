@@ -736,6 +736,29 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         })
         return
       }
+      if (method === 'POST' && path === '/api/cleaning/baseline') {
+        // 0.3.21: explicitly rebuild/save the active dataset baseline (read-only
+        // profile of current input, stored in plugin stateDir). Never runs clean.
+        const result = await cleaning.rebuildBaseline()
+        activeDatasetKey = ''
+        await syncActiveDatasetSnapshot(true)
+        bump()
+        broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+        announceCleaning('baseline-saved', {
+          path: result.baseline.path,
+          managed: result.baseline.managed === true,
+          rows: result.baseline.rows,
+        })
+        sendJson(res, 200, {
+          ok: true,
+          revision,
+          cleaningRevision,
+          state: result.state,
+          baseline: result.baseline,
+          record: result.record,
+        })
+        return
+      }
       if (method === 'GET' && path === '/api/snapshot') { sendJson(res, 200, cached); return }
       if (method === 'POST' && path === '/api/refresh') {
         if (await cleaning.rescanAutoSource()) {

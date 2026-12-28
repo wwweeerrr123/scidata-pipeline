@@ -27,11 +27,16 @@ export interface DatasetFormatInfo {
 
 export interface BaselineCompatibility {
   readonly applicable: boolean
-  readonly status: 'applicable' | 'cross-dataset' | 'missing'
+  readonly status: 'applicable' | 'cross-dataset' | 'missing' | 'stale'
   readonly path: string | null
   readonly source: string | null
   readonly rows: number | null
   readonly message: string
+  /** 0.3.21: true when this contract was explicitly generated from the current input data. */
+  readonly managed?: boolean
+  readonly createdAt?: string | null
+  readonly inputSha256?: string | null
+  readonly contractSha256?: string | null
 }
 
 export interface SourceReadonlyView {
@@ -220,12 +225,18 @@ function displaySourcePath(inputPath: string, projectRoot: string): string {
 
 export function defaultBaselineMessage(baseline: Omit<BaselineCompatibility, 'message'>, inputName: string, inputRows: number): string {
   if (baseline.applicable) {
+    if (baseline.managed) {
+      return `已保存当前数据基线（${baseline.source ?? 'contract.yaml'}，${baseline.rows ?? inputRows} 行${baseline.createdAt ? `，${baseline.createdAt}` : ''}）；确认清洗后按该基线给出 PASS/FAIL，不误报跨数据集。`
+    }
     return `当前数据源 ${inputName}（${inputRows} 行）与基线契约 ${baseline.source ?? 'contract-demo.yaml'} 同源，可执行基线漂移比对。`
+  }
+  if (baseline.status === 'stale') {
+    return `已保存基线对应输入 ${baseline.source ?? inputName}（${baseline.rows ?? '—'} 行），但当前 ${inputName}（${inputRows} 行）的 SHA-256 已变化：旧基线已过期，需重新保存当前基线后再判定漂移。`
   }
   if (baseline.status === 'missing' || !baseline.source) {
     return `未找到与当前数据 ${inputName}（${inputRows} 行）匹配的 baseline 契约；已跳过漂移判定，需重建 baseline（不误报 FAIL）。`
   }
-  return `当前数据源 ${inputName}（${inputRows} 行）与内置 demo baseline（${baseline.source}，${baseline.rows ?? '—'} 行）不是同一数据集：标记为跨数据集，已跳过旧 baseline 漂移比对；需重建 baseline 后再判定漂移，不误报 FAIL。`
+  return `当前数据源 ${inputName}（${inputRows} 行）与已保存基线（${baseline.source}，${baseline.rows ?? '—'} 行）不是同一数据集：标记为跨数据集，已跳过旧 baseline 漂移比对；需重建 baseline 后再判定漂移，不误报 FAIL。`
 }
 
 export async function readBaselineCompatibility(args: {
@@ -234,14 +245,29 @@ export async function readBaselineCompatibility(args: {
   inputPath: string
   inputName: string
   inputRows: number
+  inputSha256?: string | null
+  /** 0.3.21: expected SHA-256 recorded when a managed baseline was saved. */
+  expectedInputSha256?: string | null
+  managed?: { createdAt?: string | null; contractSha256?: string | null } | null
+  fallbackSource?: string | null
+  fallbackRows?: number | null
 }): Promise<BaselineCompatibility> {
+  const managedMeta = args.managed
+    ? {
+        managed: true,
+        createdAt: args.managed.createdAt ?? null,
+        contractSha256: args.managed.contractSha256 ?? null,
+        inputSha256: args.expectedInputSha256 ?? null,
+      }
+    : {}
   if (!args.contractPath) {
-    const base = { applicable: false, status: 'missing' as const, path: null, source: null, rows: null }
+    const base = { applicable: false, status: 'missing' as const, path: null, source: null, rows: null, ...managedMeta }
     return { ...base, message: defaultBaselineMessage(base, args.inputName, args.inputRows) }
   }
-  let source: string | null = null
-  let rows: number | null = null
+  let source: string | null = args.fallbackSource ?? null
+  let rows: number | null = args.fallbackRows ?? null
   let contractInputPath: string | null = null
+  let contractReadable = false
   try {
     const parsed = parseYaml(await readFile(args.contractPath, 'utf8')) as unknown
     if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
@@ -251,15 +277,21 @@ export async function readBaselineCompatibility(args: {
         contractInputPath = isAbsolute(source) ? resolve(source) : resolve(args.projectRoot, source)
       }
       if (record.rows !== undefined && Number.isFinite(Number(record.rows))) rows = Math.trunc(Number(record.rows))
+      contractReadable = contractInputPath !== null
     }
   } catch { /* missing/invalid contract -> baseline unavailable */ }
-  const applicable = Boolean(contractInputPath && samePath(contractInputPath, args.inputPath))
+  const shaMismatch = Boolean(args.expectedInputSha256 && args.inputSha256 && args.expectedInputSha256 !== args.inputSha256)
+  const pathMatches = Boolean(contractInputPath && samePath(contractInputPath, args.inputPath))
+  const fingerprintMatches = !args.expectedInputSha256 || !args.inputSha256 || args.expectedInputSha256 === args.inputSha256
+  const applicable = contractReadable && pathMatches && fingerprintMatches
+  const status: BaselineCompatibility['status'] = applicable ? 'applicable' : (shaMismatch ? 'stale' : (contractReadable && !pathMatches ? 'cross-dataset' : 'missing'))
   const base: Omit<BaselineCompatibility, 'message'> = {
     applicable,
-    status: applicable ? 'applicable' : (source ? 'cross-dataset' : 'missing'),
+    status,
     path: args.contractPath,
     source,
     rows,
+    ...managedMeta,
   }
   return { ...base, message: defaultBaselineMessage(base, args.inputName, args.inputRows) }
 }
@@ -317,14 +349,19 @@ export async function buildSourceReadonlyView(args: {
   const sortedPrimary = finiteNumbers(primaryValues).sort((a, b) => a - b)
   let missingIndex = -1
   let outlierIndex = -1
+  const missingIndices: number[] = []
+  const outlierIndices: number[] = []
   for (let i = 0; i < primaryValues.length; i += 1) {
     const v = primaryValues[i]
     if (v === null || v === undefined) {
+      missingIndices.push(i)
       if (missingIndex < 0) missingIndex = i
     } else if (typeof v === 'number' && isOutlierValue(v, sortedPrimary)) {
+      outlierIndices.push(i)
       if (outlierIndex < 0) outlierIndex = i
     }
   }
+  const validCount = Math.max(0, rows.length - missingIndices.length - outlierIndices.length)
 
   const missingByColumn: Record<string, number> = {}
   const metrics: Record<string, JsonRecord> = {}
@@ -388,7 +425,9 @@ export async function buildSourceReadonlyView(args: {
       }).length
     : 0
   const crossDataset = !baseline.applicable
-  const driftStatus = crossDataset ? (baseline.status === 'missing' ? 'NO_BASELINE' : 'CROSS_DATASET') : 'PENDING'
+  const driftStatus = crossDataset
+    ? (baseline.status === 'stale' ? 'STALE_BASELINE' : baseline.status === 'missing' ? 'NO_BASELINE' : 'CROSS_DATASET')
+    : 'PENDING'
   const fingerprint = input.sha256 ? `sha256:${input.sha256}` : null
   const series = parsed && rows.length > 0 && sampleCols.length > 0 ? {
     source: sourceLabel,
@@ -399,6 +438,9 @@ export async function buildSourceReadonlyView(args: {
     rowsCount: actualRows,
     missingIndex,
     outlierIndex,
+    missingIndices,
+    outlierIndices,
+    validCount,
     primaryColumn: primary,
     costColumn: cost,
     note: parsed.sampled ? `只读原始输入前 ${rows.length} 行预览（共 ${actualRows} 行）` : '只读原始输入样本 · 前端不改数',
@@ -447,6 +489,10 @@ export async function buildSourceReadonlyView(args: {
       baselineStatus: baseline.status,
       baselineSource: baseline.source,
       baselineRows: baseline.rows,
+      baselineManaged: baseline.managed === true,
+      baselineCreatedAt: baseline.createdAt ?? null,
+      baselineInputSha256: baseline.inputSha256 ?? null,
+      baselineContractSha256: baseline.contractSha256 ?? null,
       needsRebuild: crossDataset,
       message: baseline.message,
     },
@@ -459,10 +505,13 @@ export async function buildSourceReadonlyView(args: {
       bytes: input.bytes,
     },
     contract: {
-      sha256: null,
+      sha256: baseline.applicable && baseline.contractSha256 ? `sha256:${baseline.contractSha256}` : null,
       baselineSource: baseline.source,
       baselineApplicable: baseline.applicable,
       baselineStatus: baseline.status,
+      baselineManaged: baseline.managed === true,
+      baselineCreatedAt: baseline.createdAt ?? null,
+      needsRebuild: crossDataset,
       message: baseline.message,
     },
     runtime: {

@@ -16,10 +16,11 @@ import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { auditGates, buildAuditFromArtifacts, type JsonObject } from '../scidata/audit.ts'
 import { resolveScidataProjectRootSync } from '../scidata/projectRoot.ts'
+import { PYTHON_CORE_VERSION } from '../version.ts'
 import { buildSourceReadonlyView, isDerivedOutputPath, isMissingToken, readBaselineCompatibility, type BaselineCompatibility, type SourceReadonlyView } from './sourceAudit.ts'
 import {
   CLEANING_PRESETS_SCHEMA,
@@ -83,6 +84,15 @@ export interface CleaningRunRecord {
     readonly unchanged: boolean
   }
   readonly config: { readonly path: string; readonly sha256: string }
+  /** 0.3.21: derived copy used only for Python validate when CSV used non-pandas missing markers (e.g. `--` / `?`). */
+  readonly validationInput?: {
+    readonly path: string
+    readonly sourcePath: string
+    readonly normalized: boolean
+    readonly normalizedCells: number
+    readonly sha256: string
+    readonly bytes: number
+  }
   readonly artifacts: {
     readonly dir: string
     readonly config: string
@@ -148,6 +158,12 @@ export interface CleaningStatePayload {
   readonly error: string | null
   readonly lastRun: CleaningRunRecord | null
   readonly history: CleaningRunRecord[]
+  /** 0.3.21: saved/rebuilt current-dataset baseline status (never auto-cleans). */
+  readonly baseline: BaselineCompatibility
+  readonly baselineManaged: boolean
+  readonly baselineCreatedAt: string | null
+  readonly baselineInputSha256: string | null
+  readonly baselineCanRebuild: boolean
 }
 
 export class CleaningError extends Error {
@@ -181,6 +197,27 @@ interface SourceOverride {
   readonly name?: string
 }
 
+/** 0.3.21: index entry for an explicitly rebuilt baseline contract stored under stateDir/baselines. */
+interface CleaningBaselineRecord {
+  readonly id: string
+  readonly inputPath: string
+  readonly inputName: string
+  readonly inputSha256: string
+  readonly inputBytes: number
+  readonly inputRows: number
+  readonly source: string
+  readonly rows: number
+  readonly contractPath: string
+  readonly contractSha256: string
+  readonly profileConfigPath: string
+  readonly createdAt: string
+  readonly python: string
+  readonly pluginVersion: string
+  readonly pythonCoreVersion: string
+  /** 0.3.21: profile ran on a derived CSV copy where `--` / `?` cells were normalized to empty. */
+  readonly inputNormalization?: { readonly cells: number; readonly derivedFile: string }
+}
+
 interface PersistedState {
   schema: string
   presets: CleaningPreset[]
@@ -190,6 +227,7 @@ interface PersistedState {
   draftUpdatedAt: string | null
   history: CleaningRunRecord[]
   sourceOverride?: SourceOverride | null
+  baselines?: CleaningBaselineRecord[]
 }
 
 interface BaseConfigInfo {
@@ -368,6 +406,7 @@ async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: st
 }
 
 const MAX_HISTORY = 20
+const MAX_BASELINES = 64
 const MAX_PYTHON_OUTPUT = 16 * 1024
 const DEFAULT_TIMEOUT_MS = 120_000
 
@@ -440,6 +479,40 @@ function parseCsvLine(line: string): string[] {
   }
   out.push(cell)
   return out.map((value) => value.trim())
+}
+
+function encodeCsvCell(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
+}
+
+/**
+ * 0.3.21: Python Core 1.0.4 `profile`/`validate` read CSV with pandas' default
+ * NA list, which recognizes `N/A` / empty but not `--` / `?` — even though the
+ * plugin's read-only audit and cleaning numeric inference already treat both
+ * as missing. Normalize only those non-pandas missing markers in a derived
+ * copy used by profile/validate so baseline and gate compare like-for-like
+ * without touching the original input or Python core 1.0.4.
+ */
+function normalizeCoreCsvText(text: string): { text: string; cells: number } {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
+  let cells = 0
+  const out = lines.map((line, index) => {
+    if (index === 0 || line === '') return line
+    const parsed = parseCsvLine(line)
+    let changed = false
+    const next = parsed.map((cell) => {
+      const lower = cell.trim().toLowerCase()
+      if (lower === '--' || lower === '?') {
+        cells += 1
+        changed = true
+        return ''
+      }
+      return cell
+    })
+    return changed ? next.map(encodeCsvCell).join(',') : line
+  })
+  return { text: out.join(eol), cells }
 }
 
 function numericLike(raw: string): boolean {
@@ -604,6 +677,7 @@ export class CleaningManager {
   private readonly stateFile: string
   private readonly runsDir: string
   private readonly sourcesDir: string
+  private readonly baselinesDir: string
   private defaultsConfigPath: string
   private sourceOverride: SourceOverride | null = null
   private autoSource: SourceOverride | null = null
@@ -611,6 +685,10 @@ export class CleaningManager {
   private skippedDerived: string[] = []
   private autoRescanInFlight: Promise<boolean> | null = null
   private baseConfigFound = false
+  private baselines: CleaningBaselineRecord[] = []
+  private baselineInfo: BaselineCompatibility = {
+    applicable: false, status: 'missing', path: null, source: null, rows: null, message: '',
+  }
 
   private defaults: CleaningRules = DEFAULT_CLEANING_RULES
   private defaultsConfigSha256: string | null = null
@@ -654,6 +732,7 @@ export class CleaningManager {
     this.stateFile = join(this.stateDir, 'cleaning-state.json')
     this.runsDir = join(this.stateDir, 'cleaning-runs')
     this.sourcesDir = join(this.stateDir, 'cleaning-sources')
+    this.baselinesDir = join(this.stateDir, 'baselines')
     this.defaultsConfigPath = join(this.projectRoot, 'configs', 'demo.yaml')
   }
 
@@ -808,6 +887,7 @@ export class CleaningManager {
       inputPath: activeInputPath,
     }
     this.dataset = await this.readDatasetInfo(activeInputPath, this.defaults.idColumns)
+    await this.refreshBaselineInfo()
     // The built-in default preset must always exist and point at the same rules.
     const builtin = this.builtinPreset()
     this.presets = this.presets.some((preset) => preset.builtin)
@@ -925,6 +1005,15 @@ export class CleaningManager {
   private async loadPersistedState(): Promise<void> {
     const raw = await readJsonRecord(this.stateFile)
     if (!raw) return
+    const loadedBaselines: CleaningBaselineRecord[] = []
+    if (Array.isArray(raw.baselines)) {
+      for (const entry of raw.baselines) {
+        const record = this.parseBaselineRecord(entry)
+        if (record) loadedBaselines.push(record)
+      }
+    }
+    this.baselines = loadedBaselines.slice(0, MAX_BASELINES)
+    await this.refreshBaselineInfo()
     const loadedPresets: CleaningPreset[] = []
     if (Array.isArray(raw.presets)) {
       for (const entry of raw.presets) {
@@ -979,6 +1068,36 @@ export class CleaningManager {
     if (this.lastRun) {
       const live = await this.loadLiveForRun(this.lastRun)
       if (live) this.lastRunLive = live
+    }
+  }
+
+  private parseBaselineRecord(value: unknown): CleaningBaselineRecord | null {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    const record = value as Record<string, unknown>
+    const text = (key: string): string => typeof record[key] === 'string' ? String(record[key]).trim() : ''
+    const id = text('id')
+    const inputPath = text('inputPath')
+    const inputSha256 = text('inputSha256')
+    const contractPath = text('contractPath')
+    const profileConfigPath = text('profileConfigPath')
+    if (!id || !inputPath || !inputSha256 || !contractPath) return null
+    const rows = toFiniteInt(record.rows)
+    return {
+      id,
+      inputPath,
+      inputName: text('inputName') || basename(inputPath),
+      inputSha256,
+      inputBytes: toFiniteInt(record.inputBytes),
+      inputRows: toFiniteInt(record.inputRows) || rows,
+      source: text('source'),
+      rows,
+      contractPath,
+      contractSha256: text('contractSha256'),
+      profileConfigPath,
+      createdAt: text('createdAt'),
+      python: text('python'),
+      pluginVersion: text('pluginVersion'),
+      pythonCoreVersion: text('pythonCoreVersion') || PYTHON_CORE_VERSION,
     }
   }
 
@@ -1060,6 +1179,7 @@ export class CleaningManager {
       draftUpdatedAt: this.draftUpdatedAt,
       history: this.history,
       sourceOverride: this.sourceOverride,
+      baselines: this.baselines,
     }
     await writeFileAtomic(this.stateFile, `${JSON.stringify(persisted, null, 2)}\n`)
   }
@@ -1304,6 +1424,11 @@ export class CleaningManager {
       error: this.lastError,
       lastRun: this.lastRun,
       history: this.history,
+      baseline: this.baselineInfo,
+      baselineManaged: this.baselineInfo.managed === true,
+      baselineCreatedAt: this.baselineInfo.createdAt ?? null,
+      baselineInputSha256: this.baselineInfo.inputSha256 ?? null,
+      baselineCanRebuild: Boolean(this.dataset.input.exists && !this.dataset.readError),
     }
   }
 
@@ -1331,14 +1456,217 @@ export class CleaningManager {
     return live ?? this.lastRunLive
   }
 
-  async currentBaseline(): Promise<BaselineCompatibility> {
+  private normalizeComparePath(inputPath: string): string {
+    const value = resolve(inputPath)
+    return process.platform === 'win32' ? value.toLowerCase() : value
+  }
+
+  /**
+   * Pick the managed baseline for an input path. When several SHA snapshots
+   * exist for the same path, prefer the exact current SHA; otherwise return
+   * the newest record for that path so an input change is reported as stale
+   * instead of silently falling back to the demo contract.
+   */
+  private findBaselineRecord(inputPath: string, inputSha256?: string | null): CleaningBaselineRecord | null {
+    const target = this.normalizeComparePath(inputPath)
+    const matches = this.baselines.filter((record) => this.normalizeComparePath(record.inputPath) === target)
+    if (matches.length === 0) return null
+    if (inputSha256) {
+      const exact = matches.find((record) => record.inputSha256 === inputSha256)
+      if (exact) return exact
+    }
+    return matches[0] ?? null
+  }
+
+  private async baselineForInput(args: {
+    inputPath: string
+    inputName: string
+    inputRows: number
+    inputSha256?: string | null
+  }): Promise<BaselineCompatibility> {
+    const record = this.findBaselineRecord(args.inputPath, args.inputSha256 ?? null)
+    if (record) {
+      return readBaselineCompatibility({
+        contractPath: record.contractPath,
+        projectRoot: this.projectRoot,
+        inputPath: args.inputPath,
+        inputName: args.inputName,
+        inputRows: args.inputRows,
+        inputSha256: args.inputSha256 ?? null,
+        expectedInputSha256: record.inputSha256,
+        managed: { createdAt: record.createdAt, contractSha256: record.contractSha256 },
+        fallbackSource: record.source || null,
+        fallbackRows: record.rows > 0 ? record.rows : null,
+      })
+    }
     return readBaselineCompatibility({
       contractPath: this.resolveContractPath(),
       projectRoot: this.projectRoot,
+      inputPath: args.inputPath,
+      inputName: args.inputName,
+      inputRows: args.inputRows,
+      inputSha256: args.inputSha256 ?? null,
+    })
+  }
+
+  async currentBaseline(): Promise<BaselineCompatibility> {
+    return this.baselineForInput({
       inputPath: this.dataset.input.path,
       inputName: this.dataset.input.name,
       inputRows: this.dataset.rowCount,
+      inputSha256: this.dataset.input.sha256,
     })
+  }
+
+  private async refreshBaselineInfo(): Promise<BaselineCompatibility> {
+    this.baselineInfo = await this.currentBaseline()
+    return this.baselineInfo
+  }
+
+  private async prepareCoreInputCopy(
+    dir: string,
+    fileName: string,
+    inputPath: string,
+    sha256Fallback: string,
+    bytesFallback: number,
+  ): Promise<{ path: string; sourcePath: string; normalized: boolean; normalizedCells: number; sha256: string; bytes: number }> {
+    if (this.dataset.format !== 'csv') {
+      return { path: inputPath, sourcePath: inputPath, normalized: false, normalizedCells: 0, sha256: sha256Fallback, bytes: bytesFallback }
+    }
+    const rawText = await readFile(inputPath, 'utf8')
+    const normalized = normalizeCoreCsvText(rawText)
+    if (normalized.cells === 0) {
+      return { path: inputPath, sourcePath: inputPath, normalized: false, normalizedCells: 0, sha256: sha256Fallback, bytes: bytesFallback }
+    }
+    const target = join(dir, fileName)
+    await writeFileAtomic(target, normalized.text)
+    return {
+      path: target,
+      sourcePath: inputPath,
+      normalized: true,
+      normalizedCells: normalized.cells,
+      sha256: sha256Text(normalized.text),
+      bytes: Buffer.byteLength(normalized.text, 'utf8'),
+    }
+  }
+
+  /**
+   * 0.3.21: explicitly rebuild and save a managed baseline contract for the
+   * active input. Writes only to stateDir/baselines (never to the original
+   * input/config or repository files) and runs only the read-only Python
+   * `profile` CLI. The resulting contract is reused by confirm/validate so
+   * drift gates return real PASS/FAIL instead of staying CROSS_DATASET.
+   */
+  async rebuildBaseline(): Promise<{ state: CleaningStatePayload; baseline: BaselineCompatibility; record: CleaningBaselineRecord }> {
+    if (this.running) throw new CleaningError(409, 'CLEANING_RUNNING', '已有清洗正在执行，请稍候')
+    if (!this.sourceOverride && this.workspaceDir) await this.rescanAutoSource()
+    await this.loadSources(false)
+    this.ensureDatasetReady()
+    const inputPath = this.dataset.input.path
+    const inputName = this.dataset.input.name
+    const beforeSha = await sha256File(inputPath)
+    const beforeBytes = await fileBytes(inputPath)
+    if (!beforeSha) throw new CleaningError(409, 'INPUT_UNREADABLE', `无法读取输入文件：${inputPath}`)
+    this.running = true
+    this.lastError = null
+    try {
+      const safeStem = basename(inputPath).replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 40) || 'dataset'
+      const targetDir = join(this.baselinesDir, `${safeStem}-${beforeSha.slice(0, 12)}`)
+      await mkdir(targetDir, { recursive: true })
+      const profileConfigPath = join(targetDir, 'profile-config.yaml')
+      const contractPath = join(targetDir, 'contract.yaml')
+      const profileInput = await this.prepareCoreInputCopy(targetDir, 'baseline-input.csv', inputPath, beforeSha, beforeBytes)
+      const base = this.baseConfig!
+      const derived: Record<string, unknown> = {
+        ...base.raw,
+        input: profileInput.path,
+        output_cleaned: join(targetDir, 'profile-cleaned.csv'),
+        output_summary: join(targetDir, 'profile-summary.json'),
+        output_manifest: join(targetDir, 'profile-manifest.json'),
+        output_report: null,
+        output_html: null,
+        ...rulesToConfigFields(this.draft),
+      }
+      const configText = stringifyYaml(derived)
+      await writeFileAtomic(profileConfigPath, configText)
+      const python = await this.resolvePython()
+      const env = this.pythonEnv()
+      const profileResult = await this.runPythonImpl({
+        python,
+        args: ['-m', 'scidata_pipeline', 'profile', '--config', profileConfigPath, '--output', contractPath],
+        cwd: this.projectRoot,
+        env,
+        timeoutMs: this.timeoutMs,
+      })
+      if (profileResult.exitCode !== 0) {
+        const detail = profileResult.stderr.trim() || profileResult.stdout.trim() || `exit ${profileResult.exitCode}`
+        throw new CleaningError(500, 'BASELINE_PROFILE_FAILED', `Python profile 生成基线失败：${detail.slice(0, 500)}`)
+      }
+      if (!existsSync(contractPath)) {
+        throw new CleaningError(500, 'BASELINE_CONTRACT_MISSING', 'Python profile 未生成 contract.yaml')
+      }
+      const rawContract = await readFile(contractPath, 'utf8')
+      let parsedContract: Record<string, unknown> = {}
+      try {
+        const parsed = parseYaml(rawContract) as unknown
+        if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) parsedContract = parsed as Record<string, unknown>
+      } catch { /* handled below */ }
+      if (Object.keys(parsedContract).length === 0) {
+        throw new CleaningError(500, 'BASELINE_CONTRACT_INVALID', 'Python profile 生成的 contract.yaml 无法解析')
+      }
+      const rel = relative(this.projectRoot, inputPath)
+      const sourceForBaseline = rel && !rel.startsWith('..') && !isAbsolute(rel)
+        ? rel.replace(/\\/g, '/')
+        : inputPath.replace(/\\/g, '/')
+      const contractText = stringifyYaml({ ...parsedContract, source: sourceForBaseline })
+      const contractSha = sha256Text(contractText)
+      await writeFileAtomic(contractPath, contractText)
+      const afterSha = await sha256File(inputPath)
+      const afterBytes = await fileBytes(inputPath)
+      if (!beforeSha || afterSha !== beforeSha || beforeBytes !== afterBytes) {
+        throw new CleaningError(500, 'INPUT_CHANGED', '生成基线期间检测到原始输入文件发生变化，已中止并保留现场供排查')
+      }
+      const parsedRows = Number(parsedContract.rows)
+      const rows = Number.isFinite(parsedRows) && parsedRows > 0 ? Math.trunc(parsedRows) : this.dataset.rowCount
+      const createdAt = this.now().toISOString()
+      const id = `baseline-${safeStem}-${beforeSha.slice(0, 12)}`
+      const record: CleaningBaselineRecord = {
+        id,
+        inputPath,
+        inputName,
+        inputSha256: beforeSha,
+        inputBytes: beforeBytes,
+        inputRows: this.dataset.rowCount,
+        source: sourceForBaseline,
+        rows,
+        contractPath,
+        contractSha256: contractSha,
+        profileConfigPath,
+        createdAt,
+        python,
+        pluginVersion: this.pluginVersion,
+        pythonCoreVersion: PYTHON_CORE_VERSION,
+        ...(profileInput.normalized
+          ? { inputNormalization: { cells: profileInput.normalizedCells, derivedFile: basename(profileInput.path) } }
+          : {}),
+      }
+      const sameDataset = (item: CleaningBaselineRecord): boolean =>
+        this.normalizeComparePath(item.inputPath) === this.normalizeComparePath(inputPath)
+        && item.inputSha256 === beforeSha
+      this.baselines = [record, ...this.baselines.filter((item) => !sameDataset(item))].slice(0, MAX_BASELINES)
+      this.running = false
+      await this.persist()
+      const baseline = await this.refreshBaselineInfo()
+      return { state: this.getState(), baseline, record }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.lastError = message.slice(0, 500)
+      try { await this.persist() } catch { /* best effort */ }
+      if (error instanceof CleaningError) throw error
+      throw new CleaningError(500, 'BASELINE_REBUILD_FAILED', this.lastError)
+    } finally {
+      this.running = false
+    }
   }
 
   /**
@@ -1384,7 +1712,7 @@ export class CleaningManager {
     const { audit, baseline, validation, summary, manifest } = input
     if (baseline.applicable) return audit
     const gatesRaw = auditGates(validation)
-    const driftStatus = baseline.status === 'missing' ? 'NO_BASELINE' : 'CROSS_DATASET'
+    const driftStatus = baseline.status === 'stale' ? 'STALE_BASELINE' : (baseline.status === 'missing' ? 'NO_BASELINE' : 'CROSS_DATASET')
     const qualityFail = gatesRaw.schema === 'FAIL' || gatesRaw.quality === 'FAIL'
     const qualityUnknown = gatesRaw.schema === 'UNKNOWN' || gatesRaw.quality === 'UNKNOWN'
     const overall = qualityFail ? 'FAIL' : qualityUnknown ? 'UNKNOWN' : driftStatus
@@ -1465,6 +1793,10 @@ export class CleaningManager {
       baselineStatus: baseline.status,
       baselineSource: baseline.source,
       baselineRows: baseline.rows,
+      baselineManaged: baseline.managed === true,
+      baselineCreatedAt: baseline.createdAt ?? null,
+      baselineInputSha256: baseline.inputSha256 ?? null,
+      baselineContractSha256: baseline.contractSha256 ?? null,
       needsRebuild: true,
       message: baseline.message,
     }
@@ -1486,6 +1818,8 @@ export class CleaningManager {
         baselineSource: baseline.source,
         baselineApplicable: false,
         baselineStatus: baseline.status,
+        baselineManaged: baseline.managed === true,
+        baselineCreatedAt: baseline.createdAt ?? null,
         needsRebuild: true,
         message: baseline.message,
       },
@@ -1576,20 +1910,44 @@ export class CleaningManager {
     return this.getState()
   }
 
+  private parseStoredBaseline(value: unknown): BaselineCompatibility | null {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+    const record = value as Record<string, unknown>
+    const status = typeof record.status === 'string' ? record.status : ''
+    if (status !== 'applicable' && status !== 'cross-dataset' && status !== 'missing' && status !== 'stale') return null
+    if (typeof record.message !== 'string') return null
+    return {
+      applicable: record.applicable === true,
+      status,
+      path: typeof record.path === 'string' ? record.path : null,
+      source: typeof record.source === 'string' ? record.source : null,
+      rows: record.rows !== null && record.rows !== undefined && Number.isFinite(Number(record.rows)) ? Math.trunc(Number(record.rows)) : null,
+      message: record.message,
+      managed: record.managed === true,
+      createdAt: typeof record.createdAt === 'string' ? record.createdAt : null,
+      inputSha256: typeof record.inputSha256 === 'string' ? record.inputSha256 : null,
+      contractSha256: typeof record.contractSha256 === 'string' ? record.contractSha256 : null,
+    }
+  }
+
   private async loadLiveForRun(run: CleaningRunRecord): Promise<JsonObject | null> {
     const summary = await readJsonRecord(run.artifacts.summary)
     const manifest = await readJsonRecord(run.artifacts.manifest)
     const validation = run.artifacts.validation ? await readJsonRecord(run.artifacts.validation) : null
     if (!summary && !manifest) return null
-    const contractPath = this.resolveContractPath()
-    const contractSha = contractPath ? await sha256File(contractPath) : null
-    const baseline = await readBaselineCompatibility({
-      contractPath,
-      projectRoot: this.projectRoot,
+    // 0.3.21: re-read the baseline snapshot recorded in trace.json so a run
+    // validated without a baseline never turns into a false PASS after a new
+    // baseline is saved; it keeps its original CROSS_DATASET result until the
+    // user explicitly confirms cleaning again.
+    const trace = run.artifacts.trace ? await readJsonRecord(run.artifacts.trace) : null
+    const storedBaseline = trace ? this.parseStoredBaseline(trace.baseline) : null
+    const baseline = storedBaseline ?? await this.baselineForInput({
       inputPath: run.input.path,
       inputName: run.input.name,
       inputRows: toFiniteInt(summary?.samples) || this.dataset.rowCount,
+      inputSha256: run.input.sha256Before || null,
     })
+    const contractSha = baseline.applicable && baseline.path ? await sha256File(baseline.path) : null
     let audit = buildAuditFromArtifacts({
       summary,
       manifest,
@@ -1605,8 +1963,42 @@ export class CleaningManager {
       manifest,
       columnsFallback: this.dataset.columns,
     })
-    return {
+    const auditDrift = (audit.drift && typeof audit.drift === 'object' ? audit.drift : {}) as JsonObject
+    const auditContract = (audit.contract && typeof audit.contract === 'object' ? audit.contract : {}) as JsonObject
+    const enriched: JsonObject = {
       ...audit,
+      drift: {
+        ...auditDrift,
+        baselineApplicable: baseline.applicable,
+        baselineStatus: baseline.status,
+        baselineSource: baseline.source,
+        baselineRows: baseline.rows,
+        baselineManaged: baseline.managed === true,
+        baselineCreatedAt: baseline.createdAt ?? null,
+        baselineInputSha256: baseline.inputSha256 ?? null,
+        baselineContractSha256: baseline.contractSha256 ?? null,
+        needsRebuild: !baseline.applicable,
+        message: baseline.message,
+      },
+      baseline,
+      contract: {
+        ...auditContract,
+        sha256: baseline.applicable && contractSha ? `sha256:${contractSha}` : null,
+        baselineSource: baseline.source,
+        baselineApplicable: baseline.applicable,
+        baselineStatus: baseline.status,
+        baselineManaged: baseline.managed === true,
+        baselineCreatedAt: baseline.createdAt ?? null,
+        needsRebuild: !baseline.applicable,
+        message: baseline.message,
+      },
+      validationDetails: validation ? {
+        ok: validation.ok ?? null,
+        schema: validation.schema ?? null,
+        quality: validation.quality ?? null,
+        driftStatus: validation.drift && typeof validation.drift === 'object' ? (validation.drift as JsonObject).status ?? null : null,
+        driftSummary: validation.drift && typeof validation.drift === 'object' ? (validation.drift as JsonObject).summary ?? null : null,
+      } : null,
       checkedAt: run.createdAt,
       dir: run.artifacts.dir,
       source: 'cleaning-run',
@@ -1620,6 +2012,7 @@ export class CleaningManager {
         outputDir: run.artifacts.dir,
       },
     }
+    return enriched
   }
 
   private resolveContractPath(): string | null {
@@ -1785,21 +2178,31 @@ export class CleaningManager {
       }
 
       let validationExitCode: number | null = null
-      const contractPath = this.resolveContractPath()
-      // 0.3.20: only compare against the demo baseline when the active input is
-      // the same dataset as the contract; otherwise validate runs without
-      // `--baseline` and gates are marked cross-dataset / needs baseline rebuild
-      // instead of falsely failing against the old 30-row demo baseline.
-      const baseline = await readBaselineCompatibility({
-        contractPath,
-        projectRoot: this.projectRoot,
+      // 0.3.21: use the explicitly saved current-dataset baseline when present;
+      // otherwise fall back to the legacy demo contract only when it matches
+      // the active input (never compare unrelated datasets, never false FAIL).
+      const baseline = await this.baselineForInput({
         inputPath,
         inputName,
         inputRows: this.dataset.rowCount,
+        inputSha256: beforeSha,
       })
+      const contractPath = baseline.applicable ? baseline.path : null
+      // 0.3.21: align `--` / `?` CSV missing markers with the plugin's read-only
+      // missing semantics for Python validate via a derived copy (original raw
+      // file/config remain untouched and hash-verified).
+      const validationInput = await this.prepareCoreInputCopy(runDir, 'validation-input.csv', inputPath, beforeSha, beforeBytes)
+      let validateConfigPath = configPath
+      if (validationInput.normalized) {
+        validateConfigPath = join(runDir, 'validate-config.yaml')
+        await writeFileAtomic(validateConfigPath, stringifyYaml({
+          ...derived,
+          input: validationInput.path,
+        }))
+      }
       const validationArgs = [
         '-m', 'scidata_pipeline', 'validate',
-        '--config', configPath,
+        '--config', validateConfigPath,
         '--json',
         '--report', validationPath,
       ]
@@ -1845,6 +2248,43 @@ export class CleaningManager {
         manifest,
         columnsFallback: this.dataset.columns,
       })
+      const auditDrift = (audit.drift && typeof audit.drift === 'object' ? audit.drift : {}) as JsonObject
+      const auditContract = (audit.contract && typeof audit.contract === 'object' ? audit.contract : {}) as JsonObject
+      audit = {
+        ...audit,
+        drift: {
+          ...auditDrift,
+          baselineApplicable: baseline.applicable,
+          baselineStatus: baseline.status,
+          baselineSource: baseline.source,
+          baselineRows: baseline.rows,
+          baselineManaged: baseline.managed === true,
+          baselineCreatedAt: baseline.createdAt ?? null,
+          baselineInputSha256: baseline.inputSha256 ?? null,
+          baselineContractSha256: baseline.contractSha256 ?? null,
+          needsRebuild: !baseline.applicable,
+          message: baseline.message,
+        },
+        baseline,
+        contract: {
+          ...auditContract,
+          sha256: baseline.applicable && contractSha ? `sha256:${contractSha}` : null,
+          baselineSource: baseline.source,
+          baselineApplicable: baseline.applicable,
+          baselineStatus: baseline.status,
+          baselineManaged: baseline.managed === true,
+          baselineCreatedAt: baseline.createdAt ?? null,
+          needsRebuild: !baseline.applicable,
+          message: baseline.message,
+        },
+        validationDetails: validation ? {
+          ok: validation.ok ?? null,
+          schema: validation.schema ?? null,
+          quality: validation.quality ?? null,
+          driftStatus: validation.drift && typeof validation.drift === 'object' ? (validation.drift as JsonObject).status ?? null : null,
+          driftSummary: validation.drift && typeof validation.drift === 'object' ? (validation.drift as JsonObject).summary ?? null : null,
+        } : null,
+      }
       const cleaning = (audit.cleaning && typeof audit.cleaning === 'object' ? audit.cleaning : {}) as JsonObject
       const gates = (audit.gates && typeof audit.gates === 'object' ? audit.gates : {}) as Record<string, string>
       const summaryRec = (audit.summary && typeof audit.summary === 'object' ? audit.summary : {}) as JsonObject
@@ -1884,6 +2324,7 @@ export class CleaningManager {
           unchanged,
         },
         config: { path: configPath, sha256: configSha },
+        validationInput,
         artifacts: {
           dir: runDir,
           config: configPath,

@@ -1423,3 +1423,205 @@ describe('0.3.20 — raw-vs-derived source audit, whole-snapshot sync & cross-da
     }
   })
 })
+
+describe('0.3.21 — explicit baseline rebuild, full valid-series accounting & persistable baseline', () => {
+  async function makeRepo(): Promise<{ root: string; repo: string }> {
+    const root = await tempDir('scidata-ws-0321-')
+    const repo = join(root, 'scidata-pipeline')
+    await mkdir(join(repo, 'configs'), { recursive: true })
+    await mkdir(join(repo, 'examples'), { recursive: true })
+    await copyFile(join(PROJECT_ROOT, 'configs', 'demo.yaml'), join(repo, 'configs', 'demo.yaml'))
+    await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(repo, 'examples', 'sample_raw.csv'))
+    return { root, repo }
+  }
+
+  function raw36Csv(): string {
+    const lines = ['sim_id,step,value,cost_ms']
+    for (let i = 0; i < 36; i += 1) {
+      const sim = `S${String(Math.floor(i / 3) + 1).padStart(2, '0')}`
+      const step = (i % 3) + 1
+      const value = (i === 5 || i === 19) ? '' : i === 12 ? '9999.0' : i === 29 ? '-500.0' : String(100 + (i % 7))
+      const cost = i === 9 ? 'N/A' : i === 27 ? '--' : String(120 + (i % 5))
+      lines.push(`${sim},${step},${value},${cost}`)
+    }
+    return lines.join('\n') + '\n'
+  }
+
+  it('rebuilds a managed baseline via Python profile, persists it, applies it to confirm, and flags a modified input as stale', async () => {
+    const { root, repo } = await makeRepo()
+    const stateDir = await tempDir('scidata-clean-0321-baseline-')
+    const outDir = join(repo, 'out', 'sim-cleanup-20261227')
+    await mkdir(outDir, { recursive: true })
+    const raw = join(outDir, 'raw.csv')
+    await writeFile(raw, raw36Csv(), 'utf8')
+    const beforeRaw = await readFile(raw, 'utf8')
+    const baseMock = makeMockRunner()
+    const calls: Array<{ python: string; args: string[] }> = []
+    const runner: PythonRunnerImpl = async (command) => {
+      calls.push({ python: command.python, args: [...command.args] })
+      if (command.args[2] === 'profile') {
+        const outputPath = command.args[command.args.indexOf('--output') + 1]
+        await writeFile(outputPath, 'contract_version: 1\ntool: scidata-pipeline\nsource: raw.csv\nrows: 36\ncolumns:\n  value:\n    type: numeric\n', 'utf8')
+        return { exitCode: 0, stdout: 'profile ok\n', stderr: '' }
+      }
+      return baseMock.runner(command)
+    }
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: repo,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.21',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    await manager.init()
+    const initial = manager.getState()
+    expect(initial.source).toMatchObject({ kind: 'auto', role: 'raw-input', derived: false })
+    expect(initial.rowCount).toBe(36)
+    expect(initial.baseline).toMatchObject({ applicable: false, status: 'cross-dataset' })
+    expect(initial.baselineManaged).toBe(false)
+    expect(initial.baselineCanRebuild).toBe(true)
+    expect(calls).toHaveLength(0)
+
+    // 0.3.21: all missing/outlier indices are surfaced, so 36 rows = 32 valid + 2 missing + 2 outlier candidates.
+    const pendingView = await manager.getSourceReadonlyView()
+    expect(pendingView!.series).toMatchObject({
+      missingIndices: [5, 19],
+      outlierIndices: [12, 29],
+      validCount: 32,
+    })
+    expect(pendingView!.live.cleaning).toMatchObject({ missingCells: 4, outlierCandidates: 2, pending: true })
+    expect(pendingView!.live.drift).toMatchObject({ baselineApplicable: false, needsRebuild: true })
+
+    // Explicit rebuild runs only read-only `profile`, never `clean/validate`.
+    const rebuilt = await manager.rebuildBaseline()
+    expect(calls.map((call) => call.args[2])).toEqual(['profile'])
+    expect(rebuilt.baseline).toMatchObject({ applicable: true, status: 'applicable', managed: true, rows: 36, source: 'out/sim-cleanup-20261227/raw.csv' })
+    expect(rebuilt.baseline.path).toContain(join(stateDir, 'baselines'))
+    expect(rebuilt.record.profileConfigPath).toContain(join(stateDir, 'baselines'))
+    expect(rebuilt.record.inputNormalization).toMatchObject({ cells: 1, derivedFile: 'baseline-input.csv' })
+    const profileArgs = calls[0].args
+    const profileCfg = await readFile(profileArgs[profileArgs.indexOf('--config') + 1], 'utf8')
+    expect(profileCfg).toContain('baseline-input.csv')
+    expect(profileCfg).not.toContain('S09,2,101.7,--')
+    expect(await readFile(rebuilt.record.contractPath.replace('contract.yaml', 'baseline-input.csv'), 'utf8')).not.toContain('--')
+    expect(rebuilt.state.baseline).toMatchObject({ applicable: true, managed: true })
+    expect(rebuilt.state.baselineCanRebuild).toBe(true)
+    expect(rebuilt.state.running).toBe(false)
+    const contractText = await readFile(rebuilt.record.contractPath, 'utf8')
+    expect(contractText).toContain('source: out/sim-cleanup-20261227/raw.csv')
+    expect(await readFile(raw, 'utf8')).toBe(beforeRaw)
+    expect(manager.getState().baselineCanRebuild).toBe(true)
+
+    const afterBaseline = await manager.getSourceReadonlyView()
+    expect(afterBaseline!.live.drift).toMatchObject({
+      baselineApplicable: true, baselineStatus: 'applicable', baselineManaged: true, needsRebuild: false,
+    })
+    expect(afterBaseline!.live.gates).toMatchObject({ schema: 'PENDING', drift: 'PENDING', overall: 'PENDING' })
+    expect((afterBaseline!.live.contract as Record<string, unknown>).sha256).toBe(`sha256:${rebuilt.record.contractSha256}`)
+
+    // Restart from persisted state: the managed baseline index must reload before live/confirm.
+    const restarted = new CleaningManager({
+      stateDir,
+      projectRoot: repo,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.21',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    await restarted.init()
+    expect(restarted.getState().baseline).toMatchObject({ applicable: true, managed: true, path: rebuilt.record.contractPath })
+    expect(restarted.getState().baselineManaged).toBe(true)
+
+    // Confirm must pass the managed baseline to Python validate and expose real PASS/FAIL gates.
+    const confirmed = await restarted.confirm({ rules: restarted.getState().draft })
+    const validateCall = calls.find((call) => call.args[2] === 'validate')!
+    expect(validateCall.args).toContain('--baseline')
+    expect(validateCall.args[validateCall.args.indexOf('--baseline') + 1]).toBe(rebuilt.record.contractPath)
+    expect(confirmed.run.validationInput).toMatchObject({ normalized: true, normalizedCells: 1 })
+    expect(validateCall.args[validateCall.args.indexOf('--config') + 1]).toContain('validate-config.yaml')
+    expect(await readFile(confirmed.run.validationInput!.path, 'utf8')).not.toContain('--')
+    expect(confirmed.live.gates).toMatchObject({ schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' })
+    expect(confirmed.live.drift).toMatchObject({
+      baselineApplicable: true, baselineManaged: true, baselineStatus: 'applicable', checked: 4, passed: 4, failed: 0,
+    })
+    expect((confirmed.live.contract as Record<string, unknown>).sha256).toBe(`sha256:${rebuilt.record.contractSha256}`)
+    expect(confirmed.run.input.unchanged).toBe(true)
+    expect(await readFile(raw, 'utf8')).toBe(beforeRaw)
+
+    // Same-path input change invalidates the saved baseline as stale (never silently reuses old data).
+    await writeFile(raw, raw36Csv().replace('S01,1,100', 'S01,1,101'), 'utf8')
+    const future = new Date(Date.now() + 60_000)
+    await utimes(raw, future, future)
+    expect(await restarted.rescanAutoSource()).toBe(true)
+    const staleState = restarted.getState()
+    expect(staleState.input.path).toBe(raw)
+    expect(staleState.baseline).toMatchObject({ applicable: false, status: 'stale' })
+    const staleView = await restarted.getSourceReadonlyView()
+    expect(staleView!.live.drift).toMatchObject({ baselineApplicable: false, baselineStatus: 'stale', needsRebuild: true })
+    expect(staleView!.live.gates).toMatchObject({ overall: 'PENDING', drift: 'STALE_BASELINE' })
+    const staleConfirm = await restarted.confirm({ rules: restarted.getState().draft })
+    const validateCalls = calls.filter((call) => call.args[2] === 'validate')
+    expect(validateCalls[validateCalls.length - 1].args).not.toContain('--baseline')
+    expect(staleConfirm.live.gates).toMatchObject({ drift: 'STALE_BASELINE', overall: 'STALE_BASELINE' })
+    expect(JSON.stringify(staleConfirm.live.gates)).not.toContain('FAIL')
+  })
+
+  it('HTTP /api/cleaning/baseline rebuilds the pending snapshot without running clean or mutating the input', async () => {
+    const { root, repo } = await makeRepo()
+    const stateDir = await tempDir('scidata-clean-0321-http-')
+    const outDir = join(repo, 'out', 'sim-cleanup-20261227')
+    await mkdir(outDir, { recursive: true })
+    const raw = join(outDir, 'raw.csv')
+    await writeFile(raw, raw36Csv(), 'utf8')
+    const beforeRaw = await readFile(raw, 'utf8')
+    const baseMock = makeMockRunner()
+    const calls: string[] = []
+    const runner: PythonRunnerImpl = async (command) => {
+      calls.push(String(command.args[2]))
+      if (command.args[2] === 'profile') {
+        const outputPath = command.args[command.args.indexOf('--output') + 1]
+        await writeFile(outputPath, 'contract_version: 1\nsource: raw.csv\nrows: 36\ncolumns: {}\n', 'utf8')
+        return { exitCode: 0, stdout: 'ok\n', stderr: '' }
+      }
+      return baseMock.runner(command)
+    }
+    const server = await createFloatingServer({
+      stateDir,
+      auditDir: QUALITY_DIR,
+      projectRoot: repo,
+      workspaceDir: root,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.21',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    try {
+      const state0 = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      const snap0 = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(state0.baseline).toMatchObject({ applicable: false, status: 'cross-dataset' })
+      expect(state0.baselineCanRebuild).toBe(true)
+      expect(snap0.live.drift).toMatchObject({ baselineApplicable: false, needsRebuild: true })
+      expect(snap0.series).toMatchObject({ validCount: 32, missingIndices: [5, 19], outlierIndices: [12, 29] })
+
+      const rebuilt = await (await fetch(`${server.url}api/cleaning/baseline`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      })).json() as Record<string, any>
+      expect(rebuilt.ok).toBe(true)
+      expect(rebuilt.baseline).toMatchObject({ applicable: true, managed: true, rows: 36 })
+      expect(calls).toEqual(['profile'])
+      const state1 = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      expect(state1.baseline).toMatchObject({ applicable: true, managed: true })
+      const snap1 = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(snap1.live.drift).toMatchObject({ baselineApplicable: true, baselineManaged: true, needsRebuild: false })
+      expect(snap1.live.gates).toMatchObject({ schema: 'PENDING', drift: 'PENDING', overall: 'PENDING' })
+      expect(snap1.live.cleaning.pending).toBe(true)
+      expect(await readFile(raw, 'utf8')).toBe(beforeRaw)
+    } finally {
+      await server.close()
+    }
+  })
+})
