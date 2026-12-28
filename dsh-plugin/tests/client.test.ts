@@ -1130,7 +1130,7 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush()
       const style = document.getElementById('dsh-sd-styles')!
       expect(style).toBe(stale)
-      expect(style.getAttribute('data-version')).toBe('0.3.20')
+      expect(style.getAttribute('data-version')).toBe('0.3.21')
       expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
       expect(style.textContent).toContain('.dsh-sd-dashboard-main')
       expect(style.textContent).toContain('.dsh-sd-video-page')

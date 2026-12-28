@@ -42,6 +42,7 @@ import {
   buildItems,
   bootFloatingApp,
   cellComposition,
+  cleanerRulesOriginHint,
   columnTreemap,
   compareRows,
   donutSvg,
@@ -519,7 +520,7 @@ describe('floating app (pure model)', () => {
 
   it('first-screen KPIs use only real-time audit metrics (never offline accuracy/F1)', () => {
     const kpis = liveKpis(snapshot)
-    expect(kpis.map((k) => k.label)).toEqual(['保留行数', '真实缺失 · 填充', '异常截断', '质量门禁', '漂移校验', '运行指纹'])
+    expect(kpis.map((k) => k.label)).toEqual(['保留行数', '缺失填充', '异常截断', '质量门禁', '漂移校验', '运行指纹'])
     const allText = kpis.map((k) => `${k.label} ${k.sub} ${k.foot}`).join(' ')
     expect(allText).not.toMatch(/准确率|accuracy|F1|F1|synthetic|合成/i)
     expect(kpis[0].value).toBe('30')
@@ -1102,8 +1103,8 @@ describe('0.3.20 — dynamic source snapshot, pending raw cards & cross-dataset 
     for (let i = 0; i < rowsCount; i += 1) {
       const sim = `S${String(Math.floor(i / 3) + 1).padStart(2, '0')}`
       const step = (i % 3) + 1
-      const value: string | number | null = i === 5 ? null : (i === 20 ? 9999 : 100 + (i % 7))
-      const cost: string | number | null = i === 11 ? null : 120 + (i % 5)
+      const value: string | number | null = (i === 5 || i === 19) ? null : (i === 12 ? 9999 : (i === 29 ? -500 : 100 + (i % 7)))
+      const cost: string | number | null = (i === 9 || i === 27) ? null : 120 + (i % 5)
       rows.push([sim, step, value, cost])
     }
     const confirmed = opts.confirmed === true
@@ -1157,7 +1158,10 @@ describe('0.3.20 — dynamic source snapshot, pending raw cards & cross-dataset 
       rows,
       rowsCount,
       missingIndex: 5,
-      outlierIndex: 20,
+      outlierIndex: 12,
+      missingIndices: [5, 19],
+      outlierIndices: [12, 29],
+      validCount: 32,
       primaryColumn: 'value',
       costColumn: 'cost_ms',
       note: '只读原始输入样本',
@@ -1196,7 +1200,8 @@ describe('0.3.20 — dynamic source snapshot, pending raw cards & cross-dataset 
     expect(kpis.find((k) => k.id === 'clean:fill')?.foot).toContain('待确认清洗')
     expect(kpis.find((k) => k.id === 'clean:fill')?.foot).toContain('缺失 4 格')
     expect(kpis.find((k) => k.id === 'clean:clip')?.foot).toContain('异常候选 2 处')
-    expect(kpis.find((k) => k.id === 'gate:overall')).toMatchObject({ value: 'PENDING', tone: 'info' })
+    expect(kpis.find((k) => k.id === 'gate:overall')).toMatchObject({ value: '待校验', tone: 'info' })
+    expect(kpis.find((k) => k.id === 'gate:overall')?.foot).toContain('跨数据集')
     expect(kpis.find((k) => k.id === 'drift:summary')).toMatchObject({ value: '跨数据集', tone: 'info' })
     expect(kpis.find((k) => k.id === 'drift:summary')?.foot).toContain('需重建 baseline')
 
@@ -1214,12 +1219,16 @@ describe('0.3.20 — dynamic source snapshot, pending raw cards & cross-dataset 
     expect(sv.title).toContain('value')
     expect(sv.detail[0][1]).toBe('out/sim-cleanup/raw.csv · 36 行')
     expect(sv.detail[2][1]).toContain('#6 S02·step 3')
+    expect(sv.detail[2][1]).toContain('#20 S07·step 2')
     expect(sv.detail[2][1]).toContain('待确认清洗')
-    expect(sv.detail[3][1]).toContain('9999')
-    expect(sv.detail[3][1]).toContain('异常候选')
+    expect(sv.detail[3][1]).toContain('#13 S05·step 1 = 9999')
+    expect(sv.detail[3][1]).toContain('#30 S10·step 3 = -500')
+    expect(sv.detail[3][0]).toBe('异常候选（2）')
+    expect(sv.detail[3][1]).toContain('待确认清洗')
     expect(sv.detail.every(([, v]) => !v.includes('sample_raw'))).toBe(true)
     expect(sv.detail.every(([, v]) => !v.includes('30 行'))).toBe(true)
-    expect(sv.value).toBe('34 有效 / 36 行')
+    expect(sv.value).toBe('32 有效 / 36 行')
+    expect(items.find((i) => i.id === 'clean:fill')?.detail.find(([k]) => k === '主序列口径')?.[1]).toContain('有效 32/36')
     const sc = items.find((i) => i.id === 'series:cost')!
     expect(sc.detail[0][1]).toBe('out/sim-cleanup/raw.csv · 36 行')
     expect(items.find((i) => i.id === 'clean:fill')?.status).toBe('info')
@@ -1257,5 +1266,148 @@ describe('0.3.20 — dynamic source snapshot, pending raw cards & cross-dataset 
     const items = buildItems(snap)
     expect(items.some((i) => i.id.startsWith('series:'))).toBe(false)
     expect(liveKpis(snap)[0].value).toBe('36')
+  })
+})
+
+describe('0.3.21 — managed baseline gate states, valid-count wording & no-truncation UI', () => {
+  function snapshotWithBaseline(kind: 'ready' | 'pass' | 'stale'): FloatingSnapshot {
+    const rowsCount = 36
+    const rows: Array<Array<string | number | null>> = []
+    for (let i = 0; i < rowsCount; i += 1) {
+      const sim = `S${String(Math.floor(i / 3) + 1).padStart(2, '0')}`
+      const step = (i % 3) + 1
+      const value: string | number | null = (i === 5 || i === 19) ? null : i === 12 ? 9999 : i === 29 ? -500 : 100 + (i % 7)
+      const cost: string | number | null = (i === 9 || i === 27) ? null : 120 + (i % 5)
+      rows.push([sim, step, value, cost])
+    }
+    const pending = kind !== 'pass'
+    const stale = kind === 'stale'
+    const applied = kind === 'ready' || kind === 'pass'
+    const live: Record<string, any> = {
+      ...realData.live,
+      auditMode: 'source-readonly',
+      rows: 36,
+      input: { path: '/tmp/out/sim-cleanup/raw.csv', name: 'raw.csv', sha256: 'a'.repeat(64), bytes: 581 },
+      fingerprint: `sha256:${'a'.repeat(64)}`,
+      cleaning: pending ? {
+        rowsIn: 36, rowsOut: 36, rowsDropped: 0, missingCells: 4, missingRate: 0.0278, retainedRatio: 1,
+        filled: 0, clipped: 0, outlierCandidates: 2, fillStrategy: null, outlierMethod: null,
+        pending: true, fill: { sim_id: 0, step: 0, value: 2, cost_ms: 2 }, clip: {},
+      } : {
+        rowsIn: 36, rowsOut: 36, rowsDropped: 0, missingCells: 4, missingRate: 0.0278, retainedRatio: 1,
+        filled: 4, clipped: 2, outlierCandidates: 2, fillStrategy: 'median', outlierMethod: 'iqr',
+        pending: false, fill: { sim_id: 0, step: 0, value: 2, cost_ms: 2 },
+        clip: { value: { low: 96.95, high: 103.95, clipped: 2 }, cost_ms: { clipped: 0 } },
+      },
+      gates: kind === 'ready'
+        ? { schema: 'PENDING', quality: 'PENDING', drift: 'PENDING', overall: 'PENDING' }
+        : kind === 'stale'
+          ? { schema: 'PENDING', quality: 'PENDING', drift: 'STALE_BASELINE', overall: 'PENDING' }
+          : { schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' },
+      drift: applied ? {
+        checked: pending ? 0 : 4, passed: pending ? 0 : 4, warned: 0, failed: 0, maxPsi: pending ? null : 0,
+        baselineApplicable: true, baselineStatus: 'applicable', baselineSource: 'out/sim-cleanup/raw.csv', baselineRows: 36,
+        baselineManaged: true, baselineCreatedAt: '2026-12-28T02:27:37.000Z', baselineContractSha256: 'd'.repeat(64),
+        needsRebuild: false,
+        message: '已保存当前数据基线（out/sim-cleanup/raw.csv，36 行）；确认清洗后按该基线给出 PASS/FAIL。',
+      } : {
+        checked: 0, passed: 0, warned: 0, failed: 0, maxPsi: null,
+        baselineApplicable: false, baselineStatus: 'stale', baselineSource: 'out/sim-cleanup/raw.csv', baselineRows: 36,
+        baselineManaged: true, baselineCreatedAt: '2026-12-28T02:27:37.000Z', baselineContractSha256: 'd'.repeat(64),
+        needsRebuild: true,
+        message: '已保存基线对应输入 raw.csv，但当前 SHA-256 已变化：旧基线已过期，需重新保存当前基线。',
+      },
+      baseline: {
+        applicable: applied, status: applied ? 'applicable' : 'stale', source: 'out/sim-cleanup/raw.csv', rows: 36,
+        managed: true, createdAt: '2026-12-28T02:27:37.000Z', contractSha256: 'd'.repeat(64), inputSha256: 'a'.repeat(64),
+        message: applied ? '已保存当前数据基线' : '基线过期',
+      },
+      contract: {
+        sha256: applied ? `sha256:${'d'.repeat(64)}` : null,
+        baselineSource: 'out/sim-cleanup/raw.csv', baselineApplicable: applied,
+        baselineStatus: applied ? 'applicable' : 'stale', baselineManaged: true,
+        baselineCreatedAt: '2026-12-28T02:27:37.000Z', needsRebuild: !applied,
+        message: applied ? '已保存当前数据基线' : '基线过期',
+      },
+      validationDetails: kind === 'pass' ? {
+        ok: true, schema: { ok: true, errors: [], warnings: [] }, quality: { ok: true },
+        driftStatus: 'OK', driftSummary: { checked: 4, passed: 4, failed: 0, warned: 0, max_psi: 0 },
+      } : null,
+      sourceNote: pending ? '只读原始输入画像（未确认清洗）' : '已确认清洗的只读审计视图',
+    }
+    const series = {
+      source: 'out/sim-cleanup/raw.csv', sha256: 'a'.repeat(64), bytes: 581,
+      columns: ['sim_id', 'step', 'value', 'cost_ms'], rows, rowsCount,
+      missingIndex: 5, outlierIndex: 12, missingIndices: [5, 19], outlierIndices: [12, 29], validCount: 32,
+      primaryColumn: 'value', costColumn: 'cost_ms', note: '只读原始输入样本',
+    }
+    return { ...realData, live, series } as unknown as FloatingSnapshot
+  }
+
+  it('pending state after saving a baseline shows ready KPI status and a specific PENDING/confirm explanation', () => {
+    const snap = snapshotWithBaseline('ready')
+    const kpis = liveKpis(snap)
+    expect(kpis.find((k) => k.id === 'gate:overall')).toMatchObject({ value: '待清洗', unit: '0/3', tone: 'info' })
+    expect(kpis.find((k) => k.id === 'gate:overall')?.foot).toContain('基线已就绪')
+    expect(kpis.find((k) => k.id === 'gate:overall')?.foot).toContain('PASS/FAIL')
+    expect(kpis.find((k) => k.id === 'drift:summary')).toMatchObject({ value: '基线已保存', unit: '', tone: 'info' })
+    expect(kpis.find((k) => k.id === 'drift:summary')?.foot).toContain('确认清洗后比对')
+    const items = buildItems(snap)
+    expect(items.find((i) => i.id === 'drift:summary')?.value).toContain('基线已保存')
+    expect(items.find((i) => i.id === 'drift:summary')?.detail.find(([k]) => k === 'baselineStatus')?.[1]).toContain('applicable')
+    expect(items.find((i) => i.id === 'series:value')?.value).toBe('32 有效 / 36 行')
+  })
+
+  it('confirmed PASS shows full gate copy and exposes saved baseline metadata', () => {
+    const snap = snapshotWithBaseline('pass')
+    const kpis = liveKpis(snap)
+    expect(kpis.find((k) => k.id === 'gate:overall')).toMatchObject({ value: 'PASS', unit: '3/3', tone: 'ok' })
+    expect(kpis.find((k) => k.id === 'gate:overall')?.foot).toBe('Schema OK · 质量 OK · 漂移 OK')
+    expect(kpis.find((k) => k.id === 'drift:summary')).toMatchObject({ value: '4/4', unit: '列', tone: 'ok' })
+    expect(kpis.find((k) => k.id === 'drift:summary')?.foot).toContain('max PSI 0.000')
+    const items = buildItems(snap)
+    const drift = items.find((i) => i.id === 'drift:summary')!
+    expect(drift.detail.find(([k]) => k === 'baselineStatus')?.[1]).toContain('applicable')
+    expect(drift.detail.find(([k]) => k === 'baselineManaged / createdAt')?.[1]).toContain('true')
+    expect(drift.detail.find(([k]) => k === 'baselineManaged / createdAt')?.[1]).toContain('2026-12-28')
+    expect(items.find((i) => i.id === 'gate:overall')?.detail.find(([k]) => k === 'drift 摘要')?.[1]).toContain('4/4')
+  })
+
+  it('stale saved baseline asks for rebuild and never falls back to demo or false FAIL', () => {
+    const snap = snapshotWithBaseline('stale')
+    const kpis = liveKpis(snap)
+    expect(kpis.find((k) => k.id === 'gate:overall')?.foot).toContain('基线过期')
+    expect(kpis.find((k) => k.id === 'drift:summary')).toMatchObject({ value: '基线过期', tone: 'info' })
+    const items = buildItems(snap)
+    expect(items.find((i) => i.id === 'drift:summary')?.value).toContain('基线过期')
+    expect(items.find((i) => i.id === 'gate:overall')?.status).toBe('info')
+    expect(JSON.stringify(items.filter((i) => i.type === 'gate' || i.type === 'drift'))).not.toContain('"FAIL"')
+  })
+
+  it('auto-bound sources label the rule origin as builtin/auto-derived, never demo.yaml', () => {
+    const autoText = cleanerRulesOriginHint({ source: { kind: 'auto' }, defaultsConfig: 'configs/demo.yaml' })
+    expect(autoText).toBe('内置默认规则 · 自动派生配置')
+    expect(autoText).not.toContain('demo.yaml')
+    const fileText = cleanerRulesOriginHint({ source: { kind: 'file' }, defaultsConfig: 'configs/demo.yaml' })
+    expect(fileText).toBe('内置默认规则 · 自动派生配置')
+    const defaultText = cleanerRulesOriginHint({ source: { kind: 'default' }, defaultsConfig: 'configs/demo.yaml' })
+    expect(defaultText).toBe('每行 configs/demo.yaml')
+  })
+
+  it('KPI and card copy styles allow full wrapping instead of ellipsis/line-clamp truncation', () => {
+    const css = readFileSync(join(process.cwd(), 'src', 'floating', 'app.css'), 'utf8')
+    const block = (selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      return css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
+    }
+    expect(block('.kpi-label')).not.toContain('nowrap')
+    expect(block('.kpi-value')).not.toContain('text-overflow: ellipsis')
+    expect(block('.kpi-value')).toContain('white-space: normal')
+    expect(block('.kpi-foot')).not.toContain('-webkit-line-clamp: 2')
+    expect(block('.kpi-foot')).toContain('overflow: visible')
+    expect(block('.card-head h3')).not.toContain('nowrap')
+    expect(block('.card-head h3')).not.toContain('text-overflow: ellipsis')
+    expect(block('.hint-line')).not.toContain('ellipsis')
+    expect(block('.hint-line')).toContain('white-space: normal')
   })
 })

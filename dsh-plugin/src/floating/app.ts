@@ -195,9 +195,26 @@ export function liveKpis(snapshot: FloatingSnapshot): KpiDef[] {
   const maxPsi = num(drift.maxPsi)
   const pending = cleaning.pending === true
   const baselineNA = drift.baselineApplicable === false
+  const baselineStatus = String(drift.baselineStatus ?? '')
+  const baselineReady = !baselineNA && pending
+  const baselineLabel = baselineStatus === 'missing' ? '无基线' : baselineStatus === 'stale' ? '基线过期' : '跨数据集'
   const overallUpper = String(gates.overall ?? '').toUpperCase()
+  const gateValue = overallUpper === 'CROSS_DATASET'
+    ? '跨数据集'
+    : overallUpper === 'NO_BASELINE'
+      ? '无基线'
+      : overallUpper === 'STALE_BASELINE'
+        ? '基线过期'
+        : overallUpper === 'PENDING'
+          ? (baselineReady ? '待清洗' : '待校验')
+          : String(gates.overall ?? '—')
   const gateTone: KpiDef['tone'] = overallUpper === 'PASS' ? 'ok' : overallUpper === 'FAIL' ? 'fail' : overallUpper === 'WARN' ? 'warn' : 'info'
   const outlierCandidates = num(cleaning.outlierCandidates)
+  const gateFoot = baselineNA
+    ? `${baselineLabel} · 需重建 baseline`
+    : baselineReady
+      ? '基线已就绪 · 确认清洗后给出 PASS/FAIL'
+      : `Schema ${gates.schema ?? '—'} · 质量 ${gates.quality ?? '—'} · 漂移 ${gates.drift ?? '—'}`
   return [
     {
       id: 'clean:rows',
@@ -212,11 +229,13 @@ export function liveKpis(snapshot: FloatingSnapshot): KpiDef[] {
     },
     {
       id: 'clean:fill',
-      label: '真实缺失 · 填充',
+      label: '缺失填充',
       sub: 'Missing filled',
       value: fmtInt(filled),
       unit: '格',
-      foot: pending ? `待确认清洗 · 缺失 ${fmtInt(missingCells)} 格 · 缺失率 ${fmtPct(cleaning.missingRate, 2)}` : `缺失 ${fmtInt(missingCells)} 格 · 缺失率 ${fmtPct(cleaning.missingRate, 2)}`,
+      foot: pending
+        ? `待确认清洗 · 全表缺失 ${fmtInt(missingCells)} 格 · ${fmtPct(cleaning.missingRate, 2)}`
+        : `填充 ${fmtInt(filled)}/${fmtInt(missingCells)} 格 · 缺失率 ${fmtPct(cleaning.missingRate, 2)}`,
       bar: pending ? 0 : (missingCells > 0 ? Math.max(0.04, Math.min(1, filled / missingCells)) : 0),
       tone: pending ? 'info' : (filled === missingCells ? 'ok' : 'warn'),
       hue: 'blue',
@@ -236,9 +255,9 @@ export function liveKpis(snapshot: FloatingSnapshot): KpiDef[] {
       id: 'gate:overall',
       label: '质量门禁',
       sub: 'Quality gates',
-      value: overallUpper === 'CROSS_DATASET' ? '跨数据集' : overallUpper === 'NO_BASELINE' ? '无基线' : String(gates.overall ?? '—'),
+      value: gateValue,
       unit: `${gatePass}/${gateTotal}`,
-      foot: `Schema ${gates.schema ?? '—'} · 质量 ${gates.quality ?? '—'} · 漂移 ${gates.drift ?? '—'}${pending ? ' · 待确认清洗' : ''}`,
+      foot: gateFoot,
       bar: gatePass / gateTotal,
       tone: gateTone,
       hue: 'violet',
@@ -247,11 +266,15 @@ export function liveKpis(snapshot: FloatingSnapshot): KpiDef[] {
       id: 'drift:summary',
       label: '漂移校验',
       sub: 'Drift checks',
-      value: baselineNA ? (String(drift.baselineStatus ?? '') === 'missing' ? '无基线' : '跨数据集') : `${fmtInt(driftPassed)}/${fmtInt(driftChecked)}`,
-      unit: baselineNA ? '' : '列',
-      foot: baselineNA ? '需重建 baseline · 不误报 FAIL' : `告警 ${fmtInt(drift.warned)} · 失败 ${fmtInt(drift.failed)} · max PSI ${maxPsi.toFixed(3)}`,
-      bar: baselineNA ? 0 : (driftChecked > 0 ? driftPassed / driftChecked : 0),
-      tone: baselineNA ? 'info' : (num(drift.failed) > 0 ? 'fail' : num(drift.warned) > 0 ? 'warn' : 'ok'),
+      value: baselineNA ? baselineLabel : baselineReady ? '基线已保存' : `${fmtInt(driftPassed)}/${fmtInt(driftChecked)}`,
+      unit: baselineNA || baselineReady ? '' : '列',
+      foot: baselineNA
+        ? '需重建 baseline · 不误报 FAIL'
+        : baselineReady
+          ? '已保存当前基线 · 确认清洗后比对'
+          : `告警 ${fmtInt(drift.warned)} · 失败 ${fmtInt(drift.failed)} · max PSI ${maxPsi.toFixed(3)}`,
+      bar: baselineNA ? 0 : (baselineReady ? 1 : (driftChecked > 0 ? driftPassed / driftChecked : 0)),
+      tone: baselineNA ? 'info' : (baselineReady ? 'info' : (num(drift.failed) > 0 ? 'fail' : num(drift.warned) > 0 ? 'warn' : 'ok')),
       hue: 'cyan',
     },
     {
@@ -295,6 +318,9 @@ export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
   const audit = rec(snapshot.audit)
   const pending = cleaning.pending === true
   const baselineNA = drift.baselineApplicable === false
+  const baselineStatus = String(drift.baselineStatus ?? '')
+  const baselineReady = !baselineNA && pending
+  const series = sampleSeries(snapshot)
   const inputName = String(input.name ?? '')
 
   const push = (item: BrowserItem): void => { items.push(item) }
@@ -314,16 +340,29 @@ export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
     raw: { rowsIn: cleaning.rowsIn, rowsOut: cleaning.rowsOut, rowsDropped: cleaning.rowsDropped, retainedRatio: cleaning.retainedRatio },
   })
   push({
-    id: 'clean:fill', type: 'clean', title: '真实缺失 · 填充', subtitle: 'Missing cells filled (median)',
+    id: 'clean:fill', type: 'clean', title: '缺失填充', subtitle: 'Missing cells filled (median)',
     value: `${fmtInt(cleaning.filled)} 格`,
     status: pending ? 'info' : (num(cleaning.filled) === num(cleaning.missingCells) ? 'ok' : 'warn'),
-    detail: [
-      ['缺失格 missingCells', fmtInt(cleaning.missingCells)],
-      ['缺失率 missingRate', fmtPct(cleaning.missingRate, 3)],
-      ['填充数 filled', fmtInt(cleaning.filled)],
-      ['填充策略 fillStrategy', String(cleaning.fillStrategy ?? '—')],
-      ['说明', pending ? `只读原始输入画像（${inputName}）：尚未确认清洗，未填充任何缺失值` : '真实运行数据的缺失修复结果，不是合成基准准确率'],
-    ],
+    detail: (() => {
+      const fillMap = rec(cleaning.fill)
+      const missingDist = Object.entries(fillMap)
+        .map(([name, count]) => [name, num(count)] as const)
+        .filter(([, count]) => count > 0)
+        .map(([name, count]) => `${name} ${fmtInt(count)} 格`)
+        .join(' · ') || '—'
+      const rows: Array<readonly [string, string]> = [
+        ['缺失格 missingCells', `${fmtInt(cleaning.missingCells)} 格（全表 ${fmtInt(cleaning.rowsIn)} 行 × ${fmtInt(arr(rec(live.columns)).length)} 列）`],
+        ['缺失分布（按列）', missingDist],
+        ['缺失率 missingRate', fmtPct(cleaning.missingRate, 3)],
+        ['填充数 filled', fmtInt(cleaning.filled)],
+        ['填充策略 fillStrategy', String(cleaning.fillStrategy ?? '—')],
+      ]
+      if (series) {
+        rows.push(['主序列口径', `${series.primaryColumn}：有效 ${fmtInt(series.validCount)}/${fmtInt(series.rows.length)} 行 = ${fmtInt(series.rows.length)} − 缺失 ${fmtInt(series.missingIndices.length)} − 异常候选 ${fmtInt(series.outlierIndices.length)}`])
+      }
+      rows.push(['说明', pending ? `只读原始输入画像（${inputName}）：全表缺失 ${fmtInt(cleaning.missingCells)} 格 ≠ 主序列缺失行；尚未确认清洗，未填充任何缺失值` : '真实运行数据的缺失修复结果，不是合成基准准确率'])
+      return rows
+    })(),
     raw: { missingCells: cleaning.missingCells, missingRate: cleaning.missingRate, filled: cleaning.filled, fillStrategy: cleaning.fillStrategy, fill: cleaning.fill },
   })
   push({
@@ -356,18 +395,36 @@ export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
   }
 
   // --- gates ---
+  const validationDetails = rec(live.validationDetails)
+  const schemaDetails = rec(validationDetails.schema)
+  const schemaErrors = arr(schemaDetails.errors).map((entry) => String(entry)).filter((entry) => entry.trim() !== '')
+  const schemaWarnings = arr(schemaDetails.warnings).map((entry) => String(entry)).filter((entry) => entry.trim() !== '')
   for (const key of ['schema', 'quality', 'drift', 'overall'] as const) {
     const label = key === 'overall' ? '总判定 overall' : `${key} 门禁`
+    const detailRows: Array<readonly [string, string]> = [
+      ['门禁', key],
+      ['结果', String(gates[key] ?? '—')],
+      ['说明', String(contract.message ?? (pending ? '只读原始输入画像（待确认清洗），未执行基线漂移比对' : '只读校验；门禁不通过不会自动修改数据'))],
+    ]
+    if (schemaErrors.length > 0 && (key === 'schema' || key === 'overall')) {
+      detailRows.push(['schema 失败原因', schemaErrors.join('；')])
+    }
+    if (schemaWarnings.length > 0 && (key === 'schema' || key === 'overall')) {
+      detailRows.push(['schema 告警', schemaWarnings.join('；')])
+    }
+    if (key === 'overall' && validationDetails.driftSummary && typeof validationDetails.driftSummary === 'object') {
+      const driftSummary = rec(validationDetails.driftSummary)
+      detailRows.push(['drift 摘要', `${fmtInt(driftSummary.passed)}/${fmtInt(driftSummary.checked)} 列通过 · failed ${fmtInt(driftSummary.failed)} · warned ${fmtInt(driftSummary.warned)} · max PSI ${num(driftSummary.max_psi).toFixed(3)}`])
+    }
+    if (key === 'overall' && String(gates.overall ?? '').toUpperCase() === 'FAIL') {
+      detailRows.push(['说明', '门禁 FAIL 来自当前数据相对已保存基线的真实校验结果；不会自动修改原始数据，可修正数据后重建基线再确认清洗'])
+    }
     push({
       id: `gate:${key}`, type: 'gate', title: label, subtitle: 'Quality gate',
       value: String(gates[key] ?? '—'),
       status: gateStatus(gates[key]),
-      detail: [
-        ['门禁', key],
-        ['结果', String(gates[key] ?? '—')],
-        ['说明', String(contract.message ?? (pending ? '只读原始输入画像（待确认清洗），未执行基线漂移比对' : '只读校验；门禁不通过不会自动修改数据'))],
-      ],
-      raw: { [key]: gates[key], gates },
+      detail: detailRows,
+      raw: { [key]: gates[key], gates, validationDetails },
     })
   }
 
@@ -397,21 +454,36 @@ export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
 
   // --- drift (real-time) ---
   push({
-    id: 'drift:summary', type: 'drift', title: '实时漂移校验', subtitle: baselineNA ? 'Cross-dataset baseline notice' : 'Live drift check (contract baseline)',
-    value: baselineNA ? (String(drift.baselineStatus ?? '') === 'missing' ? '无对应 baseline' : '跨数据集 · 需重建 baseline') : `${fmtInt(drift.passed)}/${fmtInt(drift.checked)} 列通过`,
-    status: baselineNA ? 'info' : (num(drift.failed) > 0 ? 'fail' : num(drift.warned) > 0 ? 'warn' : 'ok'),
+    id: 'drift:summary', type: 'drift', title: '实时漂移校验',
+    subtitle: baselineNA ? 'Baseline needs rebuild' : baselineReady ? 'Baseline saved · pending confirm' : 'Live drift check (contract baseline)',
+    value: baselineNA
+      ? (baselineStatus === 'missing' ? '无对应 baseline' : baselineStatus === 'stale' ? '基线过期 · 需重建 baseline' : '跨数据集 · 需重建 baseline')
+      : baselineReady
+        ? '基线已保存 · 待确认清洗'
+        : `${fmtInt(drift.passed)}/${fmtInt(drift.checked)} 列通过`,
+    status: baselineNA ? 'info' : baselineReady ? 'info' : (num(drift.failed) > 0 ? 'fail' : num(drift.warned) > 0 ? 'warn' : 'ok'),
     detail: baselineNA ? [
       ['baselineStatus', String(drift.baselineStatus ?? '—')],
       ['当前输入', `${inputName}（${fmtInt(cleaning.rowsIn)} 行）`],
-      ['demo baseline', `${String(drift.baselineSource ?? '—')}（${drift.baselineRows === null || drift.baselineRows === undefined ? '—' : fmtInt(drift.baselineRows)} 行）`],
+      ['已有基线来源', `${String(drift.baselineSource ?? '—')}（${drift.baselineRows === null || drift.baselineRows === undefined ? '—' : fmtInt(drift.baselineRows)} 行）`],
       ['needsRebuild', 'true · 需重建 baseline 后再比对漂移'],
-      ['说明', String(drift.message ?? '当前数据源与内置 demo baseline 不是同一数据集，跳过旧基线比对，不误报 FAIL')],
-      ['口径', '跨数据集不硬比旧 demo baseline；Schema/质量门禁仍按当前数据真实校验'],
+      ['说明', String(drift.message ?? '当前数据源与已有基线不是同一数据集，跳过旧基线比对，不误报 FAIL')],
+      ['操作', '点击「重建/保存当前基线」为当前输入生成只读基线（不自动清洗）'],
+    ] : baselineReady ? [
+      ['baselineStatus', 'applicable · 已保存当前数据基线'],
+      ['当前输入', `${inputName}（${fmtInt(cleaning.rowsIn)} 行）`],
+      ['基线来源', `${String(drift.baselineSource ?? '—')}（${drift.baselineRows === null || drift.baselineRows === undefined ? '—' : fmtInt(drift.baselineRows)} 行）`],
+      ['baselineManaged / createdAt', `${drift.baselineManaged === true ? 'true · 插件派生目录' : 'false'} / ${String(drift.baselineCreatedAt ?? '—')}`],
+      ['needsRebuild', 'false · 基线已就绪'],
+      ['说明', String(drift.message ?? '当前数据基线已保存；确认清洗后执行真实校验')],
+      ['口径', '确认清洗后由 Python Core 1.0.4 输出 PASS/FAIL；未确认前不自动清洗'],
     ] : [
       ['checked', fmtInt(drift.checked)],
       ['passed / warned / failed', `${fmtInt(drift.passed)} / ${fmtInt(drift.warned)} / ${fmtInt(drift.failed)}`],
       ['maxPsi', num(drift.maxPsi).toFixed(4)],
-      ['口径', '实时数据相对 contract 的漂移检查（PSI/KS/JS），非合成基准'],
+      ['baselineStatus', `${String(drift.baselineStatus ?? 'applicable')} · ${String(drift.baselineSource ?? '—')}`],
+      ['baselineManaged / createdAt', `${drift.baselineManaged === true ? 'true' : 'false'} / ${String(drift.baselineCreatedAt ?? '—')}`],
+      ['口径', '实时数据相对当前已保存基线的漂移检查（PSI/KS/JS），可复现'],
     ],
     raw: drift,
   })
@@ -634,7 +706,6 @@ export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
       raw: { total: comp.total, clean: comp.clean, filled: comp.filled, clipped: comp.clipped, droppedRows: comp.droppedRows },
     })
   }
-  const series = sampleSeries(snapshot)
   if (series) {
     const valueCol = series.primaryColumn || 'value'
     const costCol = series.costColumn || 'cost_ms'
@@ -642,9 +713,8 @@ export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
     const costIdx = series.columns.indexOf(costCol)
     const rawValues = valueIdx >= 0 ? series.rows.map((row) => row[valueIdx]) : []
     const costs = costIdx >= 0 ? series.rows.map((row) => row[costIdx]).filter((v): v is number => typeof v === 'number') : []
-    const validValues = rawValues.filter((v, index): v is number => typeof v === 'number' && index !== series.outlierIndex)
-    const missingRow = series.missingIndex >= 0 ? series.rows[series.missingIndex] : null
-    const outlierRow = series.outlierIndex >= 0 ? series.rows[series.outlierIndex] : null
+    const outlierSet = new Set(series.outlierIndices)
+    const validValues = rawValues.filter((v, index): v is number => typeof v === 'number' && !outlierSet.has(index))
     const inputSha = String(rec(live.input).sha256 ?? '')
     const hashNote = inputSha && inputSha === series.sha256 ? `${shortHash(series.sha256, 16)} · 与实时审计输入一致` : `${shortHash(series.sha256, 16)} · 当前数据源输入`
     const clipValue = rec(rec(cleaning.clip)[valueCol])
@@ -657,20 +727,31 @@ export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
       if (simIdx >= 0) return String(row[simIdx] ?? `#${idx + 1}`)
       return `#${idx + 1}`
     }
+    const joinLimited = (lines: string[]): string => {
+      if (lines.length === 0) return '—'
+      return lines.length > 6 ? `${lines.slice(0, 6).join('；')}；… 共 ${lines.length} 行` : lines.join('；')
+    }
+    const missingLines = series.missingIndices.map((idx) => `#${idx + 1} ${rowRef(idx, true)}`)
+    const outlierLines = series.outlierIndices.map((idx) => `#${idx + 1} ${rowRef(idx, true)} = ${fmtNum(rawValues[idx], 2)}`)
     if (valueIdx >= 0) push({
       id: 'series:value', type: 'clean', title: `样本序列 · ${valueCol} 折线`, subtitle: `Original sample rows · ${valueCol}（只读输入）`,
       value: `${validValues.length} 有效 / ${fmtInt(series.rows.length)} 行`,
-      status: series.missingIndex >= 0 || series.outlierIndex >= 0 ? 'warn' : 'ok',
+      status: series.missingIndices.length > 0 || series.outlierIndices.length > 0 ? 'warn' : 'ok',
       detail: [
         ['source', `${series.source} · ${fmtInt(series.rows.length)} 行`],
-        ['有效值 / 缺失（原始）', `${validValues.length} / ${series.rows.length - validValues.length}`],
-        ['缺失行', missingRow ? `#${series.missingIndex + 1} ${rowRef(series.missingIndex, true)}（原始值为空 → ${pending ? '待确认清洗后按所选策略填充' : `审计以 ${String(cleaning.fillStrategy ?? '—')} 填充`}）` : '—'],
-        ['异常行（原始值）', outlierRow ? `#${series.outlierIndex + 1} ${rowRef(series.outlierIndex, true)} = ${String(outlierRow[valueIdx])}${pending ? '（异常候选，待确认清洗）' : ''}` : '—'],
+        ['有效序列 / 原始行', `${validValues.length} / ${fmtInt(series.rows.length)}（= ${fmtInt(series.rows.length)} 行 − 缺失 ${fmtInt(series.missingIndices.length)} − 异常候选 ${fmtInt(series.outlierIndices.length)}）`],
+        [`缺失行（${fmtInt(series.missingIndices.length)}）`, joinLimited(missingLines) + (series.missingIndices.length > 0 ? `（原始值为空 → ${pending ? '待确认清洗后按所选策略填充' : `审计以 ${String(cleaning.fillStrategy ?? '—')} 填充`}）` : '')],
+        [`异常候选（${fmtInt(series.outlierIndices.length)}）`, joinLimited(outlierLines) + (series.outlierIndices.length > 0 && pending ? '（待确认清洗）' : '')],
         ['截断区间（实时审计）', `${String(clipValue.low ?? '—')} … ${String(clipValue.high ?? '—')}`],
         ['输入 SHA-256', hashNote],
-        ['口径', '只读输入样本 · 前端不改数'],
+        ['口径', `折线仅绘制 ${validValues.length} 个有效点；缺失断线，异常候选不参与常规折线/均值带，但仍保留在原始审计；全表缺失格 ${fmtInt(cleaning.missingCells)} 含所有列，与主列缺失行数分开统计`],
       ],
-      raw: { source: series.source, sha256: series.sha256, missingIndex: series.missingIndex, outlierIndex: series.outlierIndex, clip: clipValue },
+      raw: {
+        source: series.source, sha256: series.sha256,
+        missingIndex: series.missingIndex, outlierIndex: series.outlierIndex,
+        missingIndices: series.missingIndices, outlierIndices: series.outlierIndices,
+        validCount: validValues.length, clip: clipValue,
+      },
     })
     if (costIdx >= 0) push({
       id: 'series:cost', type: 'clean', title: `样本序列 · ${costCol} 折线`, subtitle: `Original sample rows · ${costCol}（只读输入）`,
@@ -762,8 +843,15 @@ export interface SampleSeries {
   readonly columns: string[]
   readonly rows: Array<Array<string | number | null>>
   readonly rowsCount: number
+  /** First missing row (kept for backwards compatibility); use missingIndices for the full set. */
   readonly missingIndex: number
+  /** First outlier row (kept for backwards compatibility); use outlierIndices for the full set. */
   readonly outlierIndex: number
+  /** 0.3.21: every primary-column missing row index so counts/charts/details agree. */
+  readonly missingIndices: number[]
+  readonly outlierIndices: number[]
+  /** 0.3.21: drawable normal values (rows minus missing minus outlier candidates). */
+  readonly validCount: number
   readonly note: string
   /** 0.3.20: dynamic primary/cost column of the active source (defaults to value/cost_ms for the demo). */
   readonly primaryColumn: string
@@ -789,6 +877,22 @@ export function sampleSeries(snap: FloatingSnapshot | null): SampleSeries | null
     : (columns.find((col) => col !== 'sim_id' && col !== 'step' && col !== valueFallback) ?? '')
   const primaryColumn = typeof raw.primaryColumn === 'string' && columns.includes(raw.primaryColumn) ? raw.primaryColumn : valueFallback
   const costColumn = typeof raw.costColumn === 'string' && columns.includes(raw.costColumn) ? raw.costColumn : costFallback
+  const missingIndex = num(raw.missingIndex, -1)
+  const outlierIndex = num(raw.outlierIndex, -1)
+  const indexList = (value: unknown, fallback: number): number[] => {
+    const parsed = Array.isArray(value)
+      ? value.map((item) => Math.trunc(num(item, -1))).filter((item) => item >= 0)
+      : []
+    const unique = [...new Set(parsed)].sort((a, b) => a - b)
+    if (unique.length > 0) return unique
+    return fallback >= 0 ? [Math.trunc(fallback)] : []
+  }
+  const missingIndices = indexList(raw.missingIndices, missingIndex)
+  const outlierIndices = indexList(raw.outlierIndices, outlierIndex)
+  const rawValidCount = num(raw.validCount, -1)
+  const validCount = rawValidCount >= 0
+    ? Math.max(0, Math.trunc(rawValidCount))
+    : Math.max(0, rows.length - missingIndices.length - outlierIndices.length)
   return {
     source: String(raw.source ?? '—'),
     sha256: String(raw.sha256 ?? ''),
@@ -796,8 +900,11 @@ export function sampleSeries(snap: FloatingSnapshot | null): SampleSeries | null
     columns,
     rows,
     rowsCount: num(raw.rowsCount, rows.length),
-    missingIndex: num(raw.missingIndex, -1),
-    outlierIndex: num(raw.outlierIndex, -1),
+    missingIndex: missingIndices[0] ?? -1,
+    outlierIndex: outlierIndices[0] ?? -1,
+    missingIndices,
+    outlierIndices,
+    validCount,
     note: String(raw.note ?? ''),
     primaryColumn,
     costColumn,
@@ -1347,6 +1454,7 @@ let snapshotFetching = false
 let cleaningState: CleaningStatePayload | null = null
 let cleaningError: string | null = null
 let cleaningBusy = false
+let cleaningBaselineBusy = false
 let cleaningName = ''
 // 0.3.16: explicit CSV source binding controls (shared state on the server).
 let cleaningSourcePath = ''
@@ -1461,7 +1569,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.20')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.21')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1552,20 +1660,38 @@ function gatesBody(snap: FloatingSnapshot): string {
   const pass = Math.max(0, Math.min(1, num(drift.checked) > 0 ? num(drift.passed) / num(drift.checked) : 0))
   const baselineNA = drift.baselineApplicable === false
   const pending = rec(rec(snap.live).cleaning).pending === true
+  const baselineReady = !baselineNA && pending
+  const baselineStatus = String(drift.baselineStatus ?? '')
+  const baselineLabel = baselineStatus === 'missing' ? '无基线' : baselineStatus === 'stale' ? '基线过期' : '跨数据集'
+  const baselineSaved = cleaningState?.baseline?.applicable === true
+  const baselineSavedSinceRun = baselineNA && baselineSaved
   const contract = rec(rec(snap.live).contract)
+  const baselineSource = String(drift.baselineSource ?? cleaningState?.baseline?.source ?? '—')
+  const baselineRows = drift.baselineRows === null || drift.baselineRows === undefined
+    ? (cleaningState?.baseline?.rows ?? null)
+    : drift.baselineRows
   const contractLine = baselineNA
-    ? `跨数据集 / 需重建 baseline：${esc(String(drift.message ?? '当前数据源与旧 demo baseline 不是同一数据集，已跳过旧基线漂移比对（不误报 FAIL）'))}`
-    : pending
-      ? `只读原始输入画像（待确认清洗） · Schema / 质量门禁待清洗后校验 · 不自动修改数据`
+    ? baselineSavedSinceRun
+      ? `当前数据基线已保存（${esc(baselineSource)}，${baselineRows === null ? '—' : fmtInt(baselineRows)} 行）；最近一次清洗结果尚未按新基线复验，请再次点击「确认并清洗」获得 PASS/FAIL（不会自动清洗）`
+      : `${baselineLabel} / 需重建 baseline：${esc(String(drift.message ?? '当前数据源与已有基线不是同一数据集，已跳过旧基线漂移比对（不误报 FAIL）'))}`
+    : baselineReady
+      ? `当前数据基线已保存（${esc(baselineSource)}，${baselineRows === null ? '—' : fmtInt(baselineRows)} 行）· 确认清洗后按基线校验并给出 PASS/FAIL（不自动修改数据）`
       : `契约基线：${esc(shortHash(contract.sha256, 18))} · 只读校验，不自动修改数据`
+  const baselineBusy = cleaningBaselineBusy || cleaningBusy || cleaningState?.running === true
+  const baselineCanRebuild = Boolean(cleaningState?.baselineCanRebuild) && !baselineBusy
+  const baselineAction = `<div class="baseline-actions">
+      <button type="button" class="btn-baseline" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="为当前绑定数据生成只读 baseline contract（写入插件派生目录，不修改原始文件，不自动清洗）">${cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'}</button>
+      <span class="baseline-state">${baselineReady || (baselineSaved && !baselineNA) ? '基线已就绪' : baselineSavedSinceRun ? '基线已保存 · 待重新确认' : (cleaningState?.baselineManaged ? '已保存当前数据基线' : '当前为 ' + baselineLabel)}</span>
+    </div>`
   return `<div class="gates">${gateItem('schema', String(gates.schema ?? '—'))}${gateItem('quality', String(gates.quality ?? '—'))}${gateItem('drift', String(gates.drift ?? '—'))}${gateItem('overall', String(gates.overall ?? '—'))}</div>
     <div class="drift-line"><div class="drift-ring">${ringSvg(pass, 56, 6, baselineNA ? 'info' : (num(drift.failed) > 0 ? 'fail' : 'ok'))}</div>
       <div class="drift-facts">
-        <div class="fact"><b>${baselineNA ? '—' : `${fmtInt(drift.passed)}/${fmtInt(drift.checked)}`}</b><span>${baselineNA ? '跨数据集' : '列通过'}</span></div>
-        <div class="fact"><b>${drift.maxPsi === null || drift.maxPsi === undefined ? '—' : num(drift.maxPsi).toFixed(3)}</b><span>max PSI</span></div>
-        <div class="fact"><b>${baselineNA ? '需重建' : `${fmtInt(drift.warned)} / ${fmtInt(drift.failed)}`}</b><span>${baselineNA ? 'baseline' : '告警/失败'}</span></div>
+        <div class="fact"><b>${baselineNA ? (baselineSavedSinceRun ? '待复验' : '—') : baselineReady ? '—' : `${fmtInt(drift.passed)}/${fmtInt(drift.checked)}`}</b><span>${baselineNA ? baselineLabel : baselineReady ? '待判定' : '列通过'}</span></div>
+        <div class="fact"><b>${drift.maxPsi === null || drift.maxPsi === undefined || baselineReady ? '—' : num(drift.maxPsi).toFixed(3)}</b><span>max PSI</span></div>
+        <div class="fact"><b>${baselineNA ? (baselineSavedSinceRun ? '已保存' : '需重建') : baselineReady ? '基线就绪' : `${fmtInt(drift.warned)} / ${fmtInt(drift.failed)}`}</b><span>${baselineNA ? 'baseline' : baselineReady ? '待清洗' : '告警/失败'}</span></div>
       </div></div>
-    <div class="hint-line">${contractLine}</div>`
+    <div class="hint-line">${contractLine}</div>
+    ${baselineAction}`
 }
 
 function cleanBody(snap: FloatingSnapshot): string {
@@ -1761,8 +1887,9 @@ function seriesBody(snap: FloatingSnapshot): string {
   if (valueIdx < 0) return '<div class="hint-line">当前数据源未找到可连线的主指标列</div>'
   const pending = rec(live.cleaning).pending === true
   const rawValues = series.rows.map((row) => row[valueIdx])
-  const displayValues = rawValues.map((v, index) => (typeof v === 'number' && index !== series.outlierIndex ? v : null))
-  const valid = rawValues.filter((v, index): v is number => typeof v === 'number' && index !== series.outlierIndex)
+  const outlierSet = new Set(series.outlierIndices)
+  const displayValues = rawValues.map((v, index) => (typeof v === 'number' && !outlierSet.has(index) ? v : null))
+  const valid = rawValues.filter((v, index): v is number => typeof v === 'number' && !outlierSet.has(index))
   if (valid.length === 0) return '<div class="hint-line">当前数据源主指标列暂无可绘制的数值样本</div>'
   const cleaning = rec(live.cleaning)
   const clip = rec(cleaning.clip)
@@ -1773,10 +1900,10 @@ function seriesBody(snap: FloatingSnapshot): string {
   const dispSpan = Math.max(1, domainHi - domainLo)
   const labels = seriesLabels(snap)
   const markers: LineMarker[] = []
-  if (series.missingIndex >= 0) markers.push({ index: series.missingIndex, kind: 'missing', label: '缺失' })
-  if (series.outlierIndex >= 0) {
-    const outVal = rawValues[series.outlierIndex]
-    markers.push({ index: series.outlierIndex, kind: 'outlier', label: pending ? `${fmtNum(outVal, 0)}→候选` : `${fmtNum(outVal, 0)}→截` })
+  for (const idx of series.missingIndices) markers.push({ index: idx, kind: 'missing', label: '缺失' })
+  for (const idx of series.outlierIndices) {
+    const outVal = rawValues[idx]
+    markers.push({ index: idx, kind: 'outlier', label: pending ? `${fmtNum(outVal, 0)}→候选` : `${fmtNum(outVal, 0)}→截` })
   }
   const valueChart = lineChartSvg({
     width: 420, height: 172, ariaLabel: `样本 ${valueCol} 折线图`,
@@ -1793,8 +1920,6 @@ function seriesBody(snap: FloatingSnapshot): string {
     if (simIdx >= 0) return String(row[simIdx] ?? `#${idx + 1}`)
     return `#${idx + 1}`
   }
-  const missRow = series.missingIndex >= 0 ? series.rows[series.missingIndex] : null
-  const outRow = series.outlierIndex >= 0 ? series.rows[series.outlierIndex] : null
   const hashOk = String(rec(live.input).sha256 ?? '') === series.sha256
   let costBlock = '<div class="ln-block"><div class="ln-head"><span class="t-blue"><i class="ln-k"></i>辅助指标列</span><em>—</em></div><div class="hint-line">当前数据源未识别到第二个数值列，仅展示主指标折线。</div></div>'
   const costIdx = costCol ? series.columns.indexOf(costCol) : -1
@@ -1824,13 +1949,19 @@ function seriesBody(snap: FloatingSnapshot): string {
     }
   }
   const noteParts: string[] = []
-  if (missRow) noteParts.push(`<span class="ln-dot-miss"></span>缺失 #${series.missingIndex + 1} ${esc(rowRef(series.missingIndex, false))}${pending ? '（待确认清洗）' : ''}`)
-  if (outRow) noteParts.push(`<span class="ln-dot-out"></span>${pending ? '异常候选' : '异常'} #${series.outlierIndex + 1} 原始 ${fmtNum(outRow[valueIdx], 0)}${pending ? '（待确认清洗）' : ` → 截断 ≤ ${clipHigh || '—'}`}`)
+  if (series.missingIndices.length > 0) {
+    const list = series.missingIndices.map((idx) => `#${idx + 1} ${rowRef(idx, false)}`).join('、')
+    noteParts.push(`<span class="ln-dot-miss"></span>缺失 ${series.missingIndices.length} 行：${esc(list)}${pending ? '（待确认清洗）' : ''}`)
+  }
+  if (series.outlierIndices.length > 0) {
+    const list = series.outlierIndices.map((idx) => `#${idx + 1} ${rowRef(idx, false)} = ${fmtNum(rawValues[idx], 2)}`).join('、')
+    noteParts.push(`<span class="ln-dot-out"></span>${pending ? '异常候选' : '异常'} ${series.outlierIndices.length} 处：原始 ${esc(list)}${pending ? '（待确认清洗）' : ` → 截断 ≤ ${clipHigh || '—'}`}`)
+  }
   return `<div class="ln-grid2">
     <div class="ln-block">
-      <div class="ln-head"><span class="t-emerald"><i class="ln-k"></i>${esc(valueCol)} 逐行原始值</span><em>${hashOk ? '输入 SHA-256 一致 ✓' : '当前数据源输入'}</em></div>
+      <div class="ln-head"><span class="t-emerald"><i class="ln-k"></i>${esc(valueCol)} 逐行原始值</span><em>${valid.length}/${fmtInt(series.rows.length)} 有效 · 缺失 ${series.missingIndices.length} · 异常候选 ${series.outlierIndices.length} · ${hashOk ? 'SHA-256 一致 ✓' : '当前数据源输入'}</em></div>
       <div class="chart-btn" data-act="item" data-item-id="series:value" role="button" tabindex="0" title="点击固定 · ${esc(valueCol)} 序列">${valueChart}</div>
-      <div class="ln-note">${noteParts.join('')}<span><i class="ln-legend-line"></i>折线＝原始值（断线处不填充）</span></div>
+      <div class="ln-note">${noteParts.join('')}<span><i class="ln-legend-line"></i>折线＝有效原始值 ${valid.length} 点（断线处不填充；异常候选不参与折线）</span></div>
     </div>
     ${costBlock}
   </div>`
@@ -2046,7 +2177,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${flashText || esc(`下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.20'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.21'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -2109,6 +2240,13 @@ function optionHtml(value: string, label: string, selected: boolean, disabled = 
   return `<option value="${esc(value)}"${selected ? ' selected' : ''}${disabled ? ' disabled' : ''}>${esc(label)}</option>`
 }
 
+/** 0.3.21: never show the demo config path when the cleaner is bound to a real/auto source. */
+export function cleanerRulesOriginHint(st: { source?: { kind?: string | null } | null; defaultsConfig?: string | null }): string {
+  return String(st.source?.kind ?? 'default') === 'default'
+    ? `每行 ${st.defaultsConfig ?? 'configs/demo.yaml'}`
+    : '内置默认规则 · 自动派生配置'
+}
+
 function renderCleanerRun(run: CleaningRunRecord | null): string {
   if (!run) {
     return '<div class="cl-empty">尚未确认清洗 · 当前展示原始只读审计结果<br>调整规则后点击「确认并清洗」才会生成派生结果</div>'
@@ -2151,6 +2289,18 @@ function renderCleaner(): void {
   const sourceBad = !st.input.exists || cols.length === 0
   const sourceKind = String(sourceInfo.kind ?? 'default')
   const sourceHint = String(st.sourceHint ?? '')
+  const rulesOriginHint = cleanerRulesOriginHint(st)
+  const baseline = st.baseline
+  const baselineReady = baseline?.applicable === true
+  const baselineStatus = String(baseline?.status ?? 'missing')
+  const baselineBusy = cleaningBaselineBusy || cleaningBusy || st.running
+  const baselineCanRebuild = Boolean(st.baselineCanRebuild) && !baselineBusy
+  const baselineTitle = baselineReady
+    ? `已保存当前数据基线（${baseline?.managed ? '插件派生目录' : '同源契约'} · ${baseline?.rows ?? st.rowCount} 行）· 确认清洗后给出 PASS/FAIL`
+    : baselineStatus === 'stale'
+      ? '已保存基线与当前输入 SHA-256 不一致（已过期）· 请重建/保存当前基线'
+      : '当前数据与已有基线不是同一数据集或缺少基线 · 重建/保存后确认清洗可给出 PASS/FAIL'
+  const baselineStateShort = baselineReady ? '基线已就绪' : baselineStatus === 'stale' ? '基线已过期' : baselineStatus === 'missing' ? '缺少基线' : '跨数据集'
   const colChecks = cols.map((col) => `<label class="cl-check"><input type="checkbox" data-clean-field="column" value="${esc(col)}" ${draft.valueColumns.includes(col) ? 'checked' : ''}><span>${esc(col)}</span></label>`).join('')
   const fillOptions = FILL_STRATEGIES.map((strategy) => optionHtml(strategy, FILL_LABELS[strategy] ?? strategy, draft.fillStrategy === strategy)).join('')
   const outlierOptions = OUTLIER_METHODS.map((method) => optionHtml(method, OUTLIER_LABELS[method] ?? method, draft.outlierMethod === method)).join('')
@@ -2248,8 +2398,15 @@ function renderCleaner(): void {
         <button type="button" class="cl-btn primary" data-act="cleaning-confirm" ${disabled ? 'disabled' : ''} title="只有点击确认后才触发 Python Core 1.0.4 清洗并刷新两侧面板">${cleaningBusy || st.running ? '正在清洗…' : '确认并清洗'}</button>
       </div>
       <div class="cl-note">不点「确认」不会自动清洗；原始文件与配置只读不改；结果写入独立派生目录并留痕可追溯。Python 核心 1.0.4。</div>
+      <section class="cl-sec cl-baseline" data-role="cleaner-baseline">
+        <div class="cl-label">漂移基线 <span class="cl-hint">${esc(baselineStateShort)}</span></div>
+        <div class="cl-baseline-box">
+          <div class="cl-baseline-msg">${esc(baselineTitle)}</div>
+          <button type="button" class="cl-mini cl-save" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="为当前绑定数据生成只读 baseline contract（写入插件派生目录，不修改原始文件，不自动清洗）">${cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'}</button>
+        </div>
+      </section>
       <section class="cl-sec cl-run">
-        <div class="cl-label">最近一次确认结果 <span class="cl-hint">${st.input.exists ? `输入 ${fmtInt(st.rowCount)} 行 · 每行 ${esc(st.defaultsConfig)}` : '数据不可用'}</span></div>
+        <div class="cl-label">最近一次确认结果 <span class="cl-hint">${st.input.exists ? `输入 ${fmtInt(st.rowCount)} 行 · ${esc(rulesOriginHint)}` : '数据不可用'}</span></div>
         ${renderCleanerRun(st.lastRun)}
       </section>
     </div>`
@@ -2268,6 +2425,7 @@ function cleaningRenderKey(st: CleaningStatePayload): string {
     inputExists: st.input.exists,
     inputKey: `${st.input.name}|${st.input.path}|${st.input.sha256 ?? ''}|${st.rowCount}|${st.columns?.join(',') ?? ''}`,
     sourceKey: `${st.source?.kind ?? ''}|${st.source?.bound ?? false}|${String(st.source?.role ?? '')}|${String(st.source?.derived ?? false)}|${st.sourceHint ?? ''}`,
+    baselineKey: `${st.baseline?.status ?? ''}|${st.baseline?.applicable ?? false}|${st.baseline?.managed ?? false}|${st.baseline?.path ?? ''}|${st.baseline?.createdAt ?? ''}|${st.baseline?.message ?? ''}`,
     presetClient: st.draftClientId,
   })
 }
@@ -2289,6 +2447,11 @@ function updateCleanerMeta(): void {
     confirm.disabled = cleaningBusy || st.running || !st.input.exists || st.availableColumns.length === 0
     confirm.textContent = cleaningBusy || st.running ? '正在清洗…' : '确认并清洗'
   }
+  const baselineBusy = cleaningBaselineBusy || cleaningBusy || st.running
+  host.querySelectorAll<HTMLButtonElement>('[data-act="baseline-rebuild"]').forEach((button) => {
+    button.disabled = baselineBusy || !st.baselineCanRebuild
+    button.textContent = cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'
+  })
 }
 
 function syncCleanerParamVisibility(): void {
@@ -2321,6 +2484,12 @@ function applyCleaningState(next: CleaningStatePayload | null, options: { force?
     || next.sourceHint !== prev.sourceHint
     || next.lastRun?.id !== prev.lastRun?.id
     || next.lastRun?.createdAt !== prev.lastRun?.createdAt
+    || next.baseline?.status !== prev.baseline?.status
+    || next.baseline?.applicable !== prev.baseline?.applicable
+    || next.baseline?.managed !== prev.baseline?.managed
+    || next.baseline?.path !== prev.baseline?.path
+    || next.baseline?.createdAt !== prev.baseline?.createdAt
+    || next.baselineCanRebuild !== prev.baselineCanRebuild
     || next.presets.length !== prev.presets.length
     || JSON.stringify(next.presets) !== JSON.stringify(prev.presets)
     || JSON.stringify(next.defaults) !== JSON.stringify(prev.defaults)
@@ -2533,6 +2702,34 @@ async function confirmCleaning(): Promise<void> {
     cleaningError = String(result.data?.error ?? `清洗失败 (${result.status})`)
     if (result.data?.state) cleaningState = result.data.state as unknown as CleaningStatePayload
     renderCleaner()
+  }
+}
+
+async function rebuildBaseline(): Promise<void> {
+  if (cleaningBaselineBusy || cleaningBusy || !cleaningState || cleaningState.running) return
+  if (!cleaningState.baselineCanRebuild) {
+    cleaningError = '当前没有可读取的数据输入，无法保存基线'
+    renderCleaner()
+    return
+  }
+  cleaningBaselineBusy = true
+  cleaningError = null
+  renderCleaner()
+  void renderCards()
+  const result = await postCleaning('/api/cleaning/baseline', { clientId: CLEANER_CLIENT_ID })
+  cleaningBaselineBusy = false
+  if (result.ok && result.data?.ok) {
+    cleaningError = null
+    if (result.data.state) applyCleaningState(result.data.state as unknown as CleaningStatePayload, { force: true })
+    const baseline = rec(result.data.baseline)
+    await fetchSnapshot()
+    renderCleaner()
+    flash(`已保存当前数据基线 · ${String(baseline.source ?? 'contract.yaml')} · ${fmtInt(baseline.rows)} 行 · 重新确认清洗后按 PASS/FAIL 判定（未自动清洗）`)
+  } else {
+    cleaningError = String(result.data?.error ?? `保存基线失败 (${result.status})`)
+    if (result.data?.state) cleaningState = result.data.state as unknown as CleaningStatePayload
+    renderCleaner()
+    void renderCards()
   }
 }
 
@@ -2874,6 +3071,7 @@ function onClick(event: Event): void {
   if (act === 'cleaning-delete') { void deleteCleaningPreset(); return }
   if (act === 'cleaning-reset') { resetCleaningDefaults(); return }
   if (act === 'cleaning-confirm') { void confirmCleaning(); return }
+  if (act === 'baseline-rebuild') { void rebuildBaseline(); return }
   if (act === 'cleaning-source-path') { void bindCleaningSource('path'); return }
   if (act === 'cleaning-source-default') { void bindCleaningSource('default'); return }
   if (act === 'cleaning-source-csv') { void bindCleaningSource('csv'); return }
