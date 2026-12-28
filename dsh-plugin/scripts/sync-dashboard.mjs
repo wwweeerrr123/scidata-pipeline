@@ -13,18 +13,18 @@
 //   bench/quality/validation-demo.json    validate --baseline result
 //   bench/quality/demo-run-manifest.json  manifest with deterministic fingerprint
 //   bench/results-0.3.5.json              plugin vs CLI benchmark (Python core 1.0.4 unchanged; baseline reused)
-//   bench/results-load-0.3.19.json        0.3.18 vs 0.3.19 load/memory comparison
-//   bench/package-stats-0.3.19.json       pack tarball stats (passed via --stats or default)
-//   bench/package-stats-0.3.18.json       previous tarball stats (measured from 0.3.18 tarball)
-//   bench/interaction-0.3.19.json         0.3.19 floating interaction benchmark
-//   bench/interaction-0.3.18.json         previous (0.3.18 floating) interaction benchmark, "before" column
+//   bench/results-load-0.3.20.json        0.3.19 vs 0.3.20 load/memory comparison
+//   bench/package-stats-0.3.20.json       pack tarball stats (passed via --stats or default)
+//   bench/package-stats-0.3.19.json       previous tarball stats (measured from 0.3.19 tarball)
+//   bench/interaction-0.3.20.json         0.3.20 floating interaction benchmark
+//   bench/interaction-0.3.19.json         previous (0.3.19 floating) interaction benchmark, "before" column
 //   bench/floating-0.3.5.json             native window / process / bundle measurements (real UAT baseline)
-//   bench/video-0.3.13.json               data-panel video playlist UAT 0.3.13 (0.3.19 carried baseline)
-//   bench/audit-0.3.19.json               SHA-256 audit manifest (scripts/audit.mjs)
+//   bench/video-0.3.13.json               data-panel video playlist UAT 0.3.13 (0.3.20 carried baseline)
+//   bench/audit-0.3.20.json               SHA-256 audit manifest (scripts/audit.mjs)
 //   examples/sample_raw.csv                read-only sample series (line/treemap/bubble charts)
 //
 // Usage:
-//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.3.19.json] [--check]
+//   node scripts/sync-dashboard.mjs [--stats bench/package-stats-0.3.20.json] [--check]
 
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -35,13 +35,13 @@ import { buildSampleSeries, SAMPLE_CSV_PATH } from './sample-series.mjs'
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const PLUGIN_DIR = resolve(SCRIPT_DIR, '..')
 const REPO_DIR = resolve(PLUGIN_DIR, '..')
-const PLUGIN_VERSION_FILE = '0.3.19'
-const PREVIOUS_VERSION = '0.3.18'
+const PLUGIN_VERSION_FILE = '0.3.20'
+const PREVIOUS_VERSION = '0.3.19'
 
 const args = process.argv.slice(2)
 const checkOnly = args.includes('--check')
 const statsIdx = args.indexOf('--stats')
-const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.3.19.json')
+const statsPath = resolve(PLUGIN_DIR, statsIdx >= 0 ? args[statsIdx + 1] : 'bench/package-stats-0.3.20.json')
 
 function readText(path) {
   return readFileSync(path, 'utf8')
@@ -72,11 +72,11 @@ const validation = readJson(resolve(REPO_DIR, 'bench/quality/validation-demo.jso
 const manifest = readJson(resolve(REPO_DIR, 'bench/quality/demo-run-manifest.json'))
 const demoAudit = readJson(resolve(REPO_DIR, 'bench/quality/demo-audit.json'))
 const bench = readJson(resolve(PLUGIN_DIR, 'bench/results-0.3.5.json'))
-const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.3.19.json'))
-const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.19.json'))
+const load = readJson(resolve(PLUGIN_DIR, 'bench/results-load-0.3.20.json'))
+const interaction = readJson(resolve(PLUGIN_DIR, 'bench/interaction-0.3.20.json'))
 const prevInteraction = readJson(resolve(PLUGIN_DIR, `bench/interaction-${PREVIOUS_VERSION}.json`))
 const floating = readJson(resolve(PLUGIN_DIR, 'bench/floating-0.3.5.json'))
-const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.3.19.json'))
+const audit = readJson(resolve(PLUGIN_DIR, 'bench/audit-0.3.20.json'))
 const stats = readJson(statsPath)
 const prevStats = readJson(resolve(PLUGIN_DIR, `bench/package-stats-${PREVIOUS_VERSION}.json`))
 const prevInteractionAfter = prevInteraction.after || {}
@@ -384,21 +384,21 @@ const generated = {
       verified: file.verified !== false,
     })),
   },
-  provenance: '真实执行：bench/quality/demo-audit.json（scidata_pipeline audit）· bench/quality/results-0.3.0.json · bench/results-0.3.5.json（0.3.19 沿用基线）· bench/results-load-0.3.19.json（真实 A/B：0.3.18 vs 0.3.19）· bench/interaction-0.3.19.json（悬浮窗自动绑定最新产出 / 确认门控清洗的真实交互）· bench/video-0.3.13.json（0.3.19 沿用 0.3.13 基线，视频逻辑未改）· bench/floating-0.3.5.json（原生窗基线）· bench/audit-0.3.19.json · examples/sample_raw.csv（只读序列）',
+  provenance: '真实执行：bench/quality/demo-audit.json（scidata_pipeline audit）· bench/quality/results-0.3.0.json · bench/results-0.3.5.json（0.3.20 沿用基线）· bench/results-load-0.3.20.json（真实 A/B：0.3.19 vs 0.3.20）· bench/interaction-0.3.20.json（悬浮窗原始输入优先绑定 / 全量快照同步 / 跨数据集门禁的真实交互）· bench/video-0.3.13.json（0.3.20 沿用 0.3.13 基线，视频逻辑未改）· bench/floating-0.3.5.json（原生窗基线）· bench/audit-0.3.20.json · examples/sample_raw.csv（只读序列）',
 }
 
-const dashboardPath = resolve(PLUGIN_DIR, 'bench/dashboard-data-0.3.19.json')
+const dashboardPath = resolve(PLUGIN_DIR, 'bench/dashboard-data-0.3.20.json')
 const dashboardJson = `${JSON.stringify(generated, null, 2)}\n`
 if (/#[0-9a-fA-F]{3,8}\b/.test(JSON.stringify(generated))) {
   throw new Error('generated dashboard data contains a literal hex color-like token')
 }
 if (checkOnly) {
   if (readText(dashboardPath) !== dashboardJson) {
-    console.error('bench/dashboard-data-0.3.19.json is out of date; run node scripts/sync-dashboard.mjs')
+    console.error('bench/dashboard-data-0.3.20.json is out of date; run node scripts/sync-dashboard.mjs')
     process.exit(1)
   }
-  console.log('dashboard data is up to date (bench/dashboard-data-0.3.19.json)')
+  console.log('dashboard data is up to date (bench/dashboard-data-0.3.20.json)')
 } else {
   writeFileSync(dashboardPath, dashboardJson)
-  console.log(`wrote bench/dashboard-data-0.3.19.json (live gates=${generated.live.gates.overall} rows=${generated.live.rows} filled=${generated.live.cleaning.filled} clipped=${generated.live.cleaning.clipped} benchmark overall=${generated.benchmark.overall})`)
+  console.log(`wrote bench/dashboard-data-0.3.20.json (live gates=${generated.live.gates.overall} rows=${generated.live.rows} filled=${generated.live.cleaning.filled} clipped=${generated.live.cleaning.clipped} benchmark overall=${generated.benchmark.overall})`)
 }

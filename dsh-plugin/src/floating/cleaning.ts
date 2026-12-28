@@ -18,8 +18,9 @@ import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
-import { buildAuditFromArtifacts, type JsonObject } from '../scidata/audit.ts'
+import { auditGates, buildAuditFromArtifacts, type JsonObject } from '../scidata/audit.ts'
 import { resolveScidataProjectRootSync } from '../scidata/projectRoot.ts'
+import { buildSourceReadonlyView, isDerivedOutputPath, isMissingToken, readBaselineCompatibility, type BaselineCompatibility, type SourceReadonlyView } from './sourceAudit.ts'
 import {
   CLEANING_PRESETS_SCHEMA,
   CLEANING_TRACE_SCHEMA,
@@ -110,6 +111,10 @@ export interface CleaningSourceInfo {
   readonly auto: boolean
   /** Data format detected from the path suffix: csv / jsonl / json / parquet / unknown. */
   readonly format: string
+  /** 0.3.20: true when a manually bound path looks like a cleaned/derived output. */
+  readonly derived: boolean
+  /** 0.3.20: explicit distinction between original inputs and derived outputs. */
+  readonly role: 'raw-input' | 'derived-output' | 'default-demo' | 'pasted-input'
 }
 
 export interface CleaningStatePayload {
@@ -303,11 +308,12 @@ function isWithinDir(candidate: string, parent: string): boolean {
  * (CSV / JSONL / NDJSON / JSON / Parquet). Metadata-only (stat) read; the
  * chosen file is inspected read-only by `readDatasetInfo`, never modified.
  */
-async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: string, stateDir: string): Promise<{ path: string; mtimeMs: number; size: number } | null> {
+async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: string, stateDir: string): Promise<{ pick: { path: string; mtimeMs: number; size: number } | null; skippedDerived: string[] }> {
   const root = resolve(workspaceDir)
   const rootInfo = await stat(root).catch(() => null)
-  if (!rootInfo?.isDirectory()) return null
+  if (!rootInfo?.isDirectory()) return { pick: null, skippedDerived: [] }
   const candidates: Array<{ path: string; mtimeMs: number; size: number }> = []
+  const skippedDerived: string[] = []
   let visitedDirs = 0
   let visitedEntries = 0
   const MAX_DEPTH = 6
@@ -340,13 +346,25 @@ async function discoverLatestWorkspaceData(workspaceDir: string, projectRoot: st
       let info
       try { info = await stat(full) } catch { continue }
       if (!info.isFile() || info.size <= 0) continue
-      candidates.push({ path: resolve(full), mtimeMs: info.mtimeMs, size: Number(info.size) })
+      const resolved = resolve(full)
+      // 0.3.20: never auto-bind pipeline-derived outputs (e.g. cleaned.csv):
+      // auditing an already-cleaned result shows 0 missing / 0 clipped and
+      // hides the raw input's real state. Manual path binding still works and
+      // is labeled as a derived output.
+      if (isDerivedOutputPath(resolved)) {
+        skippedDerived.push(resolved)
+        continue
+      }
+      candidates.push({ path: resolved, mtimeMs: info.mtimeMs, size: Number(info.size) })
     }
   }
   await walk(root, 0)
-  if (candidates.length === 0) return null
+  if (candidates.length === 0) return { pick: null, skippedDerived }
+  // Derived outputs (cleaned.csv etc.) were already excluded above, so the
+  // newest remaining candidate is the newest raw/original table; a sibling
+  // raw.csv therefore wins over the newer cleaned.csv produced from it.
   candidates.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.path.localeCompare(b.path))
-  return candidates[0]
+  return { pick: candidates[0], skippedDerived }
 }
 
 const MAX_HISTORY = 20
@@ -512,7 +530,7 @@ function numericCellKind(value: unknown): 'missing' | 'numeric' | 'text' {
   if (typeof value === 'number') return Number.isFinite(value) ? 'numeric' : 'text'
   if (typeof value === 'string') {
     const trimmed = value.trim()
-    if (trimmed === '') return 'missing'
+    if (isMissingToken(trimmed)) return 'missing'
     return numericLike(trimmed) ? 'numeric' : 'text'
   }
   return 'text'
@@ -590,6 +608,7 @@ export class CleaningManager {
   private sourceOverride: SourceOverride | null = null
   private autoSource: SourceOverride | null = null
   private autoStamp: string | null = null
+  private skippedDerived: string[] = []
   private autoRescanInFlight: Promise<boolean> | null = null
   private baseConfigFound = false
 
@@ -658,7 +677,9 @@ export class CleaningManager {
       this.autoStamp = null
       return had
     }
-    const found = await discoverLatestWorkspaceData(this.workspaceDir, this.projectRoot, this.stateDir)
+    const discovered = await discoverLatestWorkspaceData(this.workspaceDir, this.projectRoot, this.stateDir)
+    this.skippedDerived = discovered.skippedDerived
+    const found = discovered.pick
     if (!found) {
       const had = this.autoSource !== null || this.autoStamp !== null
       this.autoSource = null
@@ -861,7 +882,9 @@ export class CleaningManager {
           let seen = false
           for (const row of rows) {
             const cell = row[index] ?? ''
-            if (cell.trim() === '') continue
+            // Missing placeholders (``'' / N/A / -- / null``) do not disqualify a numeric column:
+            // raw inputs commonly encode missing cells as N/A or -- (cleaned outputs fill them).
+            if (isMissingToken(cell)) continue
             seen = true
             if (!numericLike(cell)) return false
           }
@@ -1098,12 +1121,20 @@ export class CleaningManager {
     const kind: CleaningSourceInfo['kind'] = this.sourceOverride
       ? this.sourceOverride.kind === 'pasted' ? 'pasted' : 'file'
       : autoKind ? 'auto' : 'default'
+    const derived = kind === 'file' ? isDerivedOutputPath(this.dataset.input.path) : false
+    const role: CleaningSourceInfo['role'] = kind === 'pasted'
+      ? 'pasted-input'
+      : kind === 'file'
+        ? (derived ? 'derived-output' : 'raw-input')
+        : kind === 'auto'
+          ? 'raw-input'
+          : 'default-demo'
     const label = kind === 'pasted'
       ? `粘贴 CSV（${this.sourceOverride?.name || this.dataset.input.name}）`
       : kind === 'file'
-        ? `当前数据文件（${this.dataset.input.name}）`
+        ? (derived ? `派生输出（${this.dataset.input.name}）` : `当前原始数据文件（${this.dataset.input.name}）`)
         : kind === 'auto'
-          ? `自动绑定最新产出（${this.dataset.input.name}）`
+          ? `自动绑定最新原始输入（${this.dataset.input.name}）`
           : this.baseConfigFound
             ? `默认数据源（${this.dataset.input.name}）`
             : `内置默认数据源（${this.dataset.input.name}）`
@@ -1117,6 +1148,8 @@ export class CleaningManager {
       bound: Boolean(this.sourceOverride || this.autoSource),
       auto: kind === 'auto',
       format: this.dataset.format === 'unknown' ? detectDataFormat(this.dataset.input.path) : this.dataset.format,
+      derived,
+      role,
     }
   }
 
@@ -1134,10 +1167,16 @@ export class CleaningManager {
       return `已读取 ${fmt} 数据 ${this.dataset.input.name}（${this.dataset.rowCount} 行，列：${cols}），但未识别到可用数值列。请确认目标列包含数值，或绑定包含数值列的 CSV / JSONL / Parquet 文件。`
     }
     if (this.sourceOverride) {
-      return `已绑定${this.sourceOverride.kind === 'pasted' ? '粘贴 CSV' : `当前${fmt}数据文件`}：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
+      if (this.sourceOverride.kind === 'file' && isDerivedOutputPath(this.dataset.input.path)) {
+        return `已手动绑定派生输出（已清洗文件）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）。该文件看起来是已清洗结果，缺失/截断可能全为 0；建议改绑原始输入文件，或点击“恢复自动/默认源”自动绑定最新原始输入。原始文件只读未改动。`
+      }
+      return `已绑定${this.sourceOverride.kind === 'pasted' ? '粘贴 CSV' : `当前${fmt}原始数据文件`}：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
     }
     if (this.autoSource) {
-      return `已自动绑定当前工作区/会话最新产出的${fmt}数据：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。可在下方绑定路径或粘贴 CSV 覆盖。`
+      return `已自动绑定当前工作区/会话最新产出的原始输入（${fmt}）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；已自动跳过 cleaned 等已清洗派生输出，只读审计已识别列，未执行清洗；原始文件只读未改动。可在下方绑定路径或粘贴 CSV 覆盖。`
+    }
+    if (this.skippedDerived.length > 0) {
+      return `当前工作区只发现已清洗派生输出（${this.skippedDerived.map((item) => basename(item)).slice(0, 3).join('、')}），已跳过并回退默认数据源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。如需清洗后的原始输入，请产出原始数据文件或手动绑定原始输入路径。`
     }
     return `默认数据源与对话调用同源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。`
   }
@@ -1268,16 +1307,190 @@ export class CleaningManager {
     }
   }
 
+  /** 0.3.20: true only when the last confirmed run belongs to the active input file. */
+  private lastRunMatchesDataset(): boolean {
+    if (!this.lastRun || !this.dataset.input.exists) return false
+    const runPath = this.lastRun.input?.path ? resolve(this.lastRun.input.path) : ''
+    const activePath = resolve(this.dataset.input.path)
+    const same = process.platform === 'win32' ? runPath.toLowerCase() === activePath.toLowerCase() : runPath === activePath
+    if (!same) return false
+    const activeSha = this.dataset.input.sha256
+    return !activeSha || !this.lastRun.input.sha256Before || activeSha === this.lastRun.input.sha256Before
+  }
+
   getLastRunLive(): JsonObject | null {
+    if (!this.lastRunMatchesDataset()) return null
     return this.lastRunLive
   }
 
   /** Re-read the last confirmed run artifacts from disk (read-only; never runs Python). */
   async refreshConfirmedLive(): Promise<JsonObject | null> {
-    if (!this.lastRun) return null
+    if (!this.lastRun || !this.lastRunMatchesDataset()) return null
     const live = await this.loadLiveForRun(this.lastRun)
     if (live) this.lastRunLive = live
     return live ?? this.lastRunLive
+  }
+
+  async currentBaseline(): Promise<BaselineCompatibility> {
+    return readBaselineCompatibility({
+      contractPath: this.resolveContractPath(),
+      projectRoot: this.projectRoot,
+      inputPath: this.dataset.input.path,
+      inputName: this.dataset.input.name,
+      inputRows: this.dataset.rowCount,
+    })
+  }
+
+  /**
+   * 0.3.20: full read-only audit view (live + row series + provenance) for the
+   * currently bound non-default input, so charts/details never keep stale demo
+   * rows after a data-source switch. Returns null for the built-in default demo
+   * (which keeps using the embedded build-time snapshot).
+   */
+  async getSourceReadonlyView(): Promise<SourceReadonlyView | null> {
+    if (!this.sourceOverride && !this.autoSource) return null
+    const baseline = await this.currentBaseline()
+    const primaryColumn = this.draft.valueColumns.find((col) => this.dataset.columns.includes(col))
+      ?? this.dataset.availableColumns[0] ?? this.dataset.numericColumns[0] ?? this.dataset.columns[0] ?? ''
+    const costColumn = this.draft.costColumn && this.dataset.columns.includes(this.draft.costColumn)
+      ? this.draft.costColumn
+      : (this.dataset.columns.includes('cost_ms') ? 'cost_ms' : '')
+    return buildSourceReadonlyView({
+      dataset: {
+        format: this.dataset.format,
+        columns: this.dataset.columns,
+        numericColumns: this.dataset.numericColumns,
+        idColumns: this.dataset.idColumns,
+        rowCount: this.dataset.rowCount,
+        input: this.dataset.input,
+      },
+      primaryColumn,
+      costColumn,
+      projectRoot: this.projectRoot,
+      baseline,
+      nowIso: this.now().toISOString(),
+    })
+  }
+
+  /** Patch post-clean audit produced without a matching baseline so an unrelated demo baseline never yields a false FAIL. */
+  private patchCrossDatasetAudit(input: {
+    audit: JsonObject
+    baseline: BaselineCompatibility
+    validation: JsonObject | null
+    summary: JsonObject | null
+    manifest: JsonObject | null
+    columnsFallback?: readonly string[]
+  }): JsonObject {
+    const { audit, baseline, validation, summary, manifest } = input
+    if (baseline.applicable) return audit
+    const gatesRaw = auditGates(validation)
+    const driftStatus = baseline.status === 'missing' ? 'NO_BASELINE' : 'CROSS_DATASET'
+    const qualityFail = gatesRaw.schema === 'FAIL' || gatesRaw.quality === 'FAIL'
+    const qualityUnknown = gatesRaw.schema === 'UNKNOWN' || gatesRaw.quality === 'UNKNOWN'
+    const overall = qualityFail ? 'FAIL' : qualityUnknown ? 'UNKNOWN' : driftStatus
+    const gates: Record<string, string> = {
+      schema: gatesRaw.schema,
+      quality: gatesRaw.quality,
+      drift: driftStatus,
+      overall,
+    }
+    const cleaning = (audit.cleaning && typeof audit.cleaning === 'object' ? audit.cleaning : {}) as JsonObject
+    const fill = (cleaning.fill && typeof cleaning.fill === 'object' ? cleaning.fill : {}) as JsonObject
+    const clip = (cleaning.clip && typeof cleaning.clip === 'object' ? cleaning.clip : {}) as JsonObject
+    const validationRec = validation ?? {}
+    const qualityDetails = validationRec.quality && typeof validationRec.quality === 'object'
+      ? ((validationRec.quality as JsonObject).details as JsonObject | undefined) ?? {}
+      : {}
+    const missingRatio = (qualityDetails.missing_ratio && typeof qualityDetails.missing_ratio === 'object' ? qualityDetails.missing_ratio : {}) as JsonObject
+    const manifestConfig = manifest && typeof manifest.config === 'object' && manifest.config !== null ? manifest.config as JsonObject : {}
+    const schemaSpec = manifestConfig.schema && typeof manifestConfig.schema === 'object' ? manifestConfig.schema as JsonObject : {}
+    const numericSet = new Set<string>(Array.isArray(schemaSpec.numeric) ? schemaSpec.numeric.map(String) : [])
+    // 0.3.20: manifest config records value_columns / cost_column; the active dataset's
+    // read-only numeric detection also knows numeric columns (incl. step/value/cost_ms).
+    for (const key of ['value_columns', 'cost_column']) {
+      const rawCols = manifestConfig[key]
+      if (Array.isArray(rawCols)) rawCols.forEach((col) => { if (typeof col === 'string') numericSet.add(col) })
+      else if (typeof rawCols === 'string' && rawCols) numericSet.add(rawCols)
+    }
+    for (const name of this.dataset.numericColumns) numericSet.add(name)
+    const metrics = summary && summary.metrics && typeof summary.metrics === 'object' ? summary.metrics as JsonObject : {}
+    for (const name of Object.keys(metrics)) numericSet.add(name)
+    const names: string[] = []
+    const addName = (name: unknown): void => {
+      const text = typeof name === 'string' ? name : ''
+      if (text && !names.includes(text)) names.push(text)
+    }
+    if (Array.isArray(validationRec.columns)) validationRec.columns.forEach(addName)
+    if (Array.isArray(schemaSpec.required)) schemaSpec.required.forEach(addName)
+    if (input.columnsFallback) input.columnsFallback.forEach(addName)
+    if (Array.isArray(audit.columns)) {
+      for (const col of audit.columns as unknown[]) {
+        if (col && typeof col === 'object') addName((col as JsonObject).name)
+      }
+    }
+    for (const name of Object.keys(fill)) addName(name)
+    for (const name of Object.keys(clip)) addName(name)
+    const rows = toFiniteInt(audit.rows) || toFiniteInt(summary?.samples)
+    const rowsIn = toFiniteInt(cleaning.rowsIn) || rows
+    let filledTotal = 0
+    for (const value of Object.values(fill)) filledTotal += toFiniteInt(value)
+    const cellTotal = Math.max(1, rowsIn * Math.max(1, names.length))
+    const columns = names.map((name) => {
+      const clipRec = clip[name] && typeof clip[name] === 'object' ? clip[name] as JsonObject : {}
+      const rawFilled = toFiniteInt(fill[name])
+      const ratio = missingRatio[name] !== undefined && missingRatio[name] !== null
+        ? missingRatio[name]
+        : (name in fill && rowsIn > 0 ? Math.round((rawFilled / rowsIn) * 1e6) / 1e6 : null)
+      return {
+        name,
+        type: numericSet.has(name) ? 'numeric' : 'categorical',
+        count: rows,
+        missingRatio: ratio,
+        filled: rawFilled,
+        clipped: toFiniteInt(clipRec.clipped),
+        psi: null,
+        ks: null,
+        js: null,
+        status: driftStatus,
+        reasons: [baseline.message],
+      }
+    })
+    const drift = {
+      checked: 0,
+      passed: 0,
+      warned: 0,
+      failed: 0,
+      maxPsi: null,
+      baselineApplicable: false,
+      baselineStatus: baseline.status,
+      baselineSource: baseline.source,
+      baselineRows: baseline.rows,
+      needsRebuild: true,
+      message: baseline.message,
+    }
+    const oldContract = audit.contract && typeof audit.contract === 'object' ? audit.contract as JsonObject : {}
+    return {
+      ...audit,
+      cleaning: {
+        ...cleaning,
+        missingCells: filledTotal,
+        missingRate: Math.round((filledTotal / cellTotal) * 1e6) / 1e6,
+      },
+      gates,
+      columns,
+      drift,
+      baseline,
+      contract: {
+        ...oldContract,
+        sha256: null,
+        baselineSource: baseline.source,
+        baselineApplicable: false,
+        baselineStatus: baseline.status,
+        needsRebuild: true,
+        message: baseline.message,
+      },
+      sourceNote: baseline.message,
+    }
   }
 
   private ensureDatasetReady(): void {
@@ -1370,13 +1583,28 @@ export class CleaningManager {
     if (!summary && !manifest) return null
     const contractPath = this.resolveContractPath()
     const contractSha = contractPath ? await sha256File(contractPath) : null
-    const audit = buildAuditFromArtifacts({
+    const baseline = await readBaselineCompatibility({
+      contractPath,
+      projectRoot: this.projectRoot,
+      inputPath: run.input.path,
+      inputName: run.input.name,
+      inputRows: toFiniteInt(summary?.samples) || this.dataset.rowCount,
+    })
+    let audit = buildAuditFromArtifacts({
       summary,
       manifest,
       validation,
-      contractSha256: contractSha ? `sha256:${contractSha}` : null,
+      contractSha256: baseline.applicable && contractSha ? `sha256:${contractSha}` : null,
     }) as JsonObject
     if (audit.available !== true || audit.readonly !== true) return null
+    audit = this.patchCrossDatasetAudit({
+      audit,
+      baseline,
+      validation,
+      summary,
+      manifest,
+      columnsFallback: this.dataset.columns,
+    })
     return {
       ...audit,
       checkedAt: run.createdAt,
@@ -1558,13 +1786,24 @@ export class CleaningManager {
 
       let validationExitCode: number | null = null
       const contractPath = this.resolveContractPath()
+      // 0.3.20: only compare against the demo baseline when the active input is
+      // the same dataset as the contract; otherwise validate runs without
+      // `--baseline` and gates are marked cross-dataset / needs baseline rebuild
+      // instead of falsely failing against the old 30-row demo baseline.
+      const baseline = await readBaselineCompatibility({
+        contractPath,
+        projectRoot: this.projectRoot,
+        inputPath,
+        inputName,
+        inputRows: this.dataset.rowCount,
+      })
       const validationArgs = [
         '-m', 'scidata_pipeline', 'validate',
         '--config', configPath,
         '--json',
         '--report', validationPath,
       ]
-      if (contractPath) validationArgs.push('--baseline', contractPath)
+      if (baseline.applicable && contractPath) validationArgs.push('--baseline', contractPath)
       try {
         const validationResult = await this.runPythonImpl({
           python,
@@ -1589,15 +1828,23 @@ export class CleaningManager {
       if (!summary && !manifest) throw new CleaningError(500, 'ARTIFACTS_MISSING', 'Python 清洗未生成 summary / manifest 产物')
       const validation = existsSync(validationPath) ? await readJsonRecord(validationPath) : null
       const contractSha = contractPath ? await sha256File(contractPath) : null
-      const audit = buildAuditFromArtifacts({
+      let audit = buildAuditFromArtifacts({
         summary,
         manifest,
         validation,
-        contractSha256: contractSha ? `sha256:${contractSha}` : null,
+        contractSha256: baseline.applicable && contractSha ? `sha256:${contractSha}` : null,
       }) as JsonObject
       if (audit.available !== true || audit.readonly !== true) {
         throw new CleaningError(500, 'AUDIT_INVALID', '派生清洗结果的只读审计快照无效')
       }
+      audit = this.patchCrossDatasetAudit({
+        audit,
+        baseline,
+        validation,
+        summary,
+        manifest,
+        columnsFallback: this.dataset.columns,
+      })
       const cleaning = (audit.cleaning && typeof audit.cleaning === 'object' ? audit.cleaning : {}) as JsonObject
       const gates = (audit.gates && typeof audit.gates === 'object' ? audit.gates : {}) as Record<string, string>
       const summaryRec = (audit.summary && typeof audit.summary === 'object' ? audit.summary : {}) as JsonObject
@@ -1671,6 +1918,7 @@ export class CleaningManager {
         note: '仅在面板点击「确认并清洗」后由 Python Core 1.0.4 生成派生结果；原始输入/配置只读且哈希前后一致。',
         ...record,
         source: this.currentSourceInfo(),
+        baseline,
         configBeforeSha256: configBeforeSha,
         live,
       }

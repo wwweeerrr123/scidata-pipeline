@@ -179,6 +179,11 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
 
   let baseData: JsonRecord = embedded
   let currentLive: JsonRecord | null = null
+  // 0.3.20: active non-default source override for the whole dashboard
+  // (live audit + raw row series + provenance), keeping every chart/detail
+  // consistent with the bound dataset instead of the build-time 30-row demo.
+  let activeDataset: { key: string; series: JsonRecord | null; audit: JsonRecord } | null = null
+  let activeDatasetKey = ''
 
   if (options.seedFile) {
     const seed = await readJsonFile(options.seedFile)
@@ -198,6 +203,52 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     liveRefreshError = null
   }
 
+  function runIdOf(live: JsonRecord | null): string {
+    if (!live || typeof live.cleaningRun !== 'object' || live.cleaningRun === null) return ''
+    return String((live.cleaningRun as JsonRecord).id ?? '')
+  }
+
+  /**
+   * 0.3.20: keep `currentLive`, `activeDataset.series` and `activeDataset.audit`
+   * in lockstep with the active data source. Called on init, source binding,
+   * workspace change, auto-rescan and after an explicit confirm. Returns true
+   * when the active dataset key changed (so the caller can bump + broadcast).
+   */
+  async function syncActiveDatasetSnapshot(force = false): Promise<boolean> {
+    const st = cleaning.getState()
+    if (st.source.kind === 'default') {
+      const run = cleaning.getLastRunLive()
+      const nextKey = `default|${st.input.path}|${st.input.sha256 ?? ''}|${runIdOf(run)}`
+      const leavingNonDefault = activeDataset !== null || activeDatasetKey.startsWith('source|')
+      if (!leavingNonDefault && !run) {
+        // Default demo source: keep the embedded / host-seeded snapshot untouched
+        // (0.3.19 behavior); workspace rebinds must not overwrite it.
+        const changed = activeDatasetKey !== nextKey
+        activeDataset = null
+        activeDatasetKey = nextKey
+        return changed
+      }
+      if (!force && nextKey === activeDatasetKey) return false
+      activeDataset = null
+      activeDatasetKey = nextKey
+      currentLive = run ?? null
+      source = run ? 'refresh' : 'embedded'
+      liveRefreshError = null
+      return true
+    }
+    const view = await cleaning.getSourceReadonlyView()
+    if (!view) return false
+    const run = cleaning.getLastRunLive()
+    const nextKey = `source|${view.key}|${runIdOf(run)}`
+    if (!force && nextKey === activeDatasetKey) return false
+    activeDataset = { key: nextKey, series: view.series, audit: view.audit }
+    activeDatasetKey = nextKey
+    currentLive = run ?? view.live
+    source = 'refresh'
+    liveRefreshError = null
+    return true
+  }
+
   function buildSnapshot(): FloatingSnapshot {
     const live = currentLive ?? ((baseData.live && typeof baseData.live === 'object' ? baseData.live : {}) as JsonRecord)
     const meta = {
@@ -208,8 +259,26 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       liveCheckedAt: (live as JsonRecord).checkedAt as string | undefined ?? (live as JsonRecord).generatedAt as string | undefined ?? null,
       liveRefreshError,
     }
-    const snapshot = mergeFloatingSnapshot(baseData, live, meta)
+    let snapshot = mergeFloatingSnapshot(baseData, live, meta)
+    if (activeDataset) {
+      const files = Array.isArray(activeDataset.audit.files) ? activeDataset.audit.files as JsonRecord[] : []
+      const provenance = files.length > 0
+        ? files.map((file) => `${String(file.path ?? '')}（只读输入 ${String(file.sha256 ?? '').slice(0, 16)}）`).join(' · ')
+        : `${String((live.input as JsonRecord | undefined)?.name ?? '当前数据源')} · 当前绑定数据源只读溯源`
+      snapshot = {
+        ...snapshot,
+        series: activeDataset.series as unknown as JsonRecord,
+        audit: activeDataset.audit,
+        provenance: `${provenance} · 不引用构建期 demo 产物`,
+      }
+    }
     return { ...snapshot, floating: { ...snapshot.floating, servedAt: now().toISOString() } }
+  }
+
+  // 0.3.20: if a non-default workspace/session source is auto-bound at startup,
+  // the very first /api/snapshot already reflects that dataset (never stale demo).
+  if (cleaning.getState().source.kind !== 'default') {
+    await syncActiveDatasetSnapshot(true)
   }
 
   let cached: FloatingSnapshot = buildSnapshot()
@@ -379,6 +448,23 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   heartbeat.unref?.()
 
   async function refresh(): Promise<{ ok: boolean; revision: number; liveCheckedAt: string | null; error?: string }> {
+    // 0.3.20: for a non-default workspace/session file, never fall back to the
+    // demo audit artifacts on disk; rebuild the read-only source view (or the
+    // confirmed run that matches the active input) and refresh the whole snapshot.
+    if (cleaning.getState().source.kind !== 'default') {
+      const confirmed = await cleaning.refreshConfirmedLive()
+      if (confirmed) {
+        currentLive = { ...confirmed, checkedAt: now().toISOString() }
+        source = 'refresh'
+        liveRefreshError = null
+        await syncActiveDatasetSnapshot(false)
+      } else {
+        await syncActiveDatasetSnapshot(true)
+      }
+      bump()
+      broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+      return { ok: true, revision, liveCheckedAt: cached.floating.liveCheckedAt }
+    }
     // If the user already confirmed a panel cleaning run, manual refresh
     // re-reads that run's derived artifacts instead of reverting to baseline.
     const confirmed = await cleaning.refreshConfirmedLive()
@@ -427,6 +513,8 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     const { floating: _floating, ...rest } = snapshot
     baseData = rest
     currentLive = snapshot.live as JsonRecord
+    activeDataset = null
+    activeDatasetKey = ''
     source = 'host'
     liveRefreshError = null
     bump()
@@ -549,6 +637,9 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         // a newer workspace/session output without ever running cleaning.
         if (await cleaning.rescanAutoSource()) {
           const state = cleaning.getState()
+          await syncActiveDatasetSnapshot(true)
+          bump()
+          broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
           announceCleaning('source-auto', { sourceKind: state.source.kind, path: state.input.path })
         }
         sendJson(res, 200, cleaning.getState())
@@ -591,6 +682,11 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           { kind: body.kind, path: body.path, csvText: body.csvText, name: body.name },
           typeof body.clientId === 'string' ? body.clientId : null,
         )
+        const changed = await syncActiveDatasetSnapshot(true)
+        if (changed) {
+          bump()
+          broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+        }
         announceCleaning('source-bound', { sourceKind: state.source.kind })
         sendJson(res, 200, state)
         return
@@ -602,6 +698,11 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           typeof body.workspaceDir === 'string' ? body.workspaceDir : null,
           typeof body.projectRoot === 'string' ? body.projectRoot : null,
         )
+        const changed = await syncActiveDatasetSnapshot(true)
+        if (changed) {
+          bump()
+          broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+        }
         if (state.projectRoot !== options.projectRoot || state.workspaceDir !== (options.workspaceDir ?? null)) {
           announceCleaning('workspace-updated')
         } else if (state.input.path !== before.input.path || state.source.kind !== before.source.kind) {
@@ -617,7 +718,9 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           clientId: typeof body.clientId === 'string' ? body.clientId : null,
           presetId: typeof body.presetId === 'string' ? body.presetId : null,
         })
-        currentLive = result.live
+        currentLive = result.live as unknown as JsonRecord
+        activeDatasetKey = ''
+        await syncActiveDatasetSnapshot(false)
         source = 'refresh'
         liveRefreshError = null
         bump()

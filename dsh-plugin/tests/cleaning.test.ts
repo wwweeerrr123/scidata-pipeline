@@ -15,6 +15,7 @@ import {
 } from '../src/cleaning/rules.ts'
 import { CleaningError, CleaningManager, type PythonRunnerImpl } from '../src/floating/cleaning.ts'
 import { createFloatingServer, type FloatingServerHandle } from '../src/floating/server.ts'
+import { buildItems, cellComposition, columnTreemap, liveKpis, sampleSeries } from '../src/floating/app.ts'
 
 const HERE = process.cwd()
 const PROJECT_ROOT = resolve(HERE, '..')
@@ -991,12 +992,14 @@ describe('0.3.19 — auto-bind newest real workspace output even inside the nest
     await manager.init()
     const initial = manager.getState()
     expect(initial.projectRoot).toBe(repo)
-    expect(initial.source).toMatchObject({ kind: 'auto', bound: true, auto: true, format: 'csv' })
-    expect(initial.input.path).toBe(cleaned)
-    expect(initial.input.name).toBe('cleaned.csv')
+    // 0.3.20: the newer cleaned.csv is a derived output and must be skipped; the raw sibling wins.
+    expect(initial.source).toMatchObject({ kind: 'auto', bound: true, auto: true, format: 'csv', derived: false, role: 'raw-input' })
+    expect(initial.input.path).toBe(raw)
+    expect(initial.input.name).toBe('raw.csv')
     expect(initial.rowCount).toBe(2)
     expect(initial.availableColumns).toEqual(['value', 'cost_ms'])
     expect(initial.sourceHint).toContain('自动绑定当前工作区/会话最新产出')
+    expect(initial.sourceHint).toContain('已自动跳过 cleaned 等已清洗派生输出')
     expect(mock.calls).toHaveLength(0)
 
     // A newer output inside the nested repo checkout is picked up by rescan (no Python).
@@ -1030,9 +1033,11 @@ describe('0.3.19 — auto-bind newest real workspace output even inside the nest
     expect(updated.draft.valueColumns).toEqual(['score'])
     expect(updated.draft.costColumn).toBe('latency_ms')
 
-    // Manual override wins over auto discovery and is not changed by rescans.
+    // Manual override wins over auto discovery and is not changed by rescans;
+    // a manually bound cleaned.csv is honestly labeled as a derived output.
     const bound = await manager.bindSource({ kind: 'path', path: 'scidata-pipeline/out/sim-cleanup-20261227/cleaned.csv' })
-    expect(bound.source).toMatchObject({ kind: 'file', bound: true, auto: false })
+    expect(bound.source).toMatchObject({ kind: 'file', bound: true, auto: false, derived: true, role: 'derived-output' })
+    expect(bound.sourceHint).toContain('派生输出（已清洗文件）')
     const manualNewer = join(root, 'manual-newer.csv')
     await writeFile(manualNewer, 'value,cost_ms\n1,2\n', 'utf8')
     const future2 = new Date(Date.now() + 30_000)
@@ -1049,8 +1054,14 @@ describe('0.3.19 — auto-bind newest real workspace output even inside the nest
     expect(confirmed.run.input.path).toBe(manualNewer)
     expect(confirmed.run.input.unchanged).toBe(true)
     expect(mock.calls.filter((call) => call.args[2] === 'clean')).toHaveLength(1)
+    // 0.3.20: a non-demo dataset is never compared against the demo baseline.
+    const validateCall = mock.calls.find((call) => call.args[2] === 'validate')!
+    expect(validateCall.args).not.toContain('--baseline')
+    expect(confirmed.live.gates).toMatchObject({ drift: 'CROSS_DATASET', overall: 'CROSS_DATASET' })
+    expect(confirmed.live.drift).toMatchObject({ baselineApplicable: false, needsRebuild: true, failed: 0 })
     const trace = JSON.parse(await readFile(confirmed.run.artifacts.trace, 'utf8')) as Record<string, any>
     expect(trace.source.kind).toBe('auto')
+    expect(trace.baseline.status).toBe('cross-dataset')
     expect(trace.input.path).toBe(manualNewer)
     expect(trace.input.unchanged).toBe(true)
     expect(await readFile(manualNewer, 'utf8')).toBe(beforeBytes)
@@ -1175,6 +1186,238 @@ describe('0.3.19 — auto-bind newest real workspace output even inside the nest
       expect(afterRefresh.input.path).toBe(third)
       // Mock python only inspected parquet metadata via `-c`; no clean/validate ran.
       expect(mock.calls.every((call) => call.args[0] === '-c')).toBe(true)
+    } finally {
+      await server.close()
+    }
+  })
+})
+
+
+describe('0.3.20 — raw-vs-derived source audit, whole-snapshot sync & cross-dataset gates', () => {
+  async function makeNestedRepo(): Promise<{ root: string; profile: string; repo: string }> {
+    const root = await tempDir('scidata-ws-0320-')
+    const repo = join(root, 'scidata-pipeline')
+    await mkdir(join(repo, 'configs'), { recursive: true })
+    await mkdir(join(repo, 'examples'), { recursive: true })
+    const profile = join(root, 'profile')
+    await mkdir(profile, { recursive: true })
+    await copyFile(join(PROJECT_ROOT, 'configs', 'demo.yaml'), join(repo, 'configs', 'demo.yaml'))
+    await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(repo, 'examples', 'sample_raw.csv'))
+    return { root, profile, repo }
+  }
+
+  it('skips cleaned/derived outputs for auto-binding, exposes a read-only raw source view, and labels manual derived bindings', async () => {
+    const { root, profile, repo } = await makeNestedRepo()
+    const stateDir = await tempDir('scidata-clean-0320-')
+    const outDir = join(repo, 'out', 'sim-cleanup-20261227')
+    await mkdir(outDir, { recursive: true })
+    const raw = join(outDir, 'raw.csv')
+    const cleaned = join(outDir, 'cleaned.csv')
+    await writeFile(raw, 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\nS3,3,20,N/A\nS4,4,21,130\nS5,5,9999,130\n', 'utf8')
+    await writeFile(cleaned, 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,10,120\nS3,3,20,120\nS4,4,20,130\n', 'utf8')
+    const derivedRunFile = join(repo, 'out', 'cleaning-runs', 'r1', 'result.csv')
+    await mkdir(dirname(derivedRunFile), { recursive: true })
+    await writeFile(derivedRunFile, 'value,cost_ms\n1,2\n', 'utf8')
+    const past = new Date(Date.now() - 30_000)
+    const newer = new Date(Date.now() + 30_000)
+    await utimes(raw, past, past)
+    await utimes(cleaned, newer, newer)
+    await utimes(derivedRunFile, newer, newer)
+
+    const mock = makeMockRunner()
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.20',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    await manager.init()
+    const initial = manager.getState()
+    expect(initial.source).toMatchObject({ kind: 'auto', auto: true, role: 'raw-input', derived: false })
+    expect(initial.input.path).toBe(raw)
+    expect(initial.rowCount).toBe(5)
+    expect(initial.sourceHint).toContain('已自动跳过 cleaned 等已清洗派生输出')
+    expect(mock.calls).toHaveLength(0)
+
+    // Read-only raw audit snapshot carries real missing cells / outlier candidates, not zeros from cleaned.csv.
+    const view = await manager.getSourceReadonlyView()
+    expect(view).not.toBeNull()
+    expect(view!.live.auditMode).toBe('source-readonly')
+    expect(view!.live.rows).toBe(5)
+    expect(view!.live.cleaning).toMatchObject({ rowsIn: 5, rowsOut: 5, missingCells: 2, filled: 0, clipped: 0, outlierCandidates: 1, pending: true })
+    expect(view!.live.gates).toMatchObject({ overall: 'PENDING', drift: 'CROSS_DATASET' })
+    expect(view!.live.drift).toMatchObject({ baselineApplicable: false, needsRebuild: true, failed: 0 })
+    expect((view!.live.columns as unknown[]).length).toBe(4)
+    expect(view!.series).not.toBeNull()
+    expect(view!.series!.rows as unknown[]).toHaveLength(5)
+    expect(String(view!.series!.source)).toContain('raw.csv')
+    expect(String(view!.series!.source)).not.toContain('sample_raw')
+    expect(view!.series!.primaryColumn).toBe('value')
+    expect(view!.series!.costColumn).toBe('cost_ms')
+    expect(Number(view!.series!.missingIndex)).toBeGreaterThanOrEqual(0)
+    expect(Number(view!.series!.outlierIndex)).toBe(4)
+    const auditFiles = view!.audit.files as Array<Record<string, unknown>>
+    expect(auditFiles).toHaveLength(1)
+    expect(auditFiles[0].path).toBe(raw)
+    expect(JSON.stringify(view!.audit)).not.toContain('sample_raw.csv')
+
+    // Manual binding of cleaned.csv still works but is explicitly flagged as a derived output.
+    const manual = await manager.bindSource({ kind: 'path', path: 'scidata-pipeline/out/sim-cleanup-20261227/cleaned.csv' })
+    expect(manual.source).toMatchObject({ kind: 'file', bound: true, derived: true, role: 'derived-output' })
+    expect(manual.sourceHint).toContain('派生输出（已清洗文件）')
+    expect(manual.sourceHint).toContain('建议改绑原始输入文件')
+
+    // Confirm on raw runs validate without the unrelated demo baseline, marks cross-dataset, and never FAILs.
+    await manager.bindSource({ kind: 'default' })
+    const confirmed = await manager.confirm({ rules: manager.getState().draft })
+    const validateCall = mock.calls.find((call) => call.args[2] === 'validate')!
+    expect(validateCall.args).not.toContain('--baseline')
+    expect(confirmed.live.gates).toMatchObject({ schema: 'OK', quality: 'OK', drift: 'CROSS_DATASET', overall: 'CROSS_DATASET' })
+    expect(confirmed.live.drift).toMatchObject({ checked: 0, passed: 0, failed: 0, baselineApplicable: false, needsRebuild: true })
+    expect((confirmed.live.columns as unknown[]).length).toBeGreaterThan(0)
+    expect(manager.getLastRunLive()).not.toBeNull()
+    // A new dataset must not inherit the old run's live audit.
+    const next = join(repo, 'out', 'next', 'fresh.csv')
+    await mkdir(dirname(next), { recursive: true })
+    await writeFile(next, 'sim_id,step,value,cost_ms\nS1,1,1,10\nS2,2,2,20\n', 'utf8')
+    const future = new Date(Date.now() + 60_000)
+    await utimes(next, future, future)
+    expect(await manager.rescanAutoSource()).toBe(true)
+    expect(manager.getLastRunLive()).toBeNull()
+  })
+
+  it('falls back to same-source demo with an actionable hint when the workspace only has cleaned/derived outputs', async () => {
+    const { root, profile, repo } = await makeNestedRepo()
+    const stateDir = await tempDir('scidata-clean-0320-derived-only-')
+    const outDir = join(repo, 'out', 'only-cleaned')
+    await mkdir(outDir, { recursive: true })
+    await writeFile(join(outDir, 'cleaned.csv'), 'sim_id,step,value,cost_ms\nS1,1,10,100\n', 'utf8')
+    const mock = makeMockRunner()
+    const manager = new CleaningManager({
+      stateDir,
+      projectRoot: profile,
+      workspaceDir: root,
+      auditDir: QUALITY_DIR,
+      pluginVersion: '0.3.20',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    await manager.init()
+    const st = manager.getState()
+    expect(st.source.kind).toBe('default')
+    expect(st.input.path).toBe(join(repo, 'examples', 'sample_raw.csv'))
+    expect(st.sourceHint).toContain('只发现已清洗派生输出')
+    expect(st.sourceHint).toContain('已跳过')
+    expect(mock.calls).toHaveLength(0)
+  })
+
+  it('refreshes live, series, audit and all cards consistently when the auto-bound source switches', async () => {
+    const { root, profile, repo } = await makeNestedRepo()
+    const stateDir = await tempDir('scidata-clean-0320-server-')
+    const outDir = join(repo, 'out', 'sim-cleanup-20261227')
+    await mkdir(outDir, { recursive: true })
+    const raw = join(outDir, 'raw.csv')
+    await writeFile(raw, 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\nS3,3,20,N/A\nS4,4,21,130\nS5,5,9999,130\n', 'utf8')
+    // cleaned.csv is newer but derived — it must be ignored at server startup too.
+    const cleaned = join(outDir, 'cleaned.csv')
+    await writeFile(cleaned, 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,10,120\nS3,3,20,120\nS4,4,20,130\n', 'utf8')
+    const past = new Date(Date.now() - 30_000)
+    const newer = new Date(Date.now() + 30_000)
+    await utimes(raw, past, past)
+    await utimes(cleaned, newer, newer)
+    const mock = makeMockRunner()
+    const runner: PythonRunnerImpl = async (command) => {
+      if (command.args[0] === '-c') return mock.runner(command)
+      return mock.runner(command)
+    }
+    const server = await createFloatingServer({
+      stateDir,
+      auditDir: QUALITY_DIR,
+      projectRoot: profile,
+      workspaceDir: root,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.20',
+      pythonPath: 'mock-python',
+      runPython: runner,
+    })
+    try {
+      const snap = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(snap.live.rows).toBe(5)
+      expect(snap.live.input.path).toBe(raw)
+      expect(snap.live.cleaning).toMatchObject({ rowsIn: 5, missingCells: 2, filled: 0, outlierCandidates: 1, pending: true })
+      expect(snap.live.gates).toMatchObject({ overall: 'PENDING', drift: 'CROSS_DATASET' })
+      const series = sampleSeries(snap as never)
+      expect(series).not.toBeNull()
+      expect(series!.rows.length).toBe(5)
+      expect(series!.source).toContain('raw.csv')
+      expect(series!.source).not.toContain('sample_raw')
+      const items = buildItems(snap as never)
+      const cleanAndAudit = items.filter((i) => i.type === 'clean' || i.type === 'audit' || i.type === 'column')
+      const text = JSON.stringify(cleanAndAudit)
+      expect(text).not.toContain('sample_raw')
+      // Cross-dataset gate/drift explanations may name the demo baseline, but never as a FAIL.
+      const gateItems = items.filter((i) => i.type === 'gate' || i.type === 'drift')
+      expect(gateItems.every((i) => i.status === 'info')).toBe(true)
+      expect(JSON.stringify(gateItems)).not.toContain('FAIL\"')
+      expect(items.find((i) => i.id === 'series:value')?.detail[0][1]).toContain('raw.csv')
+      expect(items.find((i) => i.id === 'series:value')?.detail[0][1]).toContain('5 行')
+      expect(items.find((i) => i.id === 'seres:value')).toBeUndefined()
+      expect(items.find((i) => i.id === 'series:cost')?.detail[0][1]).toContain('raw.csv')
+      expect(items.find((i) => i.id === 'audit:summary')?.detail.every(([, v]) => !v.includes('sample_raw'))).toBe(true)
+      expect((snap.audit.files as Array<Record<string, unknown>>).map((f) => f.path)).toEqual([raw])
+      const kpis = liveKpis(snap as never)
+      expect(kpis[0].value).toBe('5')
+      expect(kpis.find((k) => k.id === 'gate:overall')?.tone).toBe('info')
+      expect(kpis.find((k) => k.id === 'drift:summary')?.value).toBe('跨数据集')
+      expect(cellComposition(snap as never)?.missing).toBe(2)
+      expect(columnTreemap(snap as never)?.groups.length).toBe(4)
+
+      // Newer JSONL raw output arrives: the snapshot must switch every layer, not only the cleaner state.
+      const latestDir = join(repo, 'out', 'sim-cleanup-next')
+      await mkdir(latestDir, { recursive: true })
+      const latest = join(latestDir, 'latest.jsonl')
+      await writeFile(latest, [
+        '{"id":"A","step":1,"amount":5,"latency":11}',
+        '{"id":"B","step":2,"amount":null,"latency":12}',
+        '{"id":"C","step":3,"amount":"7","latency":13}',
+        '',
+      ].join('\n'), 'utf8')
+      const future = new Date(Date.now() + 60_000)
+      await utimes(latest, future, future)
+      const state = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      expect(state.input.path).toBe(latest)
+      expect(state.rowCount).toBe(3)
+      const switched = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(switched.live.rows).toBe(3)
+      expect(switched.live.input.path).toBe(latest)
+      expect(switched.live.columns.map((c: Record<string, unknown>) => c.name)).toEqual(['id', 'step', 'amount', 'latency'])
+      expect(switched.live.cleaning).toMatchObject({ rowsIn: 3, missingCells: 1, filled: 0, pending: true })
+      const switchedSeries = sampleSeries(switched as never)
+      expect(switchedSeries!.rows.length).toBe(3)
+      expect(switchedSeries!.columns).toEqual(['id', 'step', 'amount', 'latency'])
+      expect(switchedSeries!.source).toContain('latest.jsonl')
+      expect(switchedSeries!.primaryColumn).toBe('amount')
+      expect(switchedSeries!.costColumn).toBe('latency')
+      expect((switched.audit.files as Array<Record<string, unknown>>).map((f) => f.path)).toEqual([latest])
+      const switchedItems = buildItems(switched as never)
+      const switchedText = JSON.stringify(switchedItems.filter((i) => i.type === 'clean' || i.type === 'audit' || i.type === 'column'))
+      expect(switchedText).not.toContain('raw.csv')
+      expect(switchedText).not.toContain('sample_raw')
+      expect(switchedItems.find((i) => i.id === 'series:value')?.title).toContain('amount')
+      expect(switchedItems.find((i) => i.id === 'series:value')?.detail[0][1]).toContain('latest.jsonl')
+      expect(switchedItems.find((i) => i.id === 'series:value')?.detail[0][1]).toContain('3 行')
+
+      // Manual refresh keeps the non-default source (never reverts to demo audit artifacts).
+      const refreshRes = await fetch(`${server.url}api/refresh`, { method: 'POST' })
+      expect(refreshRes.status).toBe(200)
+      const afterRefresh = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(afterRefresh.live.rows).toBe(3)
+      expect(afterRefresh.live.input.path).toBe(latest)
+      expect(sampleSeries(afterRefresh as never)!.source).toContain('latest.jsonl')
     } finally {
       await server.close()
     }
