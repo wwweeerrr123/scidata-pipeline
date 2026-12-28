@@ -546,6 +546,112 @@ export async function buildSourceReadonlyView(args: {
   }
 }
 
+/**
+ * 0.3.23: explicit empty read-only view for a conversation that has produced
+ * no real CSV / JSONL / Parquet data. It never falls back to the bundled
+ * 30-row demo (`examples/sample_raw.csv`) and never reports a false FAIL.
+ */
+export function buildEmptyReadonlyView(args: {
+  projectRoot: string
+  baseline: BaselineCompatibility
+  nowIso: string
+  message?: string
+}): SourceReadonlyView {
+  const baseline = args.baseline
+  const message = args.message ?? '当前对话暂无产出数据；未使用内置示例/默认 demo 顶替，暂不判定漂移门禁。'
+  const live: JsonRecord = {
+    schema: 'scidata-audit/v1',
+    readonly: true,
+    available: true,
+    empty: true,
+    auditMode: 'empty-conversation',
+    generatedAt: args.nowIso,
+    tool: 'scidata-pipeline',
+    version: PYTHON_CORE_VERSION,
+    rows: 0,
+    cleaning: {
+      rowsIn: 0,
+      rowsOut: 0,
+      rowsDropped: 0,
+      missingCells: 0,
+      missingRate: 0,
+      retainedRatio: 1,
+      filled: 0,
+      clipped: 0,
+      outlierCandidates: 0,
+      fillStrategy: null,
+      outlierMethod: null,
+      pending: true,
+      fill: {},
+      clip: {},
+    },
+    columns: [],
+    columnTypes: {},
+    gates: { schema: 'EMPTY', quality: 'EMPTY', drift: 'EMPTY', overall: 'EMPTY' },
+    drift: {
+      checked: 0,
+      passed: 0,
+      warned: 0,
+      failed: 0,
+      maxPsi: null,
+      baselineApplicable: false,
+      baselineStatus: 'missing',
+      baselineSource: null,
+      baselineRows: null,
+      baselineManaged: false,
+      baselineCreatedAt: null,
+      baselineInputSha256: null,
+      baselineContractSha256: null,
+      needsRebuild: false,
+      message,
+    },
+    baseline: {
+      ...baseline,
+      applicable: false,
+      status: 'missing',
+      path: null,
+      source: null,
+      rows: null,
+      managed: false,
+      message,
+    },
+    fingerprint: null,
+    input: { path: '', name: '', sha256: null, bytes: 0 },
+    contract: {
+      sha256: null,
+      baselineSource: null,
+      baselineApplicable: false,
+      baselineStatus: 'missing',
+      baselineManaged: false,
+      baselineCreatedAt: null,
+      needsRebuild: false,
+      message,
+    },
+    runtime: { python: null, pandas: null, platform: null },
+    git: { commit: null, dirty: null },
+    summary: {
+      samples: 0,
+      primaryMetric: null,
+      mean: null,
+      std: null,
+      metrics: {},
+      groups: { idColumns: [], unique: {} },
+      cost: { count: null, mean: null, p50: null, max: null, total: null },
+    },
+    sourceNote: '当前对话暂无产出数据：未使用内置示例/默认 demo 顶替；只读审计为空，不执行清洗。',
+    emptyReason: message,
+  }
+  const audit: JsonRecord = {
+    checked: 0,
+    total: 0,
+    algorithm: 'sha256',
+    generatedAt: args.nowIso,
+    note: '当前对话暂无数据，未校验任何文件，也未使用构建期 demo 产物。',
+    files: [],
+  }
+  return { key: `empty|${args.projectRoot}`, live, series: null, audit, baseline }
+}
+
 function datasetExistsReadError(dataset: DatasetFormatInfo): boolean {
   return !dataset.input.exists || (dataset.columns.length === 0 && dataset.input.bytes > 0)
 }

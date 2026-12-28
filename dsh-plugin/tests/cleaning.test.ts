@@ -13,7 +13,7 @@ import {
   rulesToConfigFields,
   sameCleaningRules,
 } from '../src/cleaning/rules.ts'
-import { CleaningError, CleaningManager, type PythonRunnerImpl } from '../src/floating/cleaning.ts'
+import { CleaningError, CleaningManager, type CleaningManagerOptions, type PythonRunnerImpl } from '../src/floating/cleaning.ts'
 import { createFloatingServer, type FloatingServerHandle } from '../src/floating/server.ts'
 import { buildItems, cellComposition, columnTreemap, liveKpis, sampleSeries } from '../src/floating/app.ts'
 
@@ -74,6 +74,52 @@ async function tempDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix))
   tempDirs.push(dir)
   return dir
+}
+
+/**
+ * 0.3.23: tests must no longer rely on the removed bundled demo fallback. This
+ * creates an isolated current-conversation workspace holding a real copy of
+ * `examples/sample_raw.csv` (30 rows) as the newest raw input, with a bound
+ * session ledger. No files are ever written into the real project workspace.
+ */
+async function realConversationWorkspace(prefix = 'scidata-ws-', fileName = 'sample_raw.csv'): Promise<{
+  workspaceDir: string
+  stateDir: string
+  sessionId: string
+  sessionCreatedAt: number
+  inputPath: string
+}> {
+  const root = await tempDir(prefix)
+  const workspaceDir = join(root, 'workspace')
+  const stateDir = join(root, 'state')
+  await mkdir(workspaceDir, { recursive: true })
+  const inputPath = join(workspaceDir, fileName)
+  await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), inputPath)
+  const now = Date.now()
+  // copyFile can preserve the source mtime on Windows; stamp it as produced in this session.
+  await utimes(inputPath, new Date(now), new Date(now))
+  const createdAt = now - 60_000
+  return {
+    workspaceDir,
+    stateDir,
+    sessionId: `session-test-${Math.random().toString(36).slice(2, 10)}`,
+    sessionCreatedAt: createdAt,
+    inputPath,
+  }
+}
+
+function conversationManagerOptions(ws: Awaited<ReturnType<typeof realConversationWorkspace>>, extra: Partial<CleaningManagerOptions> = {}): CleaningManagerOptions {
+  return {
+    stateDir: ws.stateDir,
+    projectRoot: PROJECT_ROOT,
+    workspaceDir: ws.workspaceDir,
+    sessionId: ws.sessionId,
+    sessionCreatedAt: ws.sessionCreatedAt,
+    auditDir: QUALITY_DIR,
+    pluginVersion: '0.3.23',
+    pythonPath: 'mock-python',
+    ...extra,
+  }
 }
 
 afterEach(async () => {
@@ -162,16 +208,13 @@ describe('shared cleaning rule model (0.3.15)', () => {
 
 describe('CleaningManager (confirm-gated, read-only source)', () => {
   it('loads defaults/columns/presets without running Python and persists presets across restarts', async () => {
-    const stateDir = await tempDir('scidata-clean-')
+    const ws = await realConversationWorkspace('scidata-clean-')
+    const stateDir = ws.stateDir
     const mock = makeMockRunner()
-    const manager = new CleaningManager({
-      stateDir,
-      projectRoot: PROJECT_ROOT,
-      auditDir: QUALITY_DIR,
+    const manager = new CleaningManager(conversationManagerOptions(ws, {
       pluginVersion: '0.3.15',
-      pythonPath: 'mock-python',
       runPython: mock.runner,
-    })
+    }))
     await manager.init()
     expect(mock.calls).toHaveLength(0)
     const initial = manager.getState()
@@ -184,6 +227,7 @@ describe('CleaningManager (confirm-gated, read-only source)', () => {
     expect(initial.availableColumns).toEqual(['value', 'cost_ms'])
     expect(initial.rowCount).toBe(30)
     expect(initial.input.exists).toBe(true)
+    expect(initial.source.kind).toBe('auto')
     expect(initial.presets.map((p) => p.id)).toEqual(['builtin-default'])
     expect(initial.lastRun).toBeNull()
 
@@ -209,14 +253,10 @@ describe('CleaningManager (confirm-gated, read-only source)', () => {
     expect(updated.draft.madK).toBe(4)
 
     // Reload in a fresh manager: presets/draft restored, Python still never called.
-    const manager2 = new CleaningManager({
-      stateDir,
-      projectRoot: PROJECT_ROOT,
-      auditDir: QUALITY_DIR,
+    const manager2 = new CleaningManager(conversationManagerOptions(ws, {
       pluginVersion: '0.3.15',
-      pythonPath: 'mock-python',
       runPython: mock.runner,
-    })
+    }))
     await manager2.init()
     expect(mock.calls).toHaveLength(0)
     expect(manager2.getState().presets.some((p) => p.name === '我的规则')).toBe(true)
@@ -233,20 +273,17 @@ describe('CleaningManager (confirm-gated, read-only source)', () => {
   })
 
   it('confirm runs Python Core 1.0.4 on derived output only, keeps original input/config unchanged, writes trace and restores read-only', async () => {
-    const stateDir = await tempDir('scidata-clean-confirm-')
-    const inputPath = join(PROJECT_ROOT, 'examples', 'sample_raw.csv')
+    const ws = await realConversationWorkspace('scidata-clean-confirm-')
+    const stateDir = ws.stateDir
+    const inputPath = ws.inputPath
     const configPath = join(PROJECT_ROOT, 'configs', 'demo.yaml')
     const inputBefore = readFileSync(inputPath)
     const configBefore = readFileSync(configPath)
     const mock = makeMockRunner()
-    const manager = new CleaningManager({
-      stateDir,
-      projectRoot: PROJECT_ROOT,
-      auditDir: QUALITY_DIR,
+    const manager = new CleaningManager(conversationManagerOptions(ws, {
       pluginVersion: '0.3.15',
-      pythonPath: 'mock-python',
       runPython: mock.runner,
-    })
+    }))
     await manager.init()
     const rules = parseCleaningRules({
       ...DEFAULT_CLEANING_RULES,
@@ -297,14 +334,10 @@ describe('CleaningManager (confirm-gated, read-only source)', () => {
 
     // Restart with a runner that would fail if invoked: restoring lastRun is read-only.
     const forbidden: PythonRunnerImpl = async () => { throw new Error('must not run python on restore') }
-    const manager2 = new CleaningManager({
-      stateDir,
-      projectRoot: PROJECT_ROOT,
-      auditDir: QUALITY_DIR,
+    const manager2 = new CleaningManager(conversationManagerOptions(ws, {
       pluginVersion: '0.3.15',
-      pythonPath: 'mock-python',
       runPython: forbidden,
-    })
+    }))
     await manager2.init()
     expect(manager2.getState().lastRun?.id).toBe(result.run.id)
     expect(manager2.getState().lastRun?.input.unchanged).toBe(true)
@@ -314,31 +347,23 @@ describe('CleaningManager (confirm-gated, read-only source)', () => {
   })
 
   it('reports Python failures cleanly and keeps the previous confirmed run', async () => {
-    const stateDir = await tempDir('scidata-clean-fail-')
+    const ws = await realConversationWorkspace('scidata-clean-fail-')
     const mock = makeMockRunner()
-    const manager = new CleaningManager({
-      stateDir,
-      projectRoot: PROJECT_ROOT,
-      auditDir: QUALITY_DIR,
+    const manager = new CleaningManager(conversationManagerOptions(ws, {
       pluginVersion: '0.3.15',
-      pythonPath: 'mock-python',
       runPython: mock.runner,
-    })
+    }))
     await manager.init()
     const ok = await manager.confirm({ rules: DEFAULT_CLEANING_RULES })
     expect(ok.run.results.rowsOut).toBeGreaterThan(0)
 
-    const failing = new CleaningManager({
-      stateDir,
-      projectRoot: PROJECT_ROOT,
-      auditDir: QUALITY_DIR,
+    const failing = new CleaningManager(conversationManagerOptions(ws, {
       pluginVersion: '0.3.15',
-      pythonPath: 'mock-python',
       runPython: async (command) => {
         if (command.args[0] === '-c') return { exitCode: 0, stdout: 'ok', stderr: '' }
         return { exitCode: 2, stdout: '', stderr: 'boom cleaning failed' }
       },
-    })
+    }))
     await failing.init()
     const previous = failing.getState().lastRun
     await expect(failing.confirm({
@@ -362,10 +387,14 @@ describe('loopback cleaning API shared by both panels', () => {
   })
 
   it('serves state, syncs draft/presets, runs only on explicit confirm and broadcasts SSE', async () => {
-    const stateDir = await tempDir('scidata-clean-srv-')
+    const ws = await realConversationWorkspace('scidata-clean-srv-')
+    const stateDir = ws.stateDir
     const mock = makeMockRunner()
     server = await createFloatingServer({
       stateDir,
+      workspaceDir: ws.workspaceDir,
+      sessionId: ws.sessionId,
+      sessionCreatedAt: ws.sessionCreatedAt,
       auditDir: QUALITY_DIR,
       projectRoot: PROJECT_ROOT,
       embedded: REAL_DATA,
@@ -499,6 +528,9 @@ describe('loopback cleaning API shared by both panels', () => {
     const forbidden: PythonRunnerImpl = async () => { throw new Error('must not auto-run python on restart') }
     server = await createFloatingServer({
       stateDir,
+      workspaceDir: ws.workspaceDir,
+      sessionId: ws.sessionId,
+      sessionCreatedAt: ws.sessionCreatedAt,
       auditDir: QUALITY_DIR,
       projectRoot: PROJECT_ROOT,
       embedded: REAL_DATA,
@@ -585,13 +617,14 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     const state = manager.getState()
     expect(state.projectRoot).toBe(repo)
     expect(state.workspaceDir).toBe(root)
-    expect(state.input.exists).toBe(true)
-    expect(state.input.path).toBe(join(repo, 'examples', 'sample_raw.csv'))
-    expect(state.availableColumns).toEqual(['value', 'cost_ms'])
-    expect(state.rowCount).toBe(30)
+    // 0.3.23: no bundled demo fallback — an empty workspace stays explicitly empty.
+    expect(state.input.exists).toBe(false)
+    expect(state.input.path).toBe('')
+    expect(state.availableColumns).toEqual([])
+    expect(state.rowCount).toBe(0)
     expect(state.defaultsConfigSha256).toMatch(/^[a-f0-9]{64}$/)
-    expect(state.source).toMatchObject({ kind: 'default', bound: false, exists: true })
-    expect(state.sourceHint).toContain('与对话调用同源')
+    expect(state.source).toMatchObject({ kind: 'empty', bound: false, exists: false, role: null })
+    expect(state.sourceHint).toContain('未使用内置示例')
     expect(state.draft.valueColumns).toEqual(['value'])
 
     // Switching session workspace rebinds the manager to that workspace's repo (read-only).
@@ -603,8 +636,9 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(otherRepo, 'examples', 'sample_raw.csv'))
     const moved = await manager.setWorkspace(other, null)
     expect(moved.projectRoot).toBe(otherRepo)
-    expect(moved.input.exists).toBe(true)
-    expect(moved.availableColumns).toEqual(['value', 'cost_ms'])
+    expect(moved.input.exists).toBe(false)
+    expect(moved.source.kind).toBe('empty')
+    expect(moved.availableColumns).toEqual([])
   })
 
   it('binds a CSV path relative to the session workspace, lists its numeric columns and stays confirm-gated', async () => {
@@ -624,7 +658,8 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     })
     await manager.init()
     const bound = await manager.bindSource({ kind: 'path', path: 'saved-data.csv' })
-    expect(bound.source).toMatchObject({ kind: 'file', bound: true, exists: true })
+    // 0.3.23: selecting the newest raw input collapses into the unified "latest" state.
+    expect(bound.source).toMatchObject({ kind: 'auto', bound: true, exists: true })
     expect(bound.input.name).toBe('saved-data.csv')
     expect(bound.availableColumns).toEqual(['amount', 'latency'])
     expect(bound.columns).toEqual(['sim_id', 'step', 'amount', 'latency'])
@@ -644,14 +679,13 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     expect(confirmed.run.input.unchanged).toBe(true)
     expect(mock.calls.filter((call) => call.args[2] === 'clean')).toHaveLength(1)
     const trace = JSON.parse(await readFile(confirmed.run.artifacts.trace, 'utf8')) as Record<string, any>
-    expect(trace.source.kind).toBe('file')
+    expect(trace.source.kind).toBe('auto')
     expect(trace.source.bound).toBe(true)
     expect(trace.source.sha256).toBe(confirmed.run.input.sha256Before)
     expect(await readFile(join(root, 'saved-data.csv'), 'utf8')).toBe(csv)
 
-    // 0.3.18: default reset clears the manual override and re-binds the newest
-    // workspace output (saved-data.csv) automatically; without any workspace
-    // output it falls back to the same-source demo dataset.
+    // 0.3.23: reset returns to the newest raw input; when the conversation has
+    // NO data left it stays explicitly empty (never falls back to bundled demo).
     const resetAuto = await manager.bindSource({ kind: 'default' })
     expect(resetAuto.source).toMatchObject({ kind: 'auto', bound: true, auto: true })
     expect(resetAuto.input.name).toBe('saved-data.csv')
@@ -659,9 +693,11 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     expect(resetAuto.rowCount).toBe(3)
     await rm(join(root, 'saved-data.csv'), { force: true })
     const resetDefault = await manager.bindSource({ kind: 'default' })
-    expect(resetDefault.source).toMatchObject({ kind: 'default', bound: false, auto: false })
-    expect(resetDefault.availableColumns).toEqual(['value', 'cost_ms'])
-    expect(resetDefault.rowCount).toBe(30)
+    expect(resetDefault.source).toMatchObject({ kind: 'empty', bound: false, auto: false, role: null })
+    expect(resetDefault.availableColumns).toEqual([])
+    expect(resetDefault.rowCount).toBe(0)
+    expect(resetDefault.input.path).toBe('')
+    expect(resetDefault.sourceHint).toContain('未使用内置示例')
   })
 
   it('0.3.22 removes pasted CSV binding (HTTP 410) and never writes cleaning-sources copies', async () => {
@@ -683,9 +719,10 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
     await expect(manager.bindSource({ kind: 'pasted', csvText: 'value\n1\n' } as never)).rejects.toMatchObject(removed)
     expect(existsSync(join(stateDir, 'cleaning-sources'))).toBe(false)
     expect(mock.calls).toHaveLength(0)
-    // Without any conversation output the panel falls back honestly to the same-source demo.
+    // Without any conversation output the panel stays explicitly empty (no demo fallback).
     const missingState = await manager.bindSource({ kind: 'default' })
-    expect(missingState.source.kind).toBe('default')
+    expect(missingState.source.kind).toBe('empty')
+    expect(missingState.input.path).toBe('')
   })
 
   it('server exposes /api/cleaning/source and /api/cleaning/workspace without invoking Python', async () => {
@@ -718,7 +755,8 @@ describe('0.3.16 — workspace resolution and CSV source binding for the cleanin
       })
       expect(pathRes.status).toBe(200)
       const bound = await pathRes.json() as Record<string, any>
-      expect(bound.source).toMatchObject({ kind: 'file', bound: true })
+      // 0.3.23: selecting the newest raw input stays in the unified latest state.
+      expect(bound.source).toMatchObject({ kind: 'auto', bound: true })
       expect(bound.availableColumns).toEqual(['value', 'cost_ms'])
       expect(bound.rowCount).toBe(3)
       expect(mock.calls).toHaveLength(0)
@@ -1079,7 +1117,7 @@ describe('0.3.19 — auto-bind newest real workspace output even inside the nest
     expect(trace.input.name).toBe('latest.csv')
   })
 
-  it('falls back to the same-source demo only when no produced output exists outside excluded bundled fixtures', async () => {
+  it('stays explicitly empty (never falls back to the bundled demo) when only excluded bundled fixtures exist', async () => {
     const { root, profile, repo } = await makeNestedRepo()
     const stateDir = await tempDir('scidata-clean-0319-fallback-')
     await mkdir(join(repo, 'scidata-demo'), { recursive: true })
@@ -1093,16 +1131,22 @@ describe('0.3.19 — auto-bind newest real workspace output even inside the nest
       projectRoot: profile,
       workspaceDir: root,
       auditDir: QUALITY_DIR,
-      pluginVersion: '0.3.19',
+      pluginVersion: '0.3.23',
       pythonPath: 'mock-python',
       runPython: async () => { throw new Error('must not run Python on init') },
     })
     await manager.init()
     const state = manager.getState()
-    expect(state.source).toMatchObject({ kind: 'default', bound: false, auto: false })
-    expect(state.input.path).toBe(join(repo, 'examples', 'sample_raw.csv'))
-    expect(state.rowCount).toBe(30)
-    expect(state.availableColumns).toEqual(['value', 'cost_ms'])
+    // 0.3.23: demo fallback is gone; empty conversation is explicit.
+    expect(state.source).toMatchObject({ kind: 'empty', bound: false, auto: false, role: null })
+    expect(state.input.path).toBe('')
+    expect(state.rowCount).toBe(0)
+    expect(state.availableColumns).toEqual([])
+    expect(state.sourceHint).toContain('未使用内置示例')
+    const emptyView = await manager.getSourceReadonlyView()
+    expect(emptyView.live.empty).toBe(true)
+    expect(emptyView.live.rows).toBe(0)
+    expect(emptyView.series).toBeNull()
   })
 
   it('GET /api/cleaning/state and POST /api/refresh pick up new repo-out outputs without running cleaning', async () => {
@@ -1241,7 +1285,7 @@ describe('0.3.20 — raw-vs-derived source audit, whole-snapshot sync & cross-da
     const manual = await manager.bindSource({ kind: 'path', path: 'scidata-pipeline/out/sim-cleanup-20261227/cleaned.csv' })
     expect(manual.source).toMatchObject({ kind: 'file', bound: true, derived: true, role: 'derived-output' })
     expect(manual.sourceHint).toContain('派生输出（已清洗文件）')
-    expect(manual.sourceHint).toContain('建议改绑原始输入文件')
+    expect(manual.sourceHint).toContain('建议改选原始输入文件')
 
     // Confirm on raw runs validate without the unrelated demo baseline, marks cross-dataset, and never FAILs.
     await manager.bindSource({ kind: 'default' })
@@ -1262,7 +1306,7 @@ describe('0.3.20 — raw-vs-derived source audit, whole-snapshot sync & cross-da
     expect(manager.getLastRunLive()).toBeNull()
   })
 
-  it('falls back to same-source demo with an actionable hint when the workspace only has cleaned/derived outputs', async () => {
+  it('stays explicitly empty with a derived-only hint (no bundled demo) when only cleaned outputs exist', async () => {
     const { root, profile, repo } = await makeNestedRepo()
     const stateDir = await tempDir('scidata-clean-0320-derived-only-')
     const outDir = join(repo, 'out', 'only-cleaned')
@@ -1274,17 +1318,25 @@ describe('0.3.20 — raw-vs-derived source audit, whole-snapshot sync & cross-da
       projectRoot: profile,
       workspaceDir: root,
       auditDir: QUALITY_DIR,
-      pluginVersion: '0.3.20',
+      pluginVersion: '0.3.23',
       pythonPath: 'mock-python',
       runPython: mock.runner,
     })
     await manager.init()
     const st = manager.getState()
-    expect(st.source.kind).toBe('default')
-    expect(st.input.path).toBe(join(repo, 'examples', 'sample_raw.csv'))
-    expect(st.sourceHint).toContain('只发现已清洗派生输出')
-    expect(st.sourceHint).toContain('已跳过')
+    // 0.3.23: never substitute the bundled demo when only derived outputs exist.
+    expect(st.source.kind).toBe('empty')
+    expect(st.source.role).toBeNull()
+    expect(st.input.path).toBe('')
+    expect(st.rowCount).toBe(0)
+    expect(st.availableColumns).toEqual([])
+    expect(st.sourceHint).toContain('当前对话仅发现派生结果')
+    expect(st.sourceHint).toContain('未使用内置示例')
     expect(mock.calls).toHaveLength(0)
+    // The derived file is still listed so the user can inspect or delete it.
+    const list = st.conversation as Record<string, any>
+    expect((list.files as any[]).map((f) => f.name)).toContain('cleaned.csv')
+    expect((list.files as any[]).find((f) => f.name === 'cleaned.csv')?.deletable).toBe(true)
   })
 
   it('refreshes live, series, audit and all cards consistently when the auto-bound source switches', async () => {
@@ -1744,7 +1796,7 @@ describe('0.3.22 — conversation-scoped data range, grouped history selection a
     expect(derivedSelected.conversation.files.find((file) => file.path === cleaned)?.selected).toBe(true)
     expect(derivedSelected.conversation.latestPath).toBe(raw2)
     expect(derivedSelected.sourceHint).toContain('派生输出（已清洗文件）')
-    expect(derivedSelected.sourceHint).toContain('建议改绑原始输入文件')
+    expect(derivedSelected.sourceHint).toContain('建议改选原始输入文件')
     expect(mock.calls).toHaveLength(0)
 
     // Selecting a historical raw input updates columns/draft/audit metadata only.
@@ -1835,10 +1887,11 @@ describe('0.3.22 — conversation-scoped data range, grouped history selection a
     })
     await derivedOnly.init()
     const stOnly = derivedOnly.getState()
-    expect(stOnly.source).toMatchObject({ kind: 'default', mode: 'latest' })
-    expect(stOnly.input.path).toBe(join(repoOnly, 'examples', 'sample_raw.csv'))
-    expect(stOnly.sourceHint).toContain('只发现已清洗派生输出')
-    expect(stOnly.sourceHint).toContain('已跳过')
+    // 0.3.23: no demo fallback even when only cleaned/derived outputs exist.
+    expect(stOnly.source).toMatchObject({ kind: 'empty', mode: 'latest', role: null })
+    expect(stOnly.input.path).toBe('')
+    expect(stOnly.sourceHint).toContain('当前对话仅发现派生结果')
+    expect(stOnly.sourceHint).toContain('未使用内置示例')
     expect(stOnly.conversation).toMatchObject({ rawCount: 0, derivedCount: 1, latestPath: null })
     expect(stOnly.conversation.groups.map((group) => group.id)).toEqual(['derived'])
     expect(mockOnly.calls).toHaveLength(0)
@@ -1953,5 +2006,283 @@ describe('0.3.22 — conversation-scoped data range, grouped history selection a
     } finally {
       await server.close()
     }
+  })
+})
+
+describe('0.3.23 — explicit empty conversation, unified list and protected derived deletion', () => {
+  it('stays explicitly empty without demo rows/series/audit and refuses confirm when the conversation has no data', async () => {
+    const root = await tempDir('scidata-0323-empty-')
+    const repo = join(root, 'scidata-pipeline')
+    const workspaceDir = join(root, 'workspace')
+    const stateDir = join(root, 'state')
+    await mkdir(join(repo, 'configs'), { recursive: true })
+    await mkdir(join(repo, 'examples'), { recursive: true })
+    await mkdir(workspaceDir, { recursive: true })
+    await copyFile(join(PROJECT_ROOT, 'configs', 'demo.yaml'), join(repo, 'configs', 'demo.yaml'))
+    await copyFile(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), join(repo, 'examples', 'sample_raw.csv'))
+    const mock = makeMockRunner()
+    const server = await createFloatingServer({
+      stateDir,
+      auditDir: QUALITY_DIR,
+      projectRoot: repo,
+      workspaceDir,
+      sessionId: 'sess-empty-0323',
+      sessionCreatedAt: Date.now() - 60_000,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.23',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    try {
+      const state = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      expect(state.source).toMatchObject({ kind: 'empty', bound: false, auto: false, role: null, path: '', exists: false })
+      expect(state.input).toMatchObject({ path: '', name: '', exists: false })
+      expect(state.rowCount).toBe(0)
+      expect(state.availableColumns).toEqual([])
+      expect(state.sourceHint).toContain('未使用内置示例')
+      expect(state.conversation).toMatchObject({ total: 0, rawCount: 0, derivedCount: 0, latestPath: null, selectedPath: null })
+      expect(state.conversation.files).toEqual([])
+      expect(mock.calls).toHaveLength(0)
+
+      const snap = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(snap.mode).toBe('empty')
+      expect(snap.live).toMatchObject({ schema: 'scidata-audit/v1', readonly: true, available: true, empty: true, rows: 0, auditMode: 'empty-conversation' })
+      expect(snap.live.input).toMatchObject({ path: '', name: '', sha256: null, bytes: 0 })
+      expect(snap.live.gates).toEqual({ schema: 'EMPTY', quality: 'EMPTY', drift: 'EMPTY', overall: 'EMPTY' })
+      expect(snap.series).toBeNull()
+      expect(snap.audit).toMatchObject({ checked: 0, total: 0, files: [] })
+      expect(snap.benchmark).toEqual({})
+      expect(snap.performance).toEqual({})
+      expect(snap.provenance).toContain('当前对话暂无产出数据')
+      expect(snap.live.fingerprint).toBeNull()
+      expect(JSON.stringify(snap)).not.toContain('S01')
+      expect(snap.live.rows).toBe(0)
+      expect(snap.series).toBeNull()
+      expect(mock.calls).toHaveLength(0)
+
+      const confirmRes = await fetch(`${server.url}api/cleaning/confirm`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rules: DEFAULT_CLEANING_RULES, clientId: 'embed-empty' }),
+      })
+      expect(confirmRes.status).toBe(409)
+      expect(await confirmRes.json()).toMatchObject({ ok: false, code: 'INPUT_UNAVAILABLE' })
+      expect(mock.calls).toHaveLength(0)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('shows a single time-sorted list, deletes derived results single/batch and removes run dirs while raw inputs stay protected', async () => {
+    const ws = await realConversationWorkspace('scidata-0323-delete-')
+    const csv = 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\nS3,3,30,130\n'
+    const dirA = join(ws.workspaceDir, 'out', 'batch-a')
+    const dirB = join(ws.workspaceDir, 'out', 'batch-b')
+    const dirC = join(ws.workspaceDir, 'out', 'batch-c')
+    const dirD = join(ws.workspaceDir, 'out', 'batch-d')
+    await mkdir(dirA, { recursive: true })
+    await mkdir(dirB, { recursive: true })
+    await mkdir(dirC, { recursive: true })
+    await mkdir(dirD, { recursive: true })
+    const cleanedA = join(dirA, 'cleaned.csv')
+    const cleanedB = join(dirB, 'cleaned.csv')
+    const cleanedC = join(dirC, 'cleaned.csv')
+    const cleanedD = join(dirD, 'cleaned.csv')
+    await writeFile(cleanedA, csv, 'utf8')
+    await writeFile(cleanedB, csv, 'utf8')
+    await writeFile(cleanedC, csv, 'utf8')
+    await writeFile(cleanedD, csv, 'utf8')
+    const base = Date.now()
+    await utimes(cleanedA, new Date(base + 1000), new Date(base + 1000))
+    await utimes(cleanedB, new Date(base + 2000), new Date(base + 2000))
+    await utimes(cleanedC, new Date(base + 3000), new Date(base + 3000))
+    await utimes(cleanedD, new Date(base + 4000), new Date(base + 4000))
+    const rawBefore = readFileSync(ws.inputPath)
+    const mock = makeMockRunner()
+    const manager = new CleaningManager(conversationManagerOptions(ws, {
+      pluginVersion: '0.3.23',
+      runPython: mock.runner,
+    }))
+    await manager.init()
+    const initial = manager.getState()
+    expect(initial.source).toMatchObject({ kind: 'auto', role: 'raw-input', derived: false, path: ws.inputPath })
+    expect(initial.input.path).toBe(ws.inputPath)
+    expect(initial.conversation).toMatchObject({ total: 5, rawCount: 1, derivedCount: 4 })
+    expect(initial.conversation.files.map((file) => file.name)).toEqual(['cleaned.csv', 'cleaned.csv', 'cleaned.csv', 'cleaned.csv', 'sample_raw.csv'])
+    const rawEntry = initial.conversation.files.find((file) => file.path === ws.inputPath)!
+    expect(rawEntry).toMatchObject({ latest: true, status: 'latest', selected: true, role: 'raw-input', deletable: false })
+    for (const derivedEntry of initial.conversation.files.filter((file) => file.role === 'derived-output')) {
+      expect(derivedEntry).toMatchObject({ derived: true, roleLabel: '派生结果', latest: false, status: 'history', deletable: true })
+    }
+    expect(mock.calls).toHaveLength(0)
+
+    // Raw inputs are rejected for single and mixed batch requests; nothing is deleted.
+    await expect(manager.deleteDerivedResults([ws.inputPath])).rejects.toMatchObject({ status: 403, code: 'RAW_INPUT_PROTECTED' })
+    await expect(manager.deleteDerivedResults([ws.inputPath, cleanedA])).rejects.toMatchObject({ status: 403, code: 'RAW_INPUT_PROTECTED' })
+    for (const file of [ws.inputPath, cleanedA, cleanedB, cleanedC, cleanedD]) expect(existsSync(file)).toBe(true)
+
+    // Single delete removes only the selected derived result; raw input stays byte-identical.
+    const one = await manager.deleteDerivedResults([cleanedA])
+    expect(one.deleted.map((item) => item.path)).toEqual([cleanedA])
+    expect(existsSync(cleanedA)).toBe(false)
+    expect(existsSync(ws.inputPath)).toBe(true)
+    expect(readFileSync(ws.inputPath).equals(rawBefore)).toBe(true)
+    expect(one.state.conversation).toMatchObject({ total: 4, rawCount: 1, derivedCount: 3 })
+    expect(one.state.conversation.files.map((file) => file.name)).toEqual(['cleaned.csv', 'cleaned.csv', 'cleaned.csv', 'sample_raw.csv'])
+
+    // Selecting a derived result and deleting it falls back to the newest raw input.
+    const selected = await manager.bindSource({ kind: 'history', path: 'out/batch-b/cleaned.csv' })
+    expect(selected.source).toMatchObject({ kind: 'file', role: 'derived-output', derived: true, bound: true })
+    expect(selected.input.path).toBe(cleanedB)
+    const two = await manager.deleteDerivedResults([cleanedB])
+    expect(two.deleted.map((item) => item.path)).toEqual([cleanedB])
+    expect(two.state.source).toMatchObject({ kind: 'auto', role: 'raw-input', path: ws.inputPath })
+    expect(two.state.input.path).toBe(ws.inputPath)
+    expect(two.state.conversation.selectedPath).toBe(ws.inputPath)
+    expect(existsSync(cleanedB)).toBe(false)
+
+    // Batch delete remaining derived results in one request.
+    const batch = await manager.deleteDerivedResults([cleanedC, cleanedD])
+    expect(batch.deleted.map((item) => item.path).sort()).toEqual([cleanedC, cleanedD].sort())
+    expect(existsSync(cleanedC)).toBe(false)
+    expect(existsSync(cleanedD)).toBe(false)
+    expect(batch.state.conversation).toMatchObject({ total: 1, rawCount: 1, derivedCount: 0 })
+    expect(batch.state.conversation.files.map((file) => file.path)).toEqual([ws.inputPath])
+    expect(batch.state.source).toMatchObject({ kind: 'auto', role: 'raw-input', path: ws.inputPath })
+    expect(readFileSync(ws.inputPath).equals(rawBefore)).toBe(true)
+
+    // Unknown/out-of-conversation paths are rejected without touching the workspace.
+    const stray = join(dirname(ws.workspaceDir), 'outside-cleaned.csv')
+    await writeFile(stray, csv, 'utf8')
+    await expect(manager.deleteDerivedResults([stray])).rejects.toMatchObject({ status: 404, code: 'DELETE_TARGET_NOT_FOUND' })
+    expect(existsSync(stray)).toBe(true)
+    await expect(manager.deleteDerivedResults([cleanedA])).rejects.toMatchObject({ status: 404, code: 'DELETE_TARGET_NOT_FOUND' })
+    expect(mock.calls).toHaveLength(0)
+
+    // Confirm still clears the raw input only; then deleting the generated run output removes its run directory/trace.
+    const confirmed = await manager.confirm({ rules: DEFAULT_CLEANING_RULES, clientId: 'embed-0323' })
+    expect(confirmed.run.input.path).toBe(ws.inputPath)
+    expect(confirmed.run.input.unchanged).toBe(true)
+    expect(existsSync(confirmed.run.artifacts.cleaned)).toBe(true)
+    const cleanedCountBefore = mock.calls.filter((call) => call.args[2] === 'clean').length
+    expect(cleanedCountBefore).toBe(1)
+    const runDeleted = await manager.deleteDerivedResults([confirmed.run.artifacts.cleaned])
+    expect(runDeleted.deleted).toHaveLength(1)
+    expect(runDeleted.deleted[0]).toMatchObject({ runId: confirmed.run.id, source: 'cleaning-run' })
+    expect(existsSync(confirmed.run.artifacts.dir)).toBe(false)
+    expect(runDeleted.state.lastRun).toBeNull()
+    expect(runDeleted.state.history.filter((run) => run.sessionId === ws.sessionId)).toEqual([])
+    expect(existsSync(ws.inputPath)).toBe(true)
+    expect(readFileSync(ws.inputPath).equals(rawBefore)).toBe(true)
+    expect(mock.calls.filter((call) => call.args[2] === 'clean')).toHaveLength(1)
+  })
+
+  it('serves POST /api/cleaning/derived/delete with raw protection and refreshed read-only snapshot', async () => {
+    const ws = await realConversationWorkspace('scidata-0323-http-delete-')
+    const outDir = join(ws.workspaceDir, 'out', 'http')
+    await mkdir(outDir, { recursive: true })
+    const cleaned = join(outDir, 'cleaned.csv')
+    await writeFile(cleaned, 'sim_id,step,value,cost_ms\nS1,1,10,100\nS2,2,,120\nS3,3,30,130\n', 'utf8')
+    const now = Date.now() + 5000
+    await utimes(cleaned, new Date(now), new Date(now))
+    const mock = makeMockRunner()
+    const server = await createFloatingServer({
+      stateDir: ws.stateDir,
+      workspaceDir: ws.workspaceDir,
+      sessionId: ws.sessionId,
+      sessionCreatedAt: ws.sessionCreatedAt,
+      auditDir: QUALITY_DIR,
+      projectRoot: PROJECT_ROOT,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.23',
+      pythonPath: 'mock-python',
+      runPython: mock.runner,
+    })
+    try {
+      const beforeSnap = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(beforeSnap.live.rows).toBe(30)
+      expect(beforeSnap.live.input.path).toBe(ws.inputPath)
+      expect(beforeSnap.series.source).toContain('sample_raw.csv')
+      const health = await (await fetch(`${server.url}api/health`)).json() as Record<string, any>
+      expect(health.cleaningAvailable).toBe(true)
+
+      const rawReject = await fetch(`${server.url}api/cleaning/derived/delete`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ paths: [ws.inputPath], clientId: 'float-x' }),
+      })
+      expect(rawReject.status).toBe(403)
+      expect(await rawReject.json()).toMatchObject({ ok: false, code: 'RAW_INPUT_PROTECTED' })
+      expect(existsSync(ws.inputPath)).toBe(true)
+      expect(existsSync(cleaned)).toBe(true)
+
+      const okRes = await fetch(`${server.url}api/cleaning/derived/delete`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ paths: [cleaned], clientId: 'float-x' }),
+      })
+      expect(okRes.status).toBe(200)
+      const body = await okRes.json() as Record<string, any>
+      expect(body.ok).toBe(true)
+      expect(body.deleted).toHaveLength(1)
+      expect(body.deleted[0].path).toBe(cleaned)
+      expect(body.state.conversation).toMatchObject({ total: 1, rawCount: 1, derivedCount: 0 })
+      expect(body.state.input.path).toBe(ws.inputPath)
+      expect(existsSync(cleaned)).toBe(false)
+      expect(existsSync(ws.inputPath)).toBe(true)
+      const afterSnap = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(afterSnap.live.rows).toBe(30)
+      expect(afterSnap.live.input.path).toBe(ws.inputPath)
+      expect(afterSnap.series.source).toContain('sample_raw.csv')
+      expect(afterSnap.series.rowsCount).toBe(30)
+      expect(mock.calls).toHaveLength(0)
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('migrates legacy v1 ledgers to the unified list (clearing the old latest/history pin)', async () => {
+    const ws = await realConversationWorkspace('scidata-0323-migrate-')
+    const cleaned = join(ws.workspaceDir, 'out', 'legacy', 'cleaned.csv')
+    await mkdir(join(ws.workspaceDir, 'out', 'legacy'), { recursive: true })
+    await writeFile(cleaned, 'sim_id,step,value,cost_ms\nS1,1,10,100\n', 'utf8')
+    const now = Date.now() + 3000
+    await utimes(cleaned, new Date(now), new Date(now))
+    const { createHash } = await import('node:crypto')
+    const ledgerDir = join(ws.stateDir, 'session-files')
+    await mkdir(ledgerDir, { recursive: true })
+    const ledgerPath = join(ledgerDir, `session-${createHash('sha256').update(ws.sessionId, 'utf8').digest('hex').slice(0, 24)}.json`)
+    const rawStat = await import('node:fs/promises').then((fs) => fs.stat(ws.inputPath))
+    const cleanedStat = await import('node:fs/promises').then((fs) => fs.stat(cleaned))
+    await writeFile(ledgerPath, JSON.stringify({
+      schema: 'scidata-session-files/v1',
+      sessionId: ws.sessionId,
+      workspaceDir: ws.workspaceDir,
+      createdAtMs: ws.sessionCreatedAt,
+      attachedAtMs: ws.sessionCreatedAt,
+      sourceMode: 'history',
+      selectedPath: cleaned,
+      files: [
+        { path: ws.inputPath, name: 'sample_raw.csv', firstSeenAt: ws.sessionCreatedAt, lastSeenAt: ws.sessionCreatedAt, mtimeMs: rawStat.mtimeMs, bytes: rawStat.size, rowCount: 30, role: 'raw-input', source: 'workspace', runId: null },
+        { path: cleaned, name: 'cleaned.csv', firstSeenAt: ws.sessionCreatedAt, lastSeenAt: ws.sessionCreatedAt, mtimeMs: cleanedStat.mtimeMs, bytes: cleanedStat.size, rowCount: 1, role: 'derived-output', source: 'workspace', runId: null },
+      ],
+      updatedAt: new Date().toISOString(),
+    }), 'utf8')
+    const manager = new CleaningManager(conversationManagerOptions(ws, {
+      pluginVersion: '0.3.23',
+      runPython: async () => { throw new Error('must not run Python during migration') },
+    }))
+    await manager.init()
+    const state = manager.getState()
+    expect(state.source).toMatchObject({ kind: 'auto', mode: 'latest', role: 'raw-input', path: ws.inputPath })
+    expect(state.sourceMode).toBe('latest')
+    expect(state.input.path).toBe(ws.inputPath)
+    expect(state.conversation.selectedPath).toBe(ws.inputPath)
+    expect(state.conversation.files).toHaveLength(2)
+    expect(state.conversation.files.find((file) => file.path === cleaned)).toMatchObject({ derived: true, deletable: true, latest: false })
+    expect(state.conversation.files.find((file) => file.path === ws.inputPath)).toMatchObject({ latest: true, deletable: false })
+    const rewritten = JSON.parse(await readFile(ledgerPath, 'utf8')) as Record<string, any>
+    expect(rewritten.schema).toBe('scidata-session-files/v2')
+    expect(rewritten.selectedPath).toBeNull()
+    expect(rewritten.sourceMode).toBe('latest')
   })
 })

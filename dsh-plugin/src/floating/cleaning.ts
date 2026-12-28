@@ -15,13 +15,13 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { auditGates, buildAuditFromArtifacts, type JsonObject } from '../scidata/audit.ts'
 import { resolveScidataProjectRootSync } from '../scidata/projectRoot.ts'
 import { PYTHON_CORE_VERSION } from '../version.ts'
-import { buildSourceReadonlyView, isDerivedOutputPath, isMissingToken, readBaselineCompatibility, type BaselineCompatibility, type SourceReadonlyView } from './sourceAudit.ts'
+import { buildEmptyReadonlyView, buildSourceReadonlyView, isDerivedOutputPath, isMissingToken, readBaselineCompatibility, type BaselineCompatibility, type SourceReadonlyView } from './sourceAudit.ts'
 import {
   CLEANING_PRESETS_SCHEMA,
   CLEANING_TRACE_SCHEMA,
@@ -39,6 +39,9 @@ import {
 } from '../cleaning/rules.ts'
 
 export const CLEANING_STATE_SCHEMA = 'scidata-cleaning-state/v1'
+const SESSION_FILES_SCHEMA = 'scidata-session-files/v2'
+const SESSION_FILES_SCHEMA_V1 = 'scidata-session-files/v1'
+const EMPTY_SOURCE_HINT = '当前对话暂无数据：尚未在本对话中发现真实产出的 CSV / JSONL / Parquet 文件。未使用内置示例 sample_raw.csv（30 行 demo）或默认 demo 顶替；请先在当前对话生成或保存数据文件，原始文件只读，不会自动修改。'
 
 export type PythonRunnerImpl = (command: {
   readonly python: string
@@ -111,9 +114,9 @@ export interface CleaningRunRecord {
 }
 
 export interface CleaningSourceInfo {
-  /** `default` = same-source configs/demo.yaml + input; `auto` = current conversation newest raw input; `file` = selected current-conversation history file (raw or derived). */
-  readonly kind: 'default' | 'auto' | 'file'
-  /** 0.3.22: `latest` follows the current conversation's newest raw input; `history` keeps an explicit conversation-history file selected. */
+  /** 0.3.23: `empty` = current conversation has no real data (never falls back to demo); `auto` = newest raw input in this conversation; `file` = explicitly selected current-conversation file (raw or derived). */
+  readonly kind: 'empty' | 'auto' | 'file'
+  /** 0.3.23 (kept for payload compatibility): `latest` follows the newest raw input; `history` keeps an explicit conversation file selected. */
   readonly mode: 'latest' | 'history'
   readonly label: string
   readonly path: string
@@ -127,8 +130,8 @@ export interface CleaningSourceInfo {
   readonly format: string
   /** 0.3.20: true when the bound path looks like a cleaned/derived output. */
   readonly derived: boolean
-  /** 0.3.20: explicit distinction between original inputs and derived outputs. */
-  readonly role: 'raw-input' | 'derived-output' | 'default-demo'
+  /** 0.3.20: explicit distinction between original inputs and derived outputs (null when empty). */
+  readonly role: 'raw-input' | 'derived-output' | null
 }
 
 export interface ConversationDataFile {
@@ -150,6 +153,8 @@ export interface ConversationDataFile {
   readonly selected: boolean
   readonly sourceLabel: string
   readonly runId: string | null
+  /** 0.3.23: only derived outputs may be deleted via the panel; raw inputs are always protected. */
+  readonly deletable: boolean
 }
 
 export interface ConversationDataGroup {
@@ -267,7 +272,7 @@ interface SessionFileRecord {
 }
 
 interface SessionFileLedger {
-  schema: 'scidata-session-files/v1'
+  schema: typeof SESSION_FILES_SCHEMA
   sessionId: string
   workspaceDir: string | null
   createdAtMs: number | null
@@ -489,6 +494,12 @@ function sameResolvedPath(a: string, b: string): boolean {
   const left = resolve(a)
   const right = resolve(b)
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
+/** True only when `target` resolves to `root` itself or a descendant path. */
+function isPathInside(root: string, target: string): boolean {
+  const rel = relative(resolve(root), resolve(target))
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
 function parseSessionCreatedAt(value: unknown): number | null {
@@ -885,7 +896,8 @@ export class CleaningManager {
     const raw = await readJsonRecord(ledgerPath)
     const nowMs = this.now().getTime()
     let ledger: SessionFileLedger | null = null
-    if (raw && raw.schema === 'scidata-session-files/v1' && raw.sessionId === this.sessionId) {
+    if (raw && (raw.schema === SESSION_FILES_SCHEMA || raw.schema === SESSION_FILES_SCHEMA_V1) && raw.sessionId === this.sessionId) {
+      const legacy = raw.schema === SESSION_FILES_SCHEMA_V1
       const files: SessionFileRecord[] = []
       if (Array.isArray(raw.files)) {
         for (const entry of raw.files) {
@@ -912,20 +924,22 @@ export class CleaningManager {
         }
       }
       ledger = {
-        schema: 'scidata-session-files/v1',
+        schema: SESSION_FILES_SCHEMA,
         sessionId: this.sessionId,
         workspaceDir: this.workspaceDir,
         createdAtMs: this.sessionCreatedAtMs,
         attachedAtMs: Number.isFinite(Number(raw.attachedAtMs)) ? Number(raw.attachedAtMs) : nowMs,
-        sourceMode: raw.sourceMode === 'history' ? 'history' : 'latest',
-        selectedPath: typeof raw.selectedPath === 'string' && raw.selectedPath.trim() !== '' ? resolve(raw.selectedPath.trim()) : null,
+        // 0.3.23: v1 ledgers (0.3.22 source-range mode) migrate to the unified
+        // list, defaulting to the newest raw input; v2 keeps an explicit choice.
+        sourceMode: legacy ? 'latest' : (raw.sourceMode === 'history' ? 'history' : 'latest'),
+        selectedPath: legacy ? null : (typeof raw.selectedPath === 'string' && raw.selectedPath.trim() !== '' ? resolve(raw.selectedPath.trim()) : null),
         files,
         updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : this.now().toISOString(),
       }
     }
     if (!ledger) {
       ledger = {
-        schema: 'scidata-session-files/v1',
+        schema: SESSION_FILES_SCHEMA,
         sessionId: this.sessionId,
         workspaceDir: this.workspaceDir,
         createdAtMs: this.sessionCreatedAtMs,
@@ -957,7 +971,7 @@ export class CleaningManager {
     for (const entry of entries) {
       if (!entry.endsWith('.json') || entry === currentName) continue
       const raw = await readJsonRecord(join(this.sessionsDir, entry))
-      if (!raw || raw.schema !== 'scidata-session-files/v1' || !Array.isArray(raw.files)) continue
+      if (!raw || (raw.schema !== SESSION_FILES_SCHEMA && raw.schema !== SESSION_FILES_SCHEMA_V1) || !Array.isArray(raw.files)) continue
       for (const item of raw.files) {
         if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
         const rec = item as Record<string, unknown>
@@ -1081,30 +1095,23 @@ export class CleaningManager {
     }
     nextFiles.sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.path.localeCompare(b.path))
     ledger.files = nextFiles
+    // 0.3.23: one unified conversation data list. Default = newest raw input
+    // (marked 最新); no forced fallback to derived files or the bundled demo.
     const latestRaw = nextFiles.find((file) => file.role === 'raw-input') ?? null
     this.skippedDerived = nextFiles.filter((file) => file.role === 'derived-output').map((file) => file.path)
-    if (ledger.sourceMode === 'history') {
-      let selected = ledger.selectedPath ? nextFiles.find((file) => sameResolvedPath(file.path, ledger.selectedPath as string)) ?? null : null
-      if (!selected && ledger.selectedPath) {
-        // Explicit history selection disappeared; fall back honestly to latest.
-        ledger.sourceMode = 'latest'
-        ledger.selectedPath = null
-      }
-      if (!selected && ledger.sourceMode === 'history') {
-        const fallback = latestRaw ?? nextFiles[0] ?? null
-        if (fallback) {
-          ledger.selectedPath = fallback.path
-          selected = fallback
-        } else {
-          ledger.sourceMode = 'latest'
-          ledger.selectedPath = null
-        }
-      }
-      this.selectedSource = selected ? { kind: 'file', path: selected.path, name: selected.name } : null
-    } else {
+    let selected = ledger.selectedPath
+      ? nextFiles.find((file) => sameResolvedPath(file.path, ledger.selectedPath as string)) ?? null
+      : null
+    if (selected && latestRaw && sameResolvedPath(selected.path, latestRaw.path)) {
+      // Selecting the newest raw item means "follow latest" again.
+      selected = null
       ledger.selectedPath = null
-      this.selectedSource = null
+    } else if (!selected && ledger.selectedPath) {
+      // Explicit selection disappeared (e.g. deleted derived result): fall back to newest raw / empty.
+      ledger.selectedPath = null
     }
+    this.selectedSource = selected ? { kind: 'file', path: selected.path, name: selected.name } : null
+    ledger.sourceMode = this.selectedSource ? 'history' : 'latest'
     this.sourceMode = ledger.sourceMode
     this.autoSource = latestRaw ? { kind: 'file', path: latestRaw.path, name: latestRaw.name } : null
     const activePath = this.selectedSource?.path ?? latestRaw?.path ?? null
@@ -1229,7 +1236,10 @@ export class CleaningManager {
     }
     const defaultInputPath = this.baseConfig?.inputPath ?? join(this.projectRoot, 'examples', 'sample_raw.csv')
     this.defaultInputPath = defaultInputPath
-    const activeInputPath = this.selectedSource?.path ?? this.autoSource?.path ?? defaultInputPath
+    // 0.3.23: only real current-conversation data is ever bound; when none
+    // exists the active input path stays empty (the panel renders an explicit
+    // empty state instead of falling back to the bundled 30-row demo).
+    const activeInputPath = this.selectedSource?.path ?? this.autoSource?.path ?? ''
     // Every explicit confirm still derives from configs/demo.yaml-shaped fields;
     // when the file is absent we synthesize those same default fields in memory.
     this.baseConfig = {
@@ -1240,8 +1250,14 @@ export class CleaningManager {
       rules: this.baseConfig?.rules ?? this.defaults,
       inputPath: activeInputPath,
     }
-    this.dataset = await this.readDatasetInfo(activeInputPath, this.defaults.idColumns)
-    if (this.sessionLedger) {
+    this.dataset = activeInputPath
+      ? await this.readDatasetInfo(activeInputPath, this.defaults.idColumns)
+      : {
+          columns: [], numericColumns: [], availableColumns: [], idColumns: [...this.defaults.idColumns], rowCount: 0,
+          format: 'unknown', readError: null,
+          input: { path: '', name: '', exists: false, bytes: 0, sha256: null },
+        }
+    if (this.sessionLedger && activeInputPath) {
       const rec = this.sessionLedger.files.find((file) => sameResolvedPath(file.path, activeInputPath))
       if (rec && rec.rowCount !== this.dataset.rowCount && this.dataset.input.exists) {
         rec.rowCount = this.dataset.rowCount
@@ -1598,20 +1614,15 @@ export class CleaningManager {
   }
 
   private currentSourceInfo(): CleaningSourceInfo {
-    const kind: CleaningSourceInfo['kind'] = this.selectedSource ? 'file' : this.autoSource ? 'auto' : 'default'
-    const derived = kind === 'file' ? isDerivedOutputPath(this.dataset.input.path) : false
-    const role: CleaningSourceInfo['role'] = kind === 'file'
-      ? (derived ? 'derived-output' : 'raw-input')
-      : kind === 'auto'
-        ? 'raw-input'
-        : 'default-demo'
-    const label = kind === 'file'
-      ? (derived ? `本对话历史·派生输出（${this.dataset.input.name}）` : `本对话历史·原始输入（${this.dataset.input.name}）`)
-      : kind === 'auto'
-        ? `当前对话最新原始输入（${this.dataset.input.name}）`
-        : this.baseConfigFound
-          ? `默认数据源（${this.dataset.input.name}）`
-          : `内置默认数据源（${this.dataset.input.name}）`
+    const baseKind: CleaningSourceInfo['kind'] = this.selectedSource ? 'file' : this.autoSource ? 'auto' : 'empty'
+    const kind: CleaningSourceInfo['kind'] = baseKind !== 'empty' && !this.dataset.input.exists ? 'empty' : baseKind
+    const derived = kind === 'empty' ? false : isDerivedOutputPath(this.dataset.input.path)
+    const role: CleaningSourceInfo['role'] = kind === 'empty' ? null : (derived ? 'derived-output' : 'raw-input')
+    const label = kind === 'empty'
+      ? '当前对话暂无数据'
+      : kind === 'file'
+        ? (derived ? `当前对话·派生结果（${this.dataset.input.name}）` : `当前对话·历史原始输入（${this.dataset.input.name}）`)
+        : `当前对话最新原始输入（${this.dataset.input.name}）`
     return {
       kind,
       mode: this.selectedSource ? 'history' : 'latest',
@@ -1620,7 +1631,7 @@ export class CleaningManager {
       exists: this.dataset.input.exists,
       bytes: this.dataset.input.bytes,
       sha256: this.dataset.input.sha256,
-      bound: Boolean(this.selectedSource || this.autoSource),
+      bound: kind !== 'empty' && this.dataset.input.exists,
       auto: kind === 'auto',
       format: this.dataset.format === 'unknown' ? detectDataFormat(this.dataset.input.path) : this.dataset.format,
       derived,
@@ -1630,30 +1641,31 @@ export class CleaningManager {
 
   private currentSourceHint(): string {
     if (!this.dataset.input.exists) {
-      const where = this.workspaceDir ? `当前会话目录：${this.workspaceDir}` : `当前项目目录：${this.projectRoot}`
-      return `未找到输入数据文件（${this.dataset.input.path || '未配置'}）。请在「本对话历史数据」中选择当前对话产出的数据文件（CSV / JSONL / Parquet），或确认本对话工作区 ${where} 内是否有新产出；原始文件只读，不会自动修改。`
+      const where = this.workspaceDir ? `当前对话目录：${this.workspaceDir}` : `当前项目目录：${this.projectRoot}`
+      if (this.skippedDerived.length > 0) {
+        const names = this.skippedDerived.map((item) => basename(item)).slice(0, 3).join('、')
+        return `当前对话仅发现派生结果（${names}），暂无原始输入；未使用内置示例/默认 demo 顶替，默认保持为空。可从上方当前对话数据列表选择派生结果只读查看（缺失/截断可能全为 0）或删除派生结果；如需审计原始状态，请先在当前对话产出原始 CSV / JSONL / Parquet。`
+      }
+      return `${EMPTY_SOURCE_HINT} ${where}。`
     }
     const fmt = formatLabel(detectDataFormat(this.dataset.input.path))
     if (this.dataset.readError) {
-      return `已绑定${fmt}数据文件：${this.dataset.input.name}（${this.dataset.input.bytes} B），但只读审计读取失败：${this.dataset.readError}。原始文件只读未改动；可修正文件或在「本对话历史数据」中选择其他 CSV / JSONL / Parquet 文件。`
+      return `已绑定${fmt}数据文件：${this.dataset.input.name}（${this.dataset.input.bytes} B），但只读审计读取失败：${this.dataset.readError}。原始文件只读未改动；可修正文件或在当前对话数据列表中选择其他 CSV / JSONL / Parquet 文件。`
     }
     if (this.dataset.availableColumns.length === 0) {
       const cols = this.dataset.columns.length > 0 ? this.dataset.columns.join('、') : '（未解析到表头）'
-      return `已读取 ${fmt} 数据 ${this.dataset.input.name}（${this.dataset.rowCount} 行，列：${cols}），但未识别到可用数值列。请确认目标列包含数值，或在「本对话历史数据」中选择包含数值列的 CSV / JSONL / Parquet 文件。`
+      return `已读取 ${fmt} 数据 ${this.dataset.input.name}（${this.dataset.rowCount} 行，列：${cols}），但未识别到可用数值列。请确认目标列包含数值，或在当前对话数据列表中选择包含数值列的 CSV / JSONL / Parquet 文件。`
     }
     if (this.selectedSource) {
       if (isDerivedOutputPath(this.dataset.input.path)) {
-        return `已选择本对话历史派生输出（已清洗文件）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）。该文件看起来是已清洗结果，缺失/截断可能全为 0；建议改绑原始输入文件（可在「本对话历史数据」的原始输入分组中选择）。原始文件只读未改动。`
+        return `已选择当前对话派生结果 / 本对话历史派生输出（已清洗文件）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）。该文件是已清洗结果，缺失/截断可能全为 0；建议改选原始输入文件。原始文件只读未改动。`
       }
-      return `已选择本对话历史原始输入（${fmt}）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
+      return `已选择当前对话历史原始输入（${fmt}）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
     }
     if (this.autoSource) {
-      return `已自动绑定当前工作区/会话最新产出的原始输入（仅限当前对话隔离识别，${fmt}）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；已自动跳过 cleaned 等已清洗派生输出，只读审计已识别列，未执行清洗；原始文件只读未改动。可在数据源选择框切到「本对话历史数据」浏览本对话产出。`
+      return `已自动绑定当前工作区/会话最新产出的原始输入（仅限当前对话隔离识别，${fmt}）：${this.dataset.input.name}（${this.dataset.rowCount} 行，${this.dataset.input.bytes} B）；已自动跳过 cleaned 等已清洗派生输出，只读审计已识别列，未执行清洗；原始文件只读未改动。可在上方当前对话数据列表切换查看或删除派生结果。`
     }
-    if (this.skippedDerived.length > 0) {
-      return `当前对话只发现已清洗派生输出（${this.skippedDerived.map((item) => basename(item)).slice(0, 3).join('、')}），已跳过并回退同源默认数据源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。可在「本对话历史数据」中选择派生结果查看；如需审计原始状态，请在本对话产出原始数据文件。`
-    }
-    return `默认数据源与对话调用同源（configs/demo.yaml）：${this.dataset.input.name}（${this.dataset.rowCount} 行）。当前对话暂无可自动绑定的产出数据（仅识别本对话内产生的数据）。`
+    return EMPTY_SOURCE_HINT
   }
 
   /** 0.3.22: build the grouped current-conversation history view (pure read-only projection). */
@@ -1693,6 +1705,8 @@ export class CleaningManager {
         selected: Boolean(activeConversationPath && sameResolvedPath(rec.path, activeConversationPath)),
         sourceLabel: rec.source === 'cleaning-run' ? '确认清洗派生' : '本对话工作区产出',
         runId: rec.runId ?? null,
+        // 0.3.23: derived results are explicitly deletable; raw inputs are protected.
+        deletable: derived,
       }
     }
     const files = [...(ledger?.files ?? [])]
@@ -1707,8 +1721,8 @@ export class CleaningManager {
     const note = !bound
       ? '未连接当前对话上下文'
       : files.length === 0
-        ? '当前对话暂无产出数据，已回退同源默认 demo'
-        : `仅展示当前对话内产生的数据（${files.length} 个：${rawFiles.length} 原始 / ${derivedFiles.length} 派生），不跨对话扫描`
+        ? '当前对话暂无产出数据（不使用默认示例 sample_raw.csv，也不跨对话扫描）'
+        : `仅展示当前对话内产生的数据（${files.length} 个：${rawFiles.length} 原始 / ${derivedFiles.length} 派生），不跨对话扫描；默认选中最新原始输入并标「最新」，其余按时间列出。`
     return {
       bound,
       isolated: true,
@@ -1744,7 +1758,7 @@ export class CleaningManager {
   ): Promise<CleaningStatePayload> {
     const kind = typeof input.kind === 'string' ? input.kind.trim().toLowerCase() : ''
     if (kind === 'csv' || kind === 'pasted') {
-      throw new CleaningError(410, 'PASTE_CSV_REMOVED', '「粘贴 CSV 内容」功能已在 0.3.22 移除；请使用数据源选择框切换「当下最新数据」或「本对话历史数据」。')
+      throw new CleaningError(410, 'PASTE_CSV_REMOVED', '「粘贴 CSV 内容」功能已移除；请在当前对话数据列表中选择本对话内的数据，或使用高级按路径选择绑定本对话文件。')
     }
     if (!this.sessionLedger) {
       throw new CleaningError(409, 'SESSION_UNBOUND', '尚未连接当前对话上下文；请从当前对话打开数据清洗面板。')
@@ -1826,7 +1840,129 @@ export class CleaningManager {
       await this.persist()
       return this.getState()
     }
-    throw new CleaningError(400, 'INVALID_SOURCE_KIND', '未知的数据源选择方式（支持 latest / history / path；粘贴 CSV 已移除）')
+    throw new CleaningError(400, 'INVALID_SOURCE_KIND', '未知的数据源选择方式（支持 latest / path；粘贴 CSV 已移除）')
+  }
+
+  /**
+   * 0.3.23: delete derived results (cleaned outputs) produced in the current
+   * conversation. Raw inputs are strictly protected: if ANY requested path is
+   * a raw input, not owned by this conversation, or outside the allowed derived
+   * locations, the whole batch is rejected before touching the filesystem.
+   * Deleting only updates the read-only audit/selection; it never runs cleaning.
+   */
+  async deleteDerivedResults(
+    rawPaths: unknown,
+    clientId?: string | null,
+  ): Promise<{
+    state: CleaningStatePayload
+    deleted: Array<{ path: string; name: string; source: string; runId: string | null; bytes: number }>
+  }> {
+    if (!this.sessionLedger) {
+      throw new CleaningError(409, 'SESSION_UNBOUND', '尚未连接当前对话上下文；无法删除派生结果。')
+    }
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
+      throw new CleaningError(400, 'DELETE_EMPTY_SELECTION', '请先勾选或选择要删除的派生结果（已清洗输出）；原始输入不可删除。')
+    }
+    if (rawPaths.length > 200) {
+      throw new CleaningError(400, 'DELETE_TOO_MANY', '一次最多删除 200 个派生结果。')
+    }
+    const requested: string[] = []
+    for (const item of rawPaths) {
+      if (typeof item !== 'string' || item.trim() === '') {
+        throw new CleaningError(400, 'INVALID_DELETE_PATH', '待删除的派生结果路径无效。')
+      }
+      const trimmed = item.trim()
+      const candidate = isAbsolute(trimmed)
+        ? resolve(trimmed)
+        : resolve(this.workspaceDir ?? this.projectRoot, trimmed)
+      if (!requested.some((existing) => sameResolvedPath(existing, candidate))) requested.push(candidate)
+    }
+    // Rescan current-conversation files first so the validation uses the real
+    // ledger. This is read-only discovery (never runs cleaning).
+    await this.refreshAutoSource()
+    const ledger = this.sessionLedger
+    const targets: SessionFileRecord[] = []
+    for (const candidate of requested) {
+      const match = ledger.files.find((file) => sameResolvedPath(file.path, candidate))
+      if (!match) {
+        throw new CleaningError(404, 'DELETE_TARGET_NOT_FOUND', `未在当前对话数据列表找到要删除的派生结果：${basename(candidate)}。原始输入与跨对话文件均不在可删除范围。`)
+      }
+      if (match.role !== 'derived-output' || !isDerivedOutputPath(match.path)) {
+        throw new CleaningError(403, 'RAW_INPUT_PROTECTED', `原始输入文件受保护，禁止删除：${match.name}。已取消本次全部删除操作，未删除任何文件。`)
+      }
+      const inWorkspace = Boolean(this.workspaceDir && isPathInside(this.workspaceDir, match.path))
+      const inRuns = Boolean(this.runsDir && isPathInside(this.runsDir, match.path))
+      const runIdValid = Boolean(match.runId && /^[A-Za-z0-9._-]+$/.test(match.runId) && isPathInside(this.runsDir, join(this.runsDir, match.runId)) && isPathInside(join(this.runsDir, match.runId), match.path))
+      if (!inWorkspace && !inRuns && !runIdValid) {
+        throw new CleaningError(403, 'DELETE_OUT_OF_SCOPE', `只能删除当前对话产生的派生结果（已清洗输出）：${match.name}。已取消本次全部删除操作。`)
+      }
+      targets.push(match)
+    }
+    const deleted: Array<{ path: string; name: string; source: string; runId: string | null; bytes: number }> = []
+    const removedRunIds = new Set<string>()
+    const removedRunDirs: string[] = []
+    for (const target of targets) {
+      const isRun = target.source === 'cleaning-run' && Boolean(target.runId)
+      let removedByRunDir = false
+      if (isRun && target.runId) {
+        const runDir = join(this.runsDir, target.runId)
+        if (isPathInside(runDir, target.path)) {
+          try {
+            await rm(runDir, { recursive: true, force: true })
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            throw new CleaningError(500, 'DELETE_FAILED', `删除派生结果失败：${target.name}（${message}）。尚未移除任何记录。`)
+          }
+          removedRunIds.add(target.runId)
+          removedRunDirs.push(runDir)
+          removedByRunDir = true
+        }
+      }
+      if (!removedByRunDir) {
+        try {
+          await unlink(target.path)
+        } catch (error) {
+          const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: unknown }).code) : ''
+          if (code !== 'ENOENT') {
+            const message = error instanceof Error ? error.message : String(error)
+            throw new CleaningError(500, 'DELETE_FAILED', `删除派生结果失败：${target.name}（${message}）。`)
+          }
+        }
+      }
+      deleted.push({ path: target.path, name: target.name, source: target.source, runId: target.runId ?? null, bytes: target.bytes })
+    }
+    const removedPaths = targets.map((target) => target.path)
+    const removedRunPathList = ledger.files
+      .filter((file) => removedPaths.some((p) => sameResolvedPath(p, file.path)) || (file.runId ? removedRunIds.has(file.runId) : false))
+      .map((file) => file.path)
+    ledger.files = ledger.files.filter((file) => !removedRunPathList.some((p) => sameResolvedPath(p, file.path)) && !(file.runId ? removedRunIds.has(file.runId) : false))
+    if (ledger.selectedPath && removedRunPathList.some((p) => sameResolvedPath(p, ledger.selectedPath as string))) {
+      ledger.selectedPath = null
+      ledger.sourceMode = 'latest'
+    }
+    // Remove cleaning traces / baselines that belong to the deleted derived outputs.
+    this.history = this.history.filter((run) => {
+      if (removedRunIds.has(run.id)) return false
+      const artifacts = [run.artifacts.cleaned, run.artifacts.dir, run.artifacts.summary, run.artifacts.manifest].filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+      return !removedRunPathList.some((removed) => artifacts.some((artifact) => sameResolvedPath(removed, artifact) || isPathInside(artifact, removed) || isPathInside(removed, artifact) && basename(artifact) === basename(removed)))
+    })
+    this.baselines = this.baselines.filter((record) => {
+      if (removedRunPathList.some((removed) => sameResolvedPath(record.inputPath, removed))) return false
+      if (removedRunDirs.some((dir) => (record.contractPath && isPathInside(dir, record.contractPath)) || (record.profileConfigPath && isPathInside(dir, record.profileConfigPath)))) return false
+      return true
+    })
+    this.lastRun = this.history[0] ?? null
+    if (!this.lastRun) this.lastRunLive = null
+    this.selectedSource = null
+    this.lastError = null
+    this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
+    this.draftUpdatedAt = this.now().toISOString()
+    await this.persistSessionLedger()
+    await this.refreshAutoSource()
+    await this.loadSources(false)
+    this.normalizeDraftForDataset()
+    await this.persist()
+    return { state: this.getState(), deleted }
   }
 
   getState(): CleaningStatePayload {
@@ -1959,6 +2095,16 @@ export class CleaningManager {
   }
 
   async currentBaseline(): Promise<BaselineCompatibility> {
+    if (!this.dataset.input.path || !this.dataset.input.exists) {
+      return {
+        applicable: false,
+        status: 'missing',
+        path: null,
+        source: null,
+        rows: null,
+        message: '当前对话暂无数据，无法进行漂移判定；请先在当前对话产出真实数据后重建/保存基线。',
+      }
+    }
     return this.baselineForInput({
       inputPath: this.dataset.input.path,
       inputName: this.dataset.input.name,
@@ -2119,13 +2265,25 @@ export class CleaningManager {
   }
 
   /**
-   * 0.3.20: full read-only audit view (live + row series + provenance) for the
-   * currently bound non-default input, so charts/details never keep stale demo
-   * rows after a data-source switch. Returns null for the built-in default demo
-   * (which keeps using the embedded build-time snapshot).
+   * 0.3.23: full read-only audit view (live + row series + provenance) for the
+   * active current-conversation source. When the conversation has no raw input
+   * selected, returns an explicit EMPTY read-only view — never a demo fallback.
    */
-  async getSourceReadonlyView(): Promise<SourceReadonlyView | null> {
-    if (!this.selectedSource && !this.autoSource) return null
+  async getSourceReadonlyView(): Promise<SourceReadonlyView> {
+    const activePath = this.dataset.input.path
+    if (!this.dataset.input.exists || !activePath) {
+      const baseline = await this.currentBaseline()
+      const derivedCount = this.skippedDerived.length
+      const message = derivedCount > 0
+        ? `当前对话仅发现派生结果（${derivedCount} 个，已清洗输出），暂无原始输入；未使用内置示例/默认 demo 顶替，默认保持为空。可从当前对话数据列表选择派生结果只读查看或删除。`
+        : EMPTY_SOURCE_HINT
+      return buildEmptyReadonlyView({
+        projectRoot: this.projectRoot,
+        baseline,
+        nowIso: this.now().toISOString(),
+        message,
+      })
+    }
     const baseline = await this.currentBaseline()
     const primaryColumn = this.draft.valueColumns.find((col) => this.dataset.columns.includes(col))
       ?? this.dataset.availableColumns[0] ?? this.dataset.numericColumns[0] ?? this.dataset.columns[0] ?? ''

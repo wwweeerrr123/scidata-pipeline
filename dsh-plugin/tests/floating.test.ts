@@ -46,11 +46,14 @@ import {
   columnTreemap,
   compareRows,
   donutSvg,
+  EMPTY_CONVERSATION_HINT,
+  EMPTY_CONVERSATION_TITLE,
   filterItems,
   fmtBytes,
   fmtMs,
   fmtNum,
   fmtPct,
+  isEmptySnapshot,
   lineChartSvg,
   liveKpis,
   parseSnapshot,
@@ -135,16 +138,20 @@ describe('floating server (detached loopback)', () => {
     expect(info.pid).toBe(process.pid)
   })
 
-  it('serves the embedded snapshot with floating meta (source embedded)', async () => {
+  it('serves the embedded snapshot as an explicit empty conversation when no session data is bound (no demo leak)', async () => {
     const snapshot = await (await fetch(`${server.url}api/snapshot`)).json() as FloatingSnapshot
     expect(snapshot.floating.schema).toBe(FLOATING_SCHEMA)
-    expect(snapshot.floating.source).toBe('embedded')
-    expect(snapshot.floating.version).toBe('0.3.4')
-    expect(snapshot.live?.fingerprint).toBe(realData.live.fingerprint)
+    // 0.3.23: without conversation data the startup sync yields the empty read-only view.
+    expect(snapshot.mode).toBe('empty')
+    expect(snapshot.live?.empty).toBe(true)
+    expect(snapshot.live?.rows).toBe(0)
     expect(snapshot.live?.readonly).toBe(true)
+    expect(snapshot.series).toBeNull()
+    // The build-time demo fingerprint must never leak into the empty snapshot.
+    expect(snapshot.live?.fingerprint).not.toBe(realData.live.fingerprint)
   })
 
-  it('reloads a host snapshot and rejects invalid payloads', async () => {
+  it('reloads a host snapshot without overriding the empty conversation (and rejects invalid payloads)', async () => {
     const live = { ...realData.live, checkedAt: '2026-12-25T02:00:00Z' }
     const hostSnapshot = { ...realData, pluginVersion: '0.3.4', live }
     const okRes = await fetch(`${server.url}api/reload`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(hostSnapshot) })
@@ -152,14 +159,17 @@ describe('floating server (detached loopback)', () => {
     const ok = await okRes.json() as { ok: boolean; revision: number }
     expect(ok.ok).toBe(true)
     const snapshot = await (await fetch(`${server.url}api/snapshot`)).json() as FloatingSnapshot
-    expect(snapshot.floating.source).toBe('host')
+    // 0.3.23: host seed cannot inject the build-time demo into an empty conversation.
     expect(snapshot.floating.revision).toBe(ok.revision)
-    expect(snapshot.floating.liveCheckedAt).toBe('2026-12-25T02:00:00Z')
+    expect(snapshot.mode).toBe('empty')
+    expect(snapshot.live?.rows).toBe(0)
+    expect(snapshot.live?.empty).toBe(true)
+    expect(snapshot.live?.fingerprint).not.toBe(realData.live.fingerprint)
     const bad = await fetch(`${server.url}api/reload`, { method: 'POST', body: JSON.stringify({ live: { readonly: false } }) })
     expect(bad.status).toBe(400)
   })
 
-  it('refresh re-reads scidata-audit/v1 artifacts from disk (read-only) and broadcasts SSE', async () => {
+  it('refresh re-reads read-only artifacts and stays empty without session data (never restores demo)', async () => {
     const controller = new AbortController()
     const sse = await fetch(`${server.url}api/events`, { signal: controller.signal })
     expect(sse.status).toBe(200)
@@ -178,11 +188,15 @@ describe('floating server (detached loopback)', () => {
     const snapshot = server.snapshot()
     expect(snapshot.floating.source).toBe('refresh')
     expect(snapshot.live?.schema).toBe('scidata-audit/v1')
-    const liveCleaning = (snapshot.live as { cleaning?: { rowsIn?: number } } | undefined)?.cleaning
-    expect(liveCleaning?.rowsIn).toBe(30)
+    expect(snapshot.mode).toBe('empty')
+    expect(snapshot.live?.rows).toBe(0)
+    expect(snapshot.series).toBeNull()
+    const liveCleaning = (snapshot.live as { cleaning?: { rowsIn?: number; pending?: boolean } } | undefined)?.cleaning
+    expect(liveCleaning?.rowsIn).toBe(0)
+    expect(liveCleaning?.pending).toBe(true)
   })
 
-  it('keeps the previous snapshot and reports 503 when audit artifacts are unavailable', async () => {
+  it('keeps the explicit empty snapshot available even when audit artifacts are missing', async () => {
     const dir2 = await mkdtemp(join(tmpdir(), 'scidata-floating-bad-'))
     const badServer = await createFloatingServer({
       stateDir: dir2,
@@ -194,12 +208,15 @@ describe('floating server (detached loopback)', () => {
     })
     try {
       const result = await fetch(`${badServer.url}api/refresh`, { method: 'POST' })
-      expect(result.status).toBe(503)
-      const body = await result.json() as { ok: boolean; error: string }
-      expect(body.ok).toBe(false)
-      expect(body.error.length).toBeGreaterThan(0)
-      expect(((badServer.snapshot().live as { cleaning?: { rowsIn?: number } } | undefined)?.cleaning)?.rowsIn).toBe(30)
-      expect(badServer.snapshot().floating.liveRefreshError).toBe(body.error)
+      // 0.3.23: an empty conversation is a valid read-only state (200), not a 503 failure.
+      expect(result.status).toBe(200)
+      const body = await result.json() as { ok: boolean; revision: number }
+      expect(body.ok).toBe(true)
+      const snap = badServer.snapshot()
+      expect(snap.mode).toBe('empty')
+      expect((snap.live as { cleaning?: { rowsIn?: number } } | undefined)?.cleaning?.rowsIn).toBe(0)
+      expect(snap.live?.rows).toBe(0)
+      expect(snap.floating.liveRefreshError).toBeNull()
     } finally {
       await badServer.close()
       await rm(dir2, { recursive: true, force: true })
@@ -444,8 +461,9 @@ describe('floating host helpers', () => {
       expect(health.ok).toBe(true)
       expect(health.liveCheckedAt).toBeTruthy()
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
-      expect(snapshot.floating.source).toBe('host')
-      expect(snapshot.pluginVersion).toBe('0.3.4')
+      // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
+      expect(snapshot.floating.source).toBe('refresh')
+      expect(snapshot.pluginVersion).toBe('0.3.23')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)
@@ -843,13 +861,13 @@ describe('floating app (jsdom DOM behaviour)', () => {
         if (mode === 'history') {
           cleanState.source = {
             kind: 'file', mode: 'history', bound: true, auto: false, exists: true,
-            label: `${picked?.derived ? '本对话历史·派生输出' : '本对话历史·原始输入'}（${picked?.name}）`,
+            label: picked?.derived ? `当前对话·派生结果（${picked?.name}）` : `当前对话·历史原始输入（${picked?.name}）`,
             path: picked?.path, bytes: picked?.bytes ?? 0, sha256: 'b'.repeat(64),
             format: picked?.format ?? 'csv', derived: Boolean(picked?.derived), role: picked?.role ?? 'raw-input',
           }
           cleanState.sourceHint = picked?.derived
-            ? `已选择本对话历史派生输出（已清洗文件）：${picked?.name}（${picked?.rowCount} 行，${picked?.bytes} B）。该文件看起来是已清洗结果，缺失/截断可能全为 0；建议改绑原始输入文件（可在「本对话历史数据」的原始输入分组中选择）。原始文件只读未改动。`
-            : `已选择本对话历史原始输入（${picked?.formatLabel}）：${picked?.name}（${picked?.rowCount} 行，${picked?.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
+            ? `已选择当前对话派生结果 / 本对话历史派生输出（已清洗文件）：${picked?.name}（${picked?.rowCount} 行，${picked?.bytes} B）。该文件是已清洗结果，缺失/截断可能全为 0；建议改选原始输入文件。原始文件只读未改动。`
+            : `已选择当前对话历史原始输入（${picked?.formatLabel}）：${picked?.name}（${picked?.rowCount} 行，${picked?.bytes} B）；只读审计已识别列，未执行清洗；原始文件只读未改动。`
         } else {
           cleanState.source = {
             kind: 'auto', mode: 'latest', bound: true, auto: true, exists: true,
@@ -859,6 +877,33 @@ describe('floating app (jsdom DOM behaviour)', () => {
           cleanState.sourceHint = `已自动绑定当前工作区/会话最新产出的原始输入（仅限当前对话隔离识别，${picked?.formatLabel}）：${picked?.name}（${picked?.rowCount} 行，${picked?.bytes} B）；已自动跳过 cleaned 等已清洗派生输出，只读审计已识别列，未执行清洗；原始文件只读未改动。`
         }
         return cleanJson(cleanState)
+      }
+      if (url.endsWith('/api/cleaning/derived/delete')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        cleaningPosts.push({ url, body })
+        const conv = cleanState.conversation as Record<string, any>
+        const paths: string[] = Array.isArray(body.paths) ? body.paths : []
+        const files = (conv.files ?? []) as Array<Record<string, any>>
+        const deleted: Array<Record<string, any>> = []
+        for (const path of paths) {
+          const found = files.find((file) => file.path === path)
+          if (!found || !found.deleted && (found.derived !== true && found.role !== 'derived-output')) {
+            return cleanJson({ ok: false, error: '原始输入受保护', code: 'RAW_INPUT_PROTECTED' }, 403)
+          }
+        }
+        for (const path of paths) {
+          const idx = files.findIndex((file) => file.path === path)
+          if (idx >= 0) {
+            const [removed] = files.splice(idx, 1)
+            deleted.push({ path: removed.path, name: removed.name, role: removed.role })
+          }
+        }
+        conv.files = files
+        conv.total = files.length
+        conv.rawCount = files.filter((file) => file.role === 'raw-input').length
+        conv.derivedCount = files.filter((file) => file.derived === true || file.role === 'derived-output').length
+        conv.selectedPath = files.some((file) => file.selected) ? conv.selectedPath : (conv.latestPath ?? null)
+        return cleanJson({ ok: true, state: cleanState, deleted })
       }
       return new Response('{}', { status: 404 })
     }) as typeof fetch
@@ -934,7 +979,7 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(cleaner.getAttribute('data-region')).toBe('cleaner')
     expect(cleaner.textContent).toContain('数据清洗规则面板')
     expect(cleaner.textContent).toContain('只读审计 · 两侧同步 · 确认后才清洗')
-    expect(cleaner.textContent).toContain('同源 demo.yaml')
+    expect(cleaner.textContent).toContain('内置默认规则 · 自动派生配置')
     expect(cleaner.querySelectorAll('[data-clean-field="column"]')).toHaveLength(2)
     expect(cleaner.querySelectorAll('[data-clean-field="column"]')[0]?.hasAttribute('checked')).toBe(true)
     expect(cleaner.querySelector<HTMLSelectElement>('[data-clean-field="fillStrategy"]')?.value).toBe('median')
@@ -1162,36 +1207,33 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(container.querySelector('.titlebar')?.textContent).toContain('rev 7')
   })
 
-  it('0.3.22: removes every paste-CSV entry and renders latest/history selector with grouped, labelled history files', async () => {
+  it('0.3.23: single current-conversation list (no secondary split/paste), derived delete with confirm, raw protected', async () => {
     const raw1 = {
       path: 'C:/ws/out/batch-1/raw.csv', name: 'raw.csv', relativePath: 'out/batch-1/raw.csv', batch: 'out/batch-1',
       format: 'csv', formatLabel: 'CSV', bytes: 160, rowCount: 3, modifiedAt: '2026-12-28T02:20:00.000Z', modifiedMs: 1000,
       role: 'raw-input', roleLabel: '原始输入', latest: false, status: 'history', derived: false, selected: false,
-      sourceLabel: '本对话工作区产出', runId: null,
+      sourceLabel: '本对话工作区产出', runId: null, deletable: false,
     }
     const latestRaw = {
       path: 'C:/ws/out/batch-2/latest.jsonl', name: 'latest.jsonl', relativePath: 'out/batch-2/latest.jsonl', batch: 'out/batch-2',
       format: 'jsonl', formatLabel: 'JSONL', bytes: 220, rowCount: 2, modifiedAt: '2026-12-28T02:30:00.000Z', modifiedMs: 2000,
       role: 'raw-input', roleLabel: '原始输入', latest: true, status: 'latest', derived: false, selected: true,
-      sourceLabel: '本对话工作区产出', runId: null,
+      sourceLabel: '本对话工作区产出', runId: null, deletable: false,
     }
     const derived = {
       path: 'C:/ws/out/batch-1/cleaned/cleaned.csv', name: 'cleaned.csv', relativePath: 'out/batch-1/cleaned/cleaned.csv', batch: 'out/batch-1/cleaned',
       format: 'csv', formatLabel: 'CSV', bytes: 140, rowCount: 3, modifiedAt: '2026-12-28T02:40:00.000Z', modifiedMs: 3000,
       role: 'derived-output', roleLabel: '派生结果', latest: false, status: 'history', derived: true, selected: false,
-      sourceLabel: '本对话工作区产出', runId: null,
+      sourceLabel: '本对话工作区产出', runId: null, deletable: true,
     }
     cleanState.sourceMode = 'latest'
     cleanState.session = { bound: true, createdAt: '2026-12-28T02:00:00.000Z', workspaceDir: 'C:/ws' }
     cleanState.conversation = {
-      bound: true, isolated: true, label: '当前对话隔离', note: '仅展示当前对话内产生的数据（3 个：2 原始 / 1 派生），不跨对话扫描',
+      bound: true, isolated: true, label: '当前对话隔离', note: '仅展示当前对话内产生的数据（3 个：2 原始 / 1 派生），不跨对话扫描；默认选中最新原始输入并标「最新」，其余按时间列出。',
       createdAt: '2026-12-28T02:00:00.000Z', workspaceDir: 'C:/ws', mode: 'latest',
       latestPath: latestRaw.path, latestName: latestRaw.name, selectedPath: latestRaw.path,
       total: 3, rawCount: 2, derivedCount: 1,
-      groups: [
-        { id: 'raw', label: '原始输入', count: 2, files: [latestRaw, raw1] },
-        { id: 'derived', label: '派生结果（已清洗）', count: 1, files: [derived] },
-      ],
+      groups: [],
       files: [derived, latestRaw, raw1],
     }
     cleanState.columns = ['sim_id', 'step', 'value', 'cost_ms']
@@ -1227,38 +1269,23 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(cleaner.querySelector('[data-act="cleaning-source-csv"]')).toBeNull()
     expect(cleaner.querySelector('[data-act="cleaning-source-paste-toggle"]')).toBeNull()
     expect(cleaner.querySelector('[data-role="cleaner-source-name"]')).toBeNull()
-    // Conversation isolation banner + clear source range selector.
+    // 0.3.23: the redundant "当下最新数据 / 本对话历史数据" secondary split is gone.
+    expect(cleaner.querySelector('[data-role="cleaner-source-mode"]')).toBeNull()
+    expect(cleaner.querySelector('[data-role="cleaner-latest-source"]')).toBeNull()
+    expect(cleaner.textContent).not.toContain('当下最新数据')
+    expect(cleaner.textContent).not.toContain('本对话历史数据')
+    // Conversation isolation banner + single unified list.
     expect(cleaner.querySelector('[data-role="cleaner-conversation-scope"]')?.textContent).toContain('当前对话隔离')
     expect(cleaner.querySelector('[data-role="cleaner-conversation-scope"]')?.textContent).toContain('不跨对话扫描')
-    const modeSelect = cleaner.querySelector<HTMLSelectElement>('[data-role="cleaner-source-mode"]')!
-    expect(modeSelect).not.toBeNull()
-    expect(modeSelect.value).toBe('latest')
-    expect([...modeSelect.options].map((option) => option.value)).toEqual(['latest', 'history'])
-    expect(modeSelect.options[0]?.textContent).toContain('当下最新数据')
-    expect(modeSelect.options[0]?.textContent).toContain('latest.jsonl')
-    expect(modeSelect.options[1]?.textContent).toContain('本对话历史数据（3 个文件）')
-    expect(cleaner.querySelector('[data-role="cleaner-latest-source"]')?.textContent).toContain('latest.jsonl')
-    expect(cleaner.querySelector('[data-role="cleaner-latest-source"]')?.textContent).toContain('最新')
-    expect(cleaner.querySelector('[data-role="cleaner-conversation-history"]')).toBeNull()
-    expect(cleaner.querySelector('[data-role="cleaner-advanced"]')?.textContent).toContain('高级：按路径选择本对话历史文件')
-    expect(cleaner.querySelector('[data-role="cleaner-source-path"]')).not.toBeNull()
-
-    // Switch to 「本对话历史数据」: grouped raw vs derived list, no auto cleaning.
-    modeSelect.value = 'history'
-    modeSelect.dispatchEvent(new Event('change', { bubbles: true }))
-    await new Promise((resolve) => setTimeout(resolve, 80))
-    const sourcePosts = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/source'))
-    expect(sourcePosts).toHaveLength(1)
-    expect(sourcePosts[0]!.body).toMatchObject({ kind: 'history' })
-    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
-    const cleanerHistory = container.querySelector<HTMLElement>('#sd-cleaner')!
-    const history = cleanerHistory.querySelector<HTMLElement>('[data-role="cleaner-conversation-history"]')!
-    expect(history).not.toBeNull()
-    expect(history.querySelectorAll('[data-source-group="raw"] .cl-src-item')).toHaveLength(2)
-    expect(history.querySelectorAll('[data-source-group="derived"] .cl-src-item')).toHaveLength(1)
-    expect(history.querySelector('[data-source-group="derived"]')?.textContent).toContain('派生结果（已清洗）')
-    const items = [...history.querySelectorAll<HTMLButtonElement>('[data-act="cleaning-source-select"]')]
+    expect(cleaner.textContent).toContain('当前对话数据')
+    expect(cleaner.querySelector('[data-role="conversation-summary"]')?.textContent).toContain('当前对话数据 3 个（原始 2 / 派生 1）')
+    const list = cleaner.querySelector<HTMLElement>('[data-role="cleaner-conversation-list"]')!
+    expect(list).not.toBeNull()
+    expect(cleaner.querySelector('[data-source-group]')).toBeNull()
+    const items = [...list.querySelectorAll<HTMLButtonElement>('[data-act="cleaning-source-select"]')]
     expect(items).toHaveLength(3)
+    // Single list sorted newest-first: derived (3000), latest raw (2000), older raw (1000).
+    expect(items.map((item) => item.querySelector('.cl-src-name')?.textContent)).toEqual(['cleaned.csv', 'latest.jsonl', 'raw.csv'])
     const latestItem = items.find((item) => item.dataset.path === latestRaw.path)!
     expect(latestItem.textContent).toContain('latest.jsonl')
     expect(latestItem.textContent).toContain('2 行')
@@ -1277,35 +1304,220 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(derivedItem.textContent).toContain('派生结果')
     expect(derivedItem.textContent).toContain('3 行')
     expect(derivedItem.textContent).toContain('out/batch-1/cleaned/cleaned.csv')
+    // Raw rows are protected: no delete button, no batch checkbox.
+    const rawRows = [...list.querySelectorAll<HTMLElement>('.cl-src-row[data-source-role="raw-input"]')]
+    expect(rawRows).toHaveLength(2)
+    for (const row of rawRows) {
+      expect(row.querySelector('.cl-src-del')).toBeNull()
+      expect(row.querySelector('[data-clean-field="derived-check"]')).toBeNull()
+      expect(row.querySelector('.cl-src-protected')?.textContent).toContain('原始输入 · 受保护')
+    }
+    // Derived row exposes both single delete and batch checkbox; toolbar has protected select-all.
+    const derivedRow = list.querySelector<HTMLElement>(`.cl-src-row[data-path="${derived.path}"]`)!
+    expect(derivedRow.querySelector('.cl-src-del')?.textContent).toContain('删除')
+    expect(derivedRow.querySelector('[data-clean-field="derived-check"]')).not.toBeNull()
+    expect(list.querySelector('[data-clean-field="derived-check-all"]')).not.toBeNull()
+    expect(list.querySelector<HTMLButtonElement>('[data-role="delete-selected-btn"]')?.disabled).toBe(true)
+    expect(cleaner.querySelector('[data-role="cleaner-advanced"]')?.textContent).toContain('高级：按路径选择本对话文件')
+    expect(cleaner.querySelector('[data-role="cleaner-source-path"]')).not.toBeNull()
 
-    // Click a grouped history file: selection updates read-only audit + active state, still no confirm/draft.
+    // Selecting a derived result is an explicit read-only audit choice (no confirm/draft).
     derivedItem.click()
     await new Promise((resolve) => setTimeout(resolve, 80))
-    const afterSelect = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/source'))
-    expect(afterSelect).toHaveLength(2)
-    expect(afterSelect[1]!.body).toMatchObject({ kind: 'history', path: derived.path })
+    const sourcePosts = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/source'))
+    expect(sourcePosts).toHaveLength(1)
+    expect(sourcePosts[0]!.body).toMatchObject({ kind: 'history', path: derived.path })
     expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
     expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/draft'))).toBe(false)
     const cleanerDerived = container.querySelector<HTMLElement>('#sd-cleaner')!
-    expect(cleanerDerived.querySelector('.cl-chip')?.textContent).toContain('本对话历史 · 派生结果')
+    expect(cleanerDerived.querySelector('.cl-chip')?.textContent).toContain('当前对话 · 派生结果')
     expect(cleanerDerived.querySelector('[data-role="cleaner-source-hint"]')?.textContent).toContain('派生输出（已清洗文件）')
-    const derivedAgain = cleanerDerived.querySelector<HTMLButtonElement>(`[data-act="cleaning-source-select"][data-path="${derived.path}"]`)!
-    expect(derivedAgain.getAttribute('aria-pressed')).toBe('true')
-    expect(derivedAgain.classList.contains('is-active')).toBe(true)
-    expect(cleanerDerived.querySelector<HTMLSelectElement>('[data-role="cleaner-source-mode"]')?.value).toBe('history')
+    expect(cleanerDerived.querySelector<HTMLButtonElement>(`[data-act="cleaning-source-select"][data-path="${derived.path}"]`)?.getAttribute('aria-pressed')).toBe('true')
 
-    // "回到当下最新数据" switches back to latest raw input (not the derived output).
-    cleanerDerived.querySelector<HTMLButtonElement>('[data-act="cleaning-source-default"]')!.click()
+    // Clicking the latest raw input returns to the latest follow state (no history split).
+    cleanerDerived.querySelector<HTMLButtonElement>(`[data-act="cleaning-source-select"][data-path="${latestRaw.path}"]`)!.click()
     await new Promise((resolve) => setTimeout(resolve, 80))
     const afterLatest = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/source'))
-    expect(afterLatest).toHaveLength(3)
-    expect(afterLatest[2]!.body).toMatchObject({ kind: 'latest' })
-    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+    expect(afterLatest).toHaveLength(2)
+    expect(afterLatest[1]!.body).toMatchObject({ kind: 'latest' })
     const cleanerLatest = container.querySelector<HTMLElement>('#sd-cleaner')!
-    expect(cleanerLatest.querySelector<HTMLSelectElement>('[data-role="cleaner-source-mode"]')?.value).toBe('latest')
-    expect(cleanerLatest.querySelector('[data-role="cleaner-conversation-history"]')).toBeNull()
-    expect(cleanerLatest.querySelector('[data-role="cleaner-latest-source"]')?.textContent).toContain('latest.jsonl')
     expect(cleanerLatest.querySelector('.cl-chip')?.textContent).toContain('当前对话 · 最新原始输入')
+
+    // Single derived delete opens a confirm dialog first; cancel makes no request.
+    cleanerLatest.querySelector<HTMLButtonElement>(`.cl-src-row[data-path="${derived.path}"] .cl-src-del`)!.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const dialog = container.querySelector<HTMLElement>('[data-role="derived-delete-dialog"]')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.textContent).toContain('确认删除派生结果')
+    expect(dialog.textContent).toContain('cleaned.csv')
+    expect(dialog.textContent).toContain('原始输入文件受保护')
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/derived/delete'))).toBe(false)
+    dialog.querySelector<HTMLButtonElement>('[data-act="delete-dialog-cancel"]')!.click()
+    expect(container.querySelector('[data-role="derived-delete-dialog"]')).toBeNull()
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/derived/delete'))).toBe(false)
+
+    // Re-open and confirm: only the derived result is deleted; raw inputs stay untouched.
+    container.querySelector<HTMLButtonElement>(`.cl-src-row[data-path="${derived.path}"] .cl-src-del`)!.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    container.querySelector<HTMLButtonElement>('[data-role="derived-delete-dialog"] [data-act="delete-dialog-confirm"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const deletePosts = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/derived/delete'))
+    expect(deletePosts).toHaveLength(1)
+    expect(deletePosts[0]!.body).toMatchObject({ paths: [derived.path] })
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/draft'))).toBe(false)
+    const cleanerAfter = container.querySelector<HTMLElement>('#sd-cleaner')!
+    const rowsAfter = [...cleanerAfter.querySelectorAll<HTMLButtonElement>('[data-act="cleaning-source-select"]')]
+    expect(rowsAfter).toHaveLength(2)
+    expect(rowsAfter.map((item) => item.querySelector('.cl-src-name')?.textContent)).toEqual(['latest.jsonl', 'raw.csv'])
+    expect(cleanerAfter.querySelector('.cl-src-del')).toBeNull()
+    expect(cleanerAfter.querySelector('.cl-batch-actions')).toBeNull()
+    expect(cleanerAfter.querySelector('[data-role="delete-selected-btn"]')).toBeNull()
+    expect(cleanerAfter.querySelector('[data-clean-field="derived-check"]')).toBeNull()
+    expect(cleanerAfter.querySelector('[data-role="conversation-summary"]')?.textContent).toContain('当前对话数据 2 个（原始 2 / 派生 0）')
+    expect(cleanerAfter.querySelector('[data-role="cleaner-conversation-list"]')?.textContent).not.toContain('cleaned.csv')
+    expect(container.querySelector('[data-role="derived-delete-dialog"]')).toBeNull()
+    expect(cleanState.conversation.files.map((file: any) => file.path)).toEqual([latestRaw.path, raw1.path])
+  })
+
+  it('0.3.23: batch-deletes only checked derived results after confirm; raw inputs cannot be selected or deleted', async () => {
+    const mkRaw = (suffix: string, modifiedMs: number, latest: boolean): Record<string, any> => ({
+      path: `C:/ws/batch-${suffix}/raw-${suffix}.csv`, name: `raw-${suffix}.csv`, relativePath: `batch-${suffix}/raw-${suffix}.csv`, batch: `batch-${suffix}`,
+      format: 'csv', formatLabel: 'CSV', bytes: 180, rowCount: 3, modifiedAt: new Date(modifiedMs).toISOString(), modifiedMs,
+      role: 'raw-input', roleLabel: '原始输入', latest, status: latest ? 'latest' : 'history', derived: false, selected: latest,
+      sourceLabel: '本对话工作区产出', runId: null, deletable: false,
+    })
+    const mkDerived = (suffix: string, modifiedMs: number): Record<string, any> => ({
+      path: `C:/ws/batch-${suffix}/cleaned-${suffix}.csv`, name: `cleaned-${suffix}.csv`, relativePath: `batch-${suffix}/cleaned-${suffix}.csv`, batch: `batch-${suffix}`,
+      format: 'csv', formatLabel: 'CSV', bytes: 150, rowCount: 2, modifiedAt: new Date(modifiedMs).toISOString(), modifiedMs,
+      role: 'derived-output', roleLabel: '派生结果', latest: false, status: 'history', derived: true, selected: false,
+      sourceLabel: '本对话工作区产出', runId: null, deletable: true,
+    })
+    const rawMain = mkRaw('main', 1000, true)
+    const rawOld = mkRaw('old', 500, false)
+    const derivedA = mkDerived('a', 3000)
+    const derivedB = mkDerived('b', 4000)
+    cleanState.sourceMode = 'latest'
+    cleanState.session = { bound: true, createdAt: '2026-12-28T02:00:00.000Z', workspaceDir: 'C:/ws' }
+    cleanState.conversation = {
+      bound: true, isolated: true, label: '当前对话隔离', note: '当前对话数据，不跨对话扫描',
+      createdAt: '2026-12-28T02:00:00.000Z', workspaceDir: 'C:/ws', mode: 'latest',
+      latestPath: rawMain.path, latestName: rawMain.name, selectedPath: rawMain.path,
+      total: 4, rawCount: 2, derivedCount: 2, groups: [],
+      files: [derivedB, derivedA, rawMain, rawOld],
+    }
+    cleanState.columns = ['value', 'cost_ms']
+    cleanState.availableColumns = ['value', 'cost_ms']
+    cleanState.numericColumns = ['value', 'cost_ms']
+    cleanState.idColumns = []
+    cleanState.rowCount = 3
+    cleanState.format = 'csv'
+    cleanState.input = { path: rawMain.path, name: rawMain.name, exists: true, bytes: 180, sha256: 'b'.repeat(64) }
+    cleanState.source = {
+      kind: 'auto', mode: 'latest', label: `当前对话最新原始输入（${rawMain.name}）`, path: rawMain.path,
+      exists: true, bytes: 180, sha256: 'b'.repeat(64), bound: true, auto: true, format: 'csv', derived: false, role: 'raw-input',
+    }
+    cleanState.sourceHint = '已自动绑定当前工作区/会话最新产出的原始输入（仅限当前对话隔离识别，CSV）：raw-main.csv（3 行，180 B）；已自动跳过 cleaned 等已清洗派生输出，只读审计已识别列，未执行清洗；原始文件只读未改动。'
+    cleanState.draft = { ...cleanDefaults }
+    cleanState.draftPresetId = 'builtin-default'
+    cleanState.lastRun = null
+    cleanState.history = []
+    cleanState.running = false
+    cleanState.error = null
+    cleaningPosts.length = 0
+    const es = FakeEventSource.instances[FakeEventSource.instances.length - 1]!
+    es.emit('hello')
+    await new Promise((resolve) => setTimeout(resolve, 80))
+
+    const cleaner = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="raw-input"]')).toHaveLength(2)
+    expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="raw-input"] [data-clean-field="derived-check"]')).toHaveLength(0)
+    expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="raw-input"] .cl-src-del')).toHaveLength(0)
+    expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="derived-output"] [data-clean-field="derived-check"]')).toHaveLength(2)
+    const deleteSelected = cleaner.querySelector<HTMLButtonElement>('[data-role="delete-selected-btn"]')!
+    expect(deleteSelected).not.toBeNull()
+    expect(deleteSelected.disabled).toBe(true)
+    expect(deleteSelected.textContent).toContain('删除所选（0）')
+
+    // Checking one derived result enables batch delete for exactly that one.
+    const checkA = cleaner.querySelector<HTMLInputElement>(`[data-clean-field="derived-check"][data-path="${derivedA.path}"]`)!
+    checkA.checked = true
+    checkA.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(deleteSelected.disabled).toBe(false)
+    expect(deleteSelected.textContent).toContain('删除所选（1）')
+
+    // Select-all only checks derived rows (raw inputs have no checkbox at all).
+    const selectAll = cleaner.querySelector<HTMLInputElement>('[data-clean-field="derived-check-all"]')!
+    selectAll.checked = true
+    selectAll.dispatchEvent(new Event('change', { bubbles: true }))
+    const checkedBoxes = [...cleaner.querySelectorAll<HTMLInputElement>('input[data-clean-field="derived-check"]')].filter((box) => box.checked)
+    expect(checkedBoxes.map((box) => box.dataset.path).sort()).toEqual([derivedA.path, derivedB.path].sort())
+    expect(deleteSelected.disabled).toBe(false)
+    expect(deleteSelected.textContent).toContain('删除所选（2）')
+
+    // Batch delete asks for confirmation, lists only derived files, and does nothing before confirm.
+    deleteSelected.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const dialog = container.querySelector<HTMLElement>('[data-role="derived-delete-dialog"]')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.textContent).toContain('cleaned-a.csv')
+    expect(dialog.textContent).toContain('cleaned-b.csv')
+    expect(dialog.textContent).not.toContain('raw-main.csv')
+    expect(dialog.textContent).not.toContain('raw-old.csv')
+    expect(dialog.textContent).toContain('原始输入文件受保护')
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/derived/delete'))).toBe(false)
+    dialog.querySelector<HTMLButtonElement>('[data-act="delete-dialog-confirm"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const deletePosts = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/derived/delete'))
+    expect(deletePosts).toHaveLength(1)
+    const postedPaths = (deletePosts[0]!.body.paths ?? []) as string[]
+    expect(postedPaths).toHaveLength(2)
+    expect([...postedPaths].sort()).toEqual([derivedA.path, derivedB.path].sort())
+    expect(postedPaths).not.toContain(rawMain.path)
+    expect(postedPaths).not.toContain(rawOld.path)
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/draft'))).toBe(false)
+    expect(container.querySelector('[data-role="derived-delete-dialog"]')).toBeNull()
+    const cleanerAfter = container.querySelector<HTMLElement>('#sd-cleaner')!
+    const rowsAfter = [...cleanerAfter.querySelectorAll<HTMLButtonElement>('[data-act="cleaning-source-select"]')]
+    expect(rowsAfter).toHaveLength(2)
+    expect(rowsAfter.map((item) => item.querySelector('.cl-src-name')?.textContent).sort()).toEqual(['raw-main.csv', 'raw-old.csv'])
+    expect(cleanerAfter.querySelector('[data-clean-field="derived-check"]')).toBeNull()
+    expect(cleanerAfter.querySelector('.cl-src-del')).toBeNull()
+    expect(cleanerAfter.querySelector('[data-role="conversation-summary"]')?.textContent).toContain('当前对话数据 2 个（原始 2 / 派生 0）')
+    expect(cleanState.conversation.files.map((file: any) => file.path).sort()).toEqual([rawMain.path, rawOld.path].sort())
+  })
+})
+
+describe('0.3.23 — empty conversation read-only presentation', () => {
+  it('renders no demo KPIs/items/series for the explicit empty snapshot and keeps the honest empty copy', () => {
+    const empty = {
+      pluginVersion: '0.3.23',
+      pythonVersion: '1.0.4',
+      generatedAt: '2026-12-28T00:00:00.000Z',
+      mode: 'empty',
+      live: {
+        schema: 'scidata-audit/v1', readonly: true, available: true, empty: true, rows: 0,
+        auditMode: 'empty-conversation', generatedAt: '2026-12-28T00:00:00.000Z', tool: 'scidata-pipeline', version: '1.0.4',
+        columns: [], columnTypes: {}, gates: { schema: 'EMPTY', quality: 'EMPTY', drift: 'EMPTY', overall: 'EMPTY' },
+        summary: { samples: 0, primaryMetric: null, mean: null, std: null, metrics: {}, groups: { idColumns: [], unique: {} }, cost: { count: null, mean: null, p50: null, max: null, total: null } },
+        fingerprint: null, input: { path: '', name: '', sha256: null, bytes: 0 },
+      },
+      series: null,
+      audit: { checked: 0, total: 0, algorithm: 'sha256', generatedAt: '2026-12-28T00:00:00.000Z', files: [] },
+      benchmark: {}, performance: {},
+      provenance: '当前对话暂无产出数据（未使用内置示例/默认 demo） · 只读审计为空 · 不引用构建期 demo 产物',
+      floating: { schema: FLOATING_SCHEMA, version: '0.3.23', revision: 1, source: 'refresh', servedAt: '2026-12-28T00:00:00.000Z' },
+    } as unknown as FloatingSnapshot
+    expect(isEmptySnapshot(empty)).toBe(true)
+    expect(isEmptySnapshot(parseSnapshot(realData as never))).toBe(false)
+    expect(liveKpis(empty)).toEqual([])
+    expect(buildItems(empty)).toEqual([])
+    expect(sampleSeries(empty)).toBeNull()
+    expect(seriesLabels(empty)).toEqual([])
+    expect(EMPTY_CONVERSATION_TITLE).toContain('当前对话暂无产出数据')
+    expect(EMPTY_CONVERSATION_HINT).toContain('未使用内置示例 sample_raw.csv')
+    expect(EMPTY_CONVERSATION_HINT).toContain('也未跨对话扫描')
   })
 })
 
@@ -1598,14 +1810,17 @@ describe('0.3.21 — managed baseline gate states, valid-count wording & no-trun
     expect(JSON.stringify(items.filter((i) => i.type === 'gate' || i.type === 'drift'))).not.toContain('"FAIL"')
   })
 
-  it('auto-bound sources label the rule origin as builtin/auto-derived, never demo.yaml', () => {
+  it('auto-bound and legacy sources all label rule origin as builtin/auto-derived, never demo.yaml', () => {
     const autoText = cleanerRulesOriginHint({ source: { kind: 'auto' }, defaultsConfig: 'configs/demo.yaml' })
     expect(autoText).toBe('内置默认规则 · 自动派生配置')
     expect(autoText).not.toContain('demo.yaml')
     const fileText = cleanerRulesOriginHint({ source: { kind: 'file' }, defaultsConfig: 'configs/demo.yaml' })
     expect(fileText).toBe('内置默认规则 · 自动派生配置')
     const defaultText = cleanerRulesOriginHint({ source: { kind: 'default' }, defaultsConfig: 'configs/demo.yaml' })
-    expect(defaultText).toBe('每行 configs/demo.yaml')
+    expect(defaultText).toBe('内置默认规则 · 自动派生配置')
+    const emptyText = cleanerRulesOriginHint({ source: { kind: 'empty' }, defaultsConfig: 'configs/demo.yaml' })
+    expect(emptyText).toBe('内置默认规则 · 自动派生配置')
+    expect(emptyText).not.toContain('demo.yaml')
   })
 
   it('KPI and card copy styles allow full wrapping instead of ellipsis/line-clamp truncation', () => {
