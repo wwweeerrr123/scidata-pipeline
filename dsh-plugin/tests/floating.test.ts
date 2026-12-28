@@ -1093,3 +1093,169 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(container.querySelector('.titlebar')?.textContent).toContain('rev 7')
   })
 })
+
+describe('0.3.20 — dynamic source snapshot, pending raw cards & cross-dataset gate tone', () => {
+  function rawSnapshot(opts: { confirmed?: boolean; withSeries?: boolean } = {}): FloatingSnapshot {
+    const rowsCount = 36
+    const cols = ['sim_id', 'step', 'value', 'cost_ms']
+    const rows: Array<Array<string | number | null>> = []
+    for (let i = 0; i < rowsCount; i += 1) {
+      const sim = `S${String(Math.floor(i / 3) + 1).padStart(2, '0')}`
+      const step = (i % 3) + 1
+      const value: string | number | null = i === 5 ? null : (i === 20 ? 9999 : 100 + (i % 7))
+      const cost: string | number | null = i === 11 ? null : 120 + (i % 5)
+      rows.push([sim, step, value, cost])
+    }
+    const confirmed = opts.confirmed === true
+    const live: Record<string, any> = {
+      ...realData.live,
+      auditMode: 'source-readonly',
+      rows: rowsCount,
+      input: { path: '/tmp/out/sim-cleanup/raw.csv', name: 'raw.csv', sha256: 'a'.repeat(64), bytes: 581 },
+      fingerprint: `sha256:${'a'.repeat(64)}`,
+      cleaning: confirmed ? {
+        rowsIn: 36, rowsOut: 36, rowsDropped: 0, missingCells: 4, missingRate: 0.0278, retainedRatio: 1,
+        filled: 4, clipped: 2, outlierCandidates: 2, fillStrategy: 'median', outlierMethod: 'iqr',
+        pending: false, fill: { sim_id: 0, step: 0, value: 2, cost_ms: 2 },
+        clip: { value: { low: 96.95, high: 103.95, clipped: 2 }, cost_ms: { clipped: 0 } },
+      } : {
+        rowsIn: 36, rowsOut: 36, rowsDropped: 0, missingCells: 4, missingRate: 0.0278, retainedRatio: 1,
+        filled: 0, clipped: 0, outlierCandidates: 2, fillStrategy: null, outlierMethod: null,
+        pending: true, fill: { sim_id: 0, step: 0, value: 2, cost_ms: 2 }, clip: {},
+      },
+      columns: [
+        { name: 'sim_id', type: 'categorical', count: 36, missingRatio: 0, filled: 0, clipped: 0, psi: null, ks: null, js: null, status: confirmed ? 'CROSS_DATASET' : 'PENDING', reasons: ['x'] },
+        { name: 'step', type: 'numeric', count: 36, missingRatio: 0, filled: 0, clipped: 0, psi: null, ks: null, js: null, status: confirmed ? 'CROSS_DATASET' : 'PENDING', reasons: ['x'] },
+        { name: 'value', type: 'numeric', count: 36, missingRatio: 0.0556, filled: confirmed ? 2 : 0, clipped: confirmed ? 2 : 0, psi: null, ks: null, js: null, status: confirmed ? 'CROSS_DATASET' : 'PENDING', reasons: ['x'] },
+        { name: 'cost_ms', type: 'numeric', count: 36, missingRatio: 0.0278, filled: confirmed ? 2 : 0, clipped: 0, psi: null, ks: null, js: null, status: confirmed ? 'CROSS_DATASET' : 'PENDING', reasons: ['x'] },
+      ],
+      gates: confirmed ? { schema: 'OK', quality: 'OK', drift: 'CROSS_DATASET', overall: 'CROSS_DATASET' } : { schema: 'PENDING', quality: 'PENDING', drift: 'CROSS_DATASET', overall: 'PENDING' },
+      drift: {
+        checked: 0, passed: 0, warned: 0, failed: 0, maxPsi: null,
+        baselineApplicable: false, baselineStatus: 'cross-dataset', baselineSource: 'examples/sample_raw.csv', baselineRows: 30,
+        needsRebuild: true,
+        message: '当前数据源 raw.csv（36 行）与内置 demo baseline（examples/sample_raw.csv，30 行）不是同一数据集：标记为跨数据集，已跳过旧 baseline 漂移比对；需重建 baseline 后再判定漂移，不误报 FAIL。',
+      },
+      baseline: { applicable: false, status: 'cross-dataset', source: 'examples/sample_raw.csv', rows: 30, message: '跨数据集 · 需重建 baseline' },
+      contract: { sha256: null, baselineSource: 'examples/sample_raw.csv', baselineApplicable: false, baselineStatus: 'cross-dataset', needsRebuild: true, message: '跨数据集 · 需重建 baseline' },
+      summary: {
+        samples: 36, primaryMetric: 'value',
+        metrics: {
+          value: { count: 34, mean: 100.46, std: 2.1, min: 96.95, max: 103.95 },
+          cost_ms: { count: 35, mean: 121.7, std: 4.2, min: 120, max: 124 },
+        },
+        groups: { idColumns: ['sim_id', 'step'], unique: { unique_sim_id: 12 } },
+        cost: { count: 35, mean: 121.7, p50: 122, max: 124, total: 4259 },
+      },
+      sourceNote: '只读原始输入画像（未确认清洗）',
+    }
+    const series = opts.withSeries === false ? null : {
+      source: 'out/sim-cleanup/raw.csv',
+      sha256: 'a'.repeat(64),
+      bytes: 581,
+      columns: cols,
+      rows,
+      rowsCount,
+      missingIndex: 5,
+      outlierIndex: 20,
+      primaryColumn: 'value',
+      costColumn: 'cost_ms',
+      note: '只读原始输入样本',
+    }
+    return {
+      ...realData,
+      live,
+      series,
+      audit: {
+        checked: 1,
+        total: 1,
+        algorithm: 'sha256',
+        generatedAt: '2026-12-28T00:00:00.000Z',
+        note: '当前绑定数据源的只读溯源',
+        files: [{ path: '/tmp/out/sim-cleanup/raw.csv', label: '只读输入 raw.csv', sha256: 'a'.repeat(64), bytes: 581, verified: true }],
+      },
+      provenance: '/tmp/out/sim-cleanup/raw.csv（只读输入 aaaaaaaaaaaaaaaa） · 不引用构建期 demo 产物',
+    } as unknown as FloatingSnapshot
+  }
+
+  it('renders pending raw audit: 36 rows across cards/series/details, no stale demo series, no false FAIL', () => {
+    const snap = rawSnapshot()
+    const series = sampleSeries(snap)
+    expect(series).not.toBeNull()
+    expect(series!.source).toBe('out/sim-cleanup/raw.csv')
+    expect(series!.rowsCount).toBe(36)
+    expect(series!.primaryColumn).toBe('value')
+    expect(series!.costColumn).toBe('cost_ms')
+    expect(seriesLabels(snap)).toHaveLength(36)
+    expect(seriesLabels(snap)[0]).toBe('S01·1')
+    expect(seriesLabels(snap)[35]).toBe('S12·3')
+
+    const kpis = liveKpis(snap)
+    expect(kpis[0].value).toBe('36')
+    expect(kpis.find((k) => k.id === 'clean:fill')).toMatchObject({ value: '0', tone: 'info' })
+    expect(kpis.find((k) => k.id === 'clean:fill')?.foot).toContain('待确认清洗')
+    expect(kpis.find((k) => k.id === 'clean:fill')?.foot).toContain('缺失 4 格')
+    expect(kpis.find((k) => k.id === 'clean:clip')?.foot).toContain('异常候选 2 处')
+    expect(kpis.find((k) => k.id === 'gate:overall')).toMatchObject({ value: 'PENDING', tone: 'info' })
+    expect(kpis.find((k) => k.id === 'drift:summary')).toMatchObject({ value: '跨数据集', tone: 'info' })
+    expect(kpis.find((k) => k.id === 'drift:summary')?.foot).toContain('需重建 baseline')
+
+    const comp = cellComposition(snap)
+    expect(comp?.rows).toBe(36)
+    expect(comp?.columns).toBe(4)
+    expect(comp?.missing).toBe(4)
+    expect(comp?.slices.find((s) => s.key === 'filled')).toMatchObject({ count: 4, label: '缺失（待确认清洗）' })
+    const tm = columnTreemap(snap)
+    expect(tm?.groups).toHaveLength(4)
+    expect(tm?.groups.flatMap((g) => g.cells).some((c) => c.key === 'filled' && c.label === '缺失（待清洗）')).toBe(true)
+
+    const items = buildItems(snap)
+    const sv = items.find((i) => i.id === 'series:value')!
+    expect(sv.title).toContain('value')
+    expect(sv.detail[0][1]).toBe('out/sim-cleanup/raw.csv · 36 行')
+    expect(sv.detail[2][1]).toContain('#6 S02·step 3')
+    expect(sv.detail[2][1]).toContain('待确认清洗')
+    expect(sv.detail[3][1]).toContain('9999')
+    expect(sv.detail[3][1]).toContain('异常候选')
+    expect(sv.detail.every(([, v]) => !v.includes('sample_raw'))).toBe(true)
+    expect(sv.detail.every(([, v]) => !v.includes('30 行'))).toBe(true)
+    expect(sv.value).toBe('34 有效 / 36 行')
+    const sc = items.find((i) => i.id === 'series:cost')!
+    expect(sc.detail[0][1]).toBe('out/sim-cleanup/raw.csv · 36 行')
+    expect(items.find((i) => i.id === 'clean:fill')?.status).toBe('info')
+    expect(items.find((i) => i.id === 'clean:clip')?.detail[1][1]).toBe('2')
+    expect(items.filter((i) => i.type === 'gate' || i.type === 'drift').every((i) => i.status === 'info')).toBe(true)
+    expect(items.find((i) => i.id === 'drift:summary')?.value).toContain('跨数据集')
+    expect(items.find((i) => i.id === 'drift:summary')?.value).toContain('需重建 baseline')
+    const colValue = items.find((i) => i.id === 'column:value')!
+    expect(colValue.value).toContain('PSI —')
+    expect(colValue.detail.find(([k]) => k === 'psi / ks / js')?.[1]).toBe('— / — / —')
+    const cleanAuditText = JSON.stringify(items.filter((i) => i.type === 'clean' || i.type === 'audit' || i.type === 'column'))
+    expect(cleanAuditText).not.toContain('sample_raw')
+    expect(cleanAuditText).not.toContain('examples/sample_raw.csv')
+  })
+
+  it('keeps confirmed cross-dataset gates informational (CROSS_DATASET, never FAIL) and shows cleaned fill/clip', () => {
+    const snap = rawSnapshot({ confirmed: true })
+    const kpis = liveKpis(snap)
+    expect(kpis.find((k) => k.id === 'clean:fill')).toMatchObject({ value: '4', tone: 'ok' })
+    expect(kpis.find((k) => k.id === 'clean:clip')).toMatchObject({ value: '2', tone: 'info' })
+    expect(kpis.find((k) => k.id === 'gate:overall')).toMatchObject({ value: '跨数据集', unit: '2/3', tone: 'info' })
+    expect(kpis.find((k) => k.id === 'drift:summary')).toMatchObject({ value: '跨数据集', tone: 'info' })
+    const items = buildItems(snap)
+    const gates = items.filter((i) => i.type === 'gate' || i.type === 'drift')
+    expect(gates.filter((i) => i.id === 'gate:schema' || i.id === 'gate:quality').every((i) => i.status === 'ok')).toBe(true)
+    expect(gates.filter((i) => i.id === 'gate:drift' || i.id === 'gate:overall' || i.id === 'drift:summary').every((i) => i.status === 'info')).toBe(true)
+    expect(gates.some((i) => i.status === 'fail')).toBe(false)
+    expect(items.find((i) => i.id === 'gate:overall')?.value).toBe('CROSS_DATASET')
+  })
+
+  it('shows no demo series fallback and emits no series items for a Parquet-style metadata-only source', () => {
+    const snap = rawSnapshot({ withSeries: false })
+    expect(sampleSeries(snap)).toBeNull()
+    expect(seriesLabels(snap)).toEqual([])
+    const items = buildItems(snap)
+    expect(items.some((i) => i.id.startsWith('series:'))).toBe(false)
+    expect(liveKpis(snap)[0].value).toBe('36')
+  })
+})
