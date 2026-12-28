@@ -100,6 +100,12 @@ export function esc(value: unknown): string {
     .replace(/'/g, '&#39;')
 }
 
+function basenameOf(path: unknown): string {
+  const text = String(path ?? '').replace(/[\\/]+$/, '')
+  const parts = text.split(/[\\/]/)
+  return parts[parts.length - 1] || text
+}
+
 function isRec(value: unknown): value is AnyRec {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -164,6 +170,15 @@ export function parseSnapshot(raw: unknown): FloatingSnapshot | null {
   return candidate
 }
 
+/** 0.3.23: true for the explicit empty-conversation read-only view (never a demo fallback). */
+export function isEmptySnapshot(snapshot: FloatingSnapshot | null | undefined): boolean {
+  if (!snapshot) return false
+  return snapshot.mode === 'empty' || rec(snapshot.live).empty === true
+}
+
+export const EMPTY_CONVERSATION_TITLE = '当前对话暂无产出数据'
+export const EMPTY_CONVERSATION_HINT = '未使用内置示例 sample_raw.csv（30 行 demo）或默认 demo 顶替，也未跨对话扫描。请先在当前对话生成或保存 CSV / JSONL / Parquet 数据；原始文件只读，确认后才清洗。'
+
 /** Compact KPI definitions shown first — real-time read-only audit metrics only. */
 export interface KpiDef {
   readonly id: string
@@ -178,6 +193,8 @@ export interface KpiDef {
 }
 
 export function liveKpis(snapshot: FloatingSnapshot): KpiDef[] {
+  // 0.3.23: an empty conversation shows an explicit empty state, never demo KPIs.
+  if (isEmptySnapshot(snapshot)) return []
   const live = rec(snapshot.live)
   const cleaning = rec(live.cleaning)
   const gates = rec(live.gates)
@@ -303,6 +320,8 @@ function gateStatus(value: unknown): ItemStatus {
 /** Flatten every real metric/artifact into a filterable, inspectable item. */
 export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
   const items: BrowserItem[] = []
+  // 0.3.23: no fake/zero metric rows and no demo artifacts for an empty conversation.
+  if (isEmptySnapshot(snapshot)) return items
   const live = rec(snapshot.live)
   const cleaning = rec(live.cleaning)
   const gates = rec(live.gates)
@@ -1459,6 +1478,15 @@ let cleaningName = ''
 // 0.3.16: explicit CSV source binding controls (shared state on the server).
 let cleaningSourcePath = ''
 let cleaningSourceBusy = false
+// 0.3.23: derived-result deletion controls (raw inputs are never selectable/deletable).
+let derivedChecked = new Set<string>()
+let derivedDeleteDialog: { open: boolean; paths: string[]; names: string[]; busy: boolean; error: string | null } = {
+  open: false,
+  paths: [],
+  names: [],
+  busy: false,
+  error: null,
+}
 let cleaningFetching = false
 let autoScanTimer: number | null = null
 let cleaningDraftTimer: number | null = null
@@ -1566,7 +1594,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.22')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.23')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1609,6 +1637,14 @@ function renderKpis(): void {
   if (!host) return
   const snap = snapshot()
   if (!snap) { host.innerHTML = '<div class="skeleton-row"><i></i><i></i><i></i><i></i><i></i><i></i></div>'; return }
+  if (isEmptySnapshot(snap)) {
+    host.innerHTML = `<div class="empty-banner" data-role="empty-state" data-empty="true">
+      <span class="empty-banner-ico">∅</span>
+      <span class="empty-banner-main"><b>${EMPTY_CONVERSATION_TITLE}</b><span>${esc(EMPTY_CONVERSATION_HINT)}</span></span>
+      <span class="empty-tags"><em>只读审计</em><em>确认后才清洗</em><em>不显示默认 demo</em></span>
+    </div>`
+    return
+  }
   const kpis = liveKpis(snap)
   host.innerHTML = kpis.map((kpi) => {
     const active = state.pinnedId === kpi.id || state.hoverId === kpi.id
@@ -1680,15 +1716,21 @@ function gatesBody(snap: FloatingSnapshot): string {
       <button type="button" class="btn-baseline" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="为当前绑定数据生成只读 baseline contract（写入插件派生目录，不修改原始文件，不自动清洗）">${cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'}</button>
       <span class="baseline-state">${baselineReady || (baselineSaved && !baselineNA) ? '基线已就绪' : baselineSavedSinceRun ? '基线已保存 · 待重新确认' : (cleaningState?.baselineManaged ? '已保存当前数据基线' : '当前为 ' + baselineLabel)}</span>
     </div>`
-  return `<div class="gates">${gateItem('schema', String(gates.schema ?? '—'))}${gateItem('quality', String(gates.quality ?? '—'))}${gateItem('drift', String(gates.drift ?? '—'))}${gateItem('overall', String(gates.overall ?? '—'))}</div>
+  return `<div class="gates-layout">
+    <div class="gates">${gateItem('schema', String(gates.schema ?? '—'))}${gateItem('quality', String(gates.quality ?? '—'))}${gateItem('drift', String(gates.drift ?? '—'))}${gateItem('overall', String(gates.overall ?? '—'))}</div>
     <div class="drift-line"><div class="drift-ring">${ringSvg(pass, 56, 6, baselineNA ? 'info' : (num(drift.failed) > 0 ? 'fail' : 'ok'))}</div>
       <div class="drift-facts">
         <div class="fact"><b>${baselineNA ? (baselineSavedSinceRun ? '待复验' : '—') : baselineReady ? '—' : `${fmtInt(drift.passed)}/${fmtInt(drift.checked)}`}</b><span>${baselineNA ? baselineLabel : baselineReady ? '待判定' : '列通过'}</span></div>
         <div class="fact"><b>${drift.maxPsi === null || drift.maxPsi === undefined || baselineReady ? '—' : num(drift.maxPsi).toFixed(3)}</b><span>max PSI</span></div>
         <div class="fact"><b>${baselineNA ? (baselineSavedSinceRun ? '已保存' : '需重建') : baselineReady ? '基线就绪' : `${fmtInt(drift.warned)} / ${fmtInt(drift.failed)}`}</b><span>${baselineNA ? 'baseline' : baselineReady ? '待清洗' : '告警/失败'}</span></div>
-      </div></div>
-    <div class="hint-line">${contractLine}</div>
-    ${baselineAction}`
+      </div>
+    </div>
+    <div class="baseline-panel" data-role="gate-baseline-panel">
+      <div class="baseline-head"><b>漂移基线</b><span class="baseline-pill">${baselineNA ? (baselineSavedSinceRun ? '已保存 · 待复验' : baselineLabel) : baselineReady ? '基线已就绪' : '只读校验'}</span></div>
+      <div class="hint-line">${contractLine}</div>
+      ${baselineAction}
+    </div>
+  </div>`
 }
 
 function cleanBody(snap: FloatingSnapshot): string {
@@ -1994,6 +2036,23 @@ function renderCards(): void {
   if (!host) return
   const snap = snapshot()
   if (!snap) { host.innerHTML = '<div class="skeleton-card"></div><div class="skeleton-card"></div>'; return }
+  if (isEmptySnapshot(snap)) {
+    host.innerHTML = `<section class="card span-12 empty-card" data-card="empty" data-role="empty-state" data-empty="true">
+      <header class="card-head"><h3>${EMPTY_CONVERSATION_TITLE}</h3><em>Empty conversation · read-only</em></header>
+      <div class="empty-body">
+        <div class="empty-body-main">
+          <b>这里只展示当前对话内真实产出的数据；没有数据时保持为空。</b>
+          <p>${esc(EMPTY_CONVERSATION_HINT)}</p>
+        </div>
+        <div class="empty-steps">
+          <span><i>1</i>在当前对话生成原始 CSV / JSONL / Parquet</span>
+          <span><i>2</i>左侧数据面板只读识别列与可用数值列</span>
+          <span><i>3</i>调整规则后点击「确认并清洗」才执行</span>
+        </div>
+      </div>
+    </section>`
+    return
+  }
   const audit = rec(snap.audit)
   const series = sampleSeries(snap)
   host.innerHTML = `
@@ -2021,15 +2080,15 @@ function renderCards(): void {
       <header class="card-head"><h3>列画像 · Column profile</h3><em>${fmtInt(arr(rec(snap.live).columns).length)} 列 · 点击行固定详情</em></header>
       <div class="colrows">${liveColsRows(snap)}</div>
     </section>
-    <section class="card span-4" data-card="gates">
-      <header class="card-head"><h3>质量门禁与漂移校验</h3><em>Read-only gates</em></header>
+    <section class="card span-12" data-card="gates">
+      <header class="card-head"><h3>质量门禁与漂移校验</h3><em>Read-only gates · 完整状态不截断</em></header>
       ${gatesBody(snap)}
     </section>
-    <section class="card span-4" data-card="timeline">
+    <section class="card span-6" data-card="timeline">
       <header class="card-head"><h3>运行时间轴 · 清洗阶段</h3><em>只读阶段 · 非耗时</em></header>
       ${stageBody(snap)}
     </section>
-    <section class="card span-4" data-card="perf">
+    <section class="card span-6" data-card="perf">
       <header class="card-head"><h3>性能与包体</h3><em>真实基准</em></header>
       ${perfBody(snap)}
     </section>
@@ -2102,6 +2161,10 @@ function renderInspectorTools(): void {
 function renderList(): void {
   const host = root?.querySelector<HTMLElement>('[data-region="list"]')
   if (!host) return
+  if (isEmptySnapshot(snapshot())) {
+    host.innerHTML = `<li class="empty" data-role="empty-state" data-empty="true">${EMPTY_CONVERSATION_TITLE}：未加载内置示例（sample_raw.csv · 30 行 demo），因此没有可列出的指标。</li>`
+    return
+  }
   if (visibleCache.length === 0) {
     host.innerHTML = '<li class="empty">没有匹配的指标。调整筛选或搜索关键词。</li>'
     return
@@ -2130,6 +2193,14 @@ function prettyJson(value: unknown): string {
 function renderDetail(): void {
   const host = root?.querySelector<HTMLElement>('[data-region="detail"]')
   if (!host) return
+  if (isEmptySnapshot(snapshot())) {
+    host.innerHTML = `<div class="detail-empty" data-role="empty-state" data-empty="true">
+        <div class="detail-empty-ico">∅</div>
+        <b>${EMPTY_CONVERSATION_TITLE}</b>
+        <span>未使用内置示例/默认 demo 顶替；当前没有可展示的逐项详情。请先在当前对话生成真实数据，再在左侧只读审计并确认清洗。</span>
+      </div>`
+    return
+  }
   const { item, mode } = currentDetailItem()
   if (!item) {
     host.innerHTML = `<div class="detail-empty">
@@ -2174,7 +2245,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${flashText || esc(`下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.22'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.23'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -2237,11 +2308,14 @@ function optionHtml(value: string, label: string, selected: boolean, disabled = 
   return `<option value="${esc(value)}"${selected ? ' selected' : ''}${disabled ? ' disabled' : ''}>${esc(label)}</option>`
 }
 
-/** 0.3.21: never show the demo config path when the cleaner is bound to a real/auto source. */
-export function cleanerRulesOriginHint(st: { source?: { kind?: string | null } | null; defaultsConfig?: string | null }): string {
-  return String(st.source?.kind ?? 'default') === 'default'
-    ? `每行 ${st.defaultsConfig ?? 'configs/demo.yaml'}`
-    : '内置默认规则 · 自动派生配置'
+/**
+ * 0.3.23: there is no demo/default data source anymore. Default rules always
+ * come from the same built-in defaults as the chat tool (auto-derived config
+ * in memory); never show the misleading `configs/demo.yaml` path when binding
+ * a real/auto conversation source.
+ */
+export function cleanerRulesOriginHint(_st: { source?: { kind?: string | null } | null; defaultsConfig?: string | null }): string {
+  return '内置默认规则 · 自动派生配置'
 }
 
 function renderCleanerRun(run: CleaningRunRecord | null): string {
@@ -2304,28 +2378,56 @@ function conversationSignature(st: CleaningStatePayload): string {
 }
 
 function renderConversationItem(file: ConversationDataFile): string {
+  const derived = file.derived === true || file.role === 'derived-output'
+  const deletable = derived && file.deletable !== false
+  const checked = derivedChecked.has(file.path)
   const badges = [
     `<span class="cl-src-badge ${file.latest ? 'is-latest' : 'is-history'}">${file.latest ? '最新' : '历史'}</span>`,
-    `<span class="cl-src-badge ${file.derived ? 'is-derived' : 'is-raw'}">${esc(file.roleLabel)}</span>`,
+    `<span class="cl-src-badge ${derived ? 'is-derived' : 'is-raw'}">${esc(file.roleLabel)}</span>`,
     file.selected ? '<span class="cl-src-badge is-selected">已选择</span>' : '',
   ].join('')
   const rows = file.rowCount !== null && file.rowCount !== undefined ? `${fmtInt(file.rowCount)} 行` : '行数待读取'
-  return `<button type="button" class="cl-src-item${file.selected ? ' is-active' : ''}${file.derived ? ' is-derived' : ''}" data-act="cleaning-source-select" data-path="${esc(file.path)}" data-source-role="${esc(file.role)}" aria-pressed="${file.selected ? 'true' : 'false'}" title="${esc(file.path)}">
-      <span class="cl-src-top"><span class="cl-src-name">${esc(file.name)}</span>${badges}</span>
-      <span class="cl-src-meta"><span>${esc(file.formatLabel)}</span><span>${rows}</span><span>${esc(cleanerFileTime(file.modifiedAt))}</span></span>
-      <span class="cl-src-path">${esc(file.relativePath)} · ${esc(file.sourceLabel)}</span>
-    </button>`
+  return `<div class="cl-src-row${file.selected ? ' is-active' : ''}${derived ? ' is-derived' : ' is-raw'}" data-source-row data-path="${esc(file.path)}" data-source-role="${esc(file.role)}" data-deletable="${deletable ? 'true' : 'false'}">
+      <button type="button" class="cl-src-item${file.selected ? ' is-active' : ''}${derived ? ' is-derived' : ''}" data-act="cleaning-source-select" data-path="${esc(file.path)}" data-source-role="${esc(file.role)}" aria-pressed="${file.selected ? 'true' : 'false'}" title="${esc(file.path)}">
+        <span class="cl-src-top"><span class="cl-src-name">${esc(file.name)}</span>${badges}</span>
+        <span class="cl-src-meta"><span>${esc(file.formatLabel)}</span><span>${rows}</span><span>${esc(cleanerFileTime(file.modifiedAt))}</span></span>
+        <span class="cl-src-path">${esc(file.relativePath)} · ${esc(file.sourceLabel)}</span>
+      </button>
+      ${deletable
+        ? `<span class="cl-src-tools">
+            <label class="cl-derived-check" title="勾选用于批量删除派生结果（删除前需确认；原始输入受保护）"><input type="checkbox" data-clean-field="derived-check" data-path="${esc(file.path)}"${checked ? ' checked' : ''} aria-label="勾选派生结果 ${esc(file.name)}"><span>选中</span></label>
+            <button type="button" class="cl-src-del" data-act="cleaning-derived-delete" data-path="${esc(file.path)}" title="删除该派生结果（删除前需确认；原始输入受保护）">删除</button>
+          </span>`
+        : '<span class="cl-src-tools"><span class="cl-src-protected" title="原始输入文件只读，无删除入口">原始输入 · 受保护</span></span>'}
+    </div>`
 }
 
-function renderConversationHistory(conversation: ConversationScopeInfo): string {
-  const groups = conversation.groups ?? []
-  if (groups.length === 0 || groups.every((group) => group.files.length === 0)) {
-    return '<div class="cl-empty-inline" data-role="cleaner-history-empty">当前对话暂无产出的 CSV / JSONL / Parquet 文件；只有本对话内产生的数据可被展示、审计和清洗。</div>'
+/** 0.3.23: one unified, time-sorted current-conversation data list (no latest/history split). */
+function renderConversationList(conversation: ConversationScopeInfo): string {
+  const files = [...(conversation.files ?? [])].sort((a, b) => {
+    const am = Number.isFinite(Number(a.modifiedMs)) ? Number(a.modifiedMs) : Date.parse(a.modifiedAt) || 0
+    const bm = Number.isFinite(Number(b.modifiedMs)) ? Number(b.modifiedMs) : Date.parse(b.modifiedAt) || 0
+    return (bm - am) || a.path.localeCompare(b.path)
+  })
+  const rawCount = files.filter((file) => !file.derived && file.role !== 'derived-output').length
+  const derivedFiles = files.filter((file) => file.derived || file.role === 'derived-output')
+  const derivedCount = derivedFiles.length
+  if (files.length === 0) {
+    return `<div class="cl-empty-inline cl-data-empty" data-role="cleaner-history-empty">当前对话暂无产出的 CSV / JSONL / Parquet 文件；未使用内置示例 sample_raw.csv（30 行 demo）顶替。请先在当前对话生成或保存数据。</div>`
   }
-  return `<div class="cl-history" data-role="cleaner-conversation-history">${groups.map((group) => `<div class="cl-history-group" data-source-group="${esc(group.id)}">
-        <div class="cl-history-title"><span>${esc(group.label)}</span><span class="cl-hint">${fmtInt(group.count)} 个文件</span></div>
-        ${group.files.map(renderConversationItem).join('')}
-      </div>`).join('')}</div>`
+  const activeChecked = derivedFiles.filter((file) => derivedChecked.has(file.path)).length
+  const allChecked = derivedCount > 0 && activeChecked === derivedCount
+  return `<div class="cl-data-list" data-role="cleaner-conversation-list">
+    <div class="cl-data-toolbar" data-role="derived-toolbar">
+      <span class="cl-hint" data-role="conversation-summary">当前对话数据 ${fmtInt(files.length)} 个（原始 ${rawCount} / 派生 ${derivedCount}）· 按时间倒序 · 默认最新原始输入</span>
+      ${derivedCount > 0 ? `<div class="cl-batch-actions">
+        <label class="cl-select-all" title="勾选全部派生结果（绝不勾选原始输入）"><input type="checkbox" data-clean-field="derived-check-all"${allChecked ? ' checked' : ''} aria-label="全选派生结果"><span>全选派生</span></label>
+        <button type="button" class="cl-mini cl-danger" data-act="cleaning-derived-delete-selected"${activeChecked > 0 ? '' : ' disabled'} data-role="delete-selected-btn">删除所选（${activeChecked}）</button>
+      </div>` : ''}
+    </div>
+    <div class="cl-history cl-conversation-list" data-role="cleaner-conversation-history">${files.map(renderConversationItem).join('')}</div>
+    ${derivedCount > 0 ? '<div class="cl-hint cl-delete-hint">派生结果（cleaned.csv 等）可单条删除或勾选批量删除，删除前需二次确认；原始输入文件只读且受保护，绝不会被删除或误选。</div>' : ''}
+  </div>`
 }
 
 function renderCleaner(): void {
@@ -2350,16 +2452,20 @@ function renderCleaner(): void {
   const sourceInfo: AnyRec = rec(st.source)
   const sourceBound = Boolean(sourceInfo.bound)
   const sourceBad = !st.input.exists || cols.length === 0
-  const sourceKind = String(sourceInfo.kind ?? 'default')
+  const sourceKind = String(sourceInfo.kind ?? 'empty')
   const conversation = cleanerConversation(st)
-  const sourceMode: 'latest' | 'history' = st.sourceMode === 'history' || sourceInfo.mode === 'history' ? 'history' : 'latest'
-  const sourceChip = sourceMode === 'history'
-    ? (sourceKind === 'file' ? (sourceInfo.derived === true ? '本对话历史 · 派生结果' : '本对话历史 · 原始输入') : '本对话历史 · 待选择')
-    : sourceKind === 'auto'
-      ? '当前对话 · 最新原始输入'
-      : '当前对话 · 同源 demo.yaml'
+  const sourceChip = sourceKind === 'auto'
+    ? '当前对话 · 最新原始输入'
+    : sourceKind === 'file'
+      ? (sourceInfo.derived === true ? '当前对话 · 派生结果' : '当前对话 · 历史原始输入')
+      : '当前对话 · 暂无数据'
   const sourceHint = String(st.sourceHint ?? '')
   const rulesOriginHint = cleanerRulesOriginHint(st)
+  const conversationFiles = conversation.files ?? []
+  const derivedPaths = new Set(conversationFiles.filter((file) => file.derived || file.role === 'derived-output').map((file) => file.path))
+  for (const path of [...derivedChecked]) {
+    if (!derivedPaths.has(path)) derivedChecked.delete(path)
+  }
   const baseline = st.baseline
   const baselineReady = baseline?.applicable === true
   const baselineStatus = String(baseline?.status ?? 'missing')
@@ -2384,34 +2490,22 @@ function renderCleaner(): void {
       <span class="chip cl-chip" title="${esc(st.defaultsSource)}">${esc(sourceChip)}</span>
     </div>
     <div class="cl-body">
-      <section class="cl-sec" data-cleaning-source-kind="${esc(sourceKind)}" data-cleaning-source-mode="${esc(sourceMode)}">
-        <div class="cl-label">数据源 <span class="cl-hint">${st.input.exists ? `${esc(st.input.name)} · ${fmtInt(st.rowCount)} 行` : '未找到数据文件'}</span></div>
+      <section class="cl-sec" data-cleaning-source-kind="${esc(sourceKind)}">
+        <div class="cl-label">当前对话数据 <span class="cl-hint">${st.input.exists ? `${esc(st.input.name)} · ${fmtInt(st.rowCount)} 行` : '当前对话暂无数据'}</span></div>
         <div class="cl-source-box${sourceBad ? ' is-bad' : sourceBound ? ' is-bound' : ''}" data-cleaning-source="true">
           <div class="cl-scope" data-role="cleaner-conversation-scope">
             <span class="cl-scope-tag">${esc(conversation.label)}</span>
             <span class="cl-scope-note">${esc(conversation.note)}</span>
           </div>
-          <label class="cl-field cl-source-mode">
-            <span>数据源范围</span>
-            <select class="cl-select" data-clean-field="sourceMode" data-role="cleaner-source-mode" aria-label="切换当下最新数据或本对话历史数据" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>
-              ${optionHtml('latest', `当下最新数据${conversation.latestName ? `（${conversation.latestName}）` : '（本对话无原始产出时回退同源 demo）'}`, sourceMode === 'latest')}
-              ${optionHtml('history', `本对话历史数据（${fmtInt(conversation.total)} 个文件）`, sourceMode === 'history')}
-            </select>
-          </label>
-          ${sourceMode === 'latest'
-            ? `<div class="cl-source-current" data-role="cleaner-latest-source">
-                <div class="cl-src-top"><span class="cl-src-name">${conversation.latestName ? esc(conversation.latestName) : '同源默认 demo（本对话暂无原始产出）'}</span>${conversation.latestName ? '<span class="cl-src-badge is-latest">最新</span>' : ''}</div>
-                <div class="cl-hint">${conversation.latestName ? '自动跟随本对话最新产出的原始输入；新文件产出时只读自动切换，不自动清洗' : `当前对话原始输入 0 个 · 派生结果 ${fmtInt(conversation.derivedCount)} 个${conversation.derivedCount > 0 ? '，可在「本对话历史数据」中查看' : ''}`}</div>
-              </div>`
-            : renderConversationHistory(conversation)}
-          ${sourceBound || sourceKind === 'file' ? `<div class="cl-source-actions"><button type="button" class="cl-mini" data-act="cleaning-source-default" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>回到当下最新数据</button></div>` : ''}
+          ${renderConversationList(conversation)}
+          ${sourceKind === 'file' ? `<div class="cl-source-actions"><button type="button" class="cl-mini" data-act="cleaning-source-default" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>回到最新原始输入</button></div>` : ''}
           <details class="cl-advanced" data-role="cleaner-advanced">
-            <summary>高级：按路径选择本对话历史文件</summary>
+            <summary>高级：按路径选择本对话文件</summary>
             <div class="cl-preset-row">
-              <input class="cl-input" data-role="cleaner-source-path" type="text" placeholder="仅限本对话历史内文件（相对当前对话目录或绝对路径）" value="${esc(cleaningSourcePath)}" aria-label="选择本对话历史数据文件路径">
+              <input class="cl-input" data-role="cleaner-source-path" type="text" placeholder="仅限当前对话数据列表内文件（相对当前对话目录或绝对路径）" value="${esc(cleaningSourcePath)}" aria-label="选择当前对话数据文件路径">
               <button type="button" class="cl-mini cl-save" data-act="cleaning-source-path" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>${cleaningSourceBusy ? '选择中…' : '选择'}</button>
             </div>
-            <div class="cl-hint">仅可切换到当前对话历史列表中的原始输入或派生结果；不属于本对话的文件会被拒绝，不跨对话扫描。</div>
+            <div class="cl-hint">仅可切换到当前对话数据列表中的原始输入或派生结果；不属于本对话的文件会被拒绝，不跨对话扫描。</div>
           </details>
           ${sourceHint ? `<div class="cl-source-hint${sourceBad ? ' is-bad' : sourceBound ? ' is-ok' : ''}" data-role="cleaner-source-hint">${esc(sourceHint)}</div>` : ''}
         </div>
@@ -2433,8 +2527,8 @@ function renderCleaner(): void {
       </section>
 
       <section class="cl-sec">
-        <div class="cl-label">目标列 <span class="cl-hint">数值列 · 至少 1 个${st.input.exists ? ` · ${esc(st.input.name)}` : ' · 数据不可用'}</span></div>
-        <div class="cl-checks" data-role="cleaner-columns">${colChecks || `<span class="cl-empty-inline" data-clean-no-columns="true">${esc(sourceHint || '未发现可用数值列，请在「数据源」绑定 CSV / JSONL / Parquet 文件')}</span>`}</div>
+        <div class="cl-label">目标列 <span class="cl-hint">数值列 · 至少 1 个${st.input.exists ? ` · ${esc(st.input.name)}` : ' · 当前对话暂无数据'}</span></div>
+        <div class="cl-checks" data-role="cleaner-columns">${colChecks || `<span class="cl-empty-inline" data-clean-no-columns="true">${esc(sourceHint || '当前对话暂无可用数值列：请先在当前对话生成或保存包含数值列的 CSV / JSONL / Parquet 数据（未使用内置 demo 顶替）')}</span>`}</div>
       </section>
 
       <section class="cl-sec cl-fields">
@@ -2472,26 +2566,31 @@ function renderCleaner(): void {
         </div>
       </section>
 
+      <section class="cl-sec cl-run">
+        <div class="cl-label">最近一次确认结果 <span class="cl-hint">${st.input.exists ? `输入 ${fmtInt(st.rowCount)} 行 · ${esc(rulesOriginHint)}` : '当前对话暂无数据'}</span></div>
+        ${renderCleanerRun(st.lastRun)}
+      </section>
+    </div>
+    <div class="cl-footer" data-role="cleaner-footer">
       <div class="cl-status-row">
         <span class="pill pill-${status.tone}" data-role="cleaner-pill"><i></i>${esc(status.text)}</span>
         <span class="cl-sync" data-role="cleaner-sync">${dirty ? '未确认 · 结果未刷新' : '两侧面板规则同步'}</span>
       </div>
+      <section class="cl-sec cl-baseline" data-role="cleaner-baseline">
+        <div class="cl-label">漂移基线 <span class="cl-hint">${esc(baselineStateShort)}</span></div>
+        <div class="cl-baseline-box">
+          <div class="cl-baseline-msg">${esc(baselineTitle)}</div>
+          <div class="cl-baseline-row">
+            <button type="button" class="cl-mini cl-save" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="为当前绑定数据生成只读 baseline contract（写入插件派生目录，不修改原始文件，不自动清洗）">${cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'}</button>
+            <span class="cl-hint">${st.input.exists ? '只读生成 · 不修改原始文件 · 不自动清洗' : '当前对话暂无数据，无法保存基线'}</span>
+          </div>
+        </div>
+      </section>
       <div class="cl-actions">
         <button type="button" class="cl-btn ghost" data-act="cleaning-reset" ${cleaningBusy ? 'disabled' : ''}>恢复默认</button>
         <button type="button" class="cl-btn primary" data-act="cleaning-confirm" ${disabled ? 'disabled' : ''} title="只有点击确认后才触发 Python Core 1.0.4 清洗并刷新两侧面板">${cleaningBusy || st.running ? '正在清洗…' : '确认并清洗'}</button>
       </div>
       <div class="cl-note">不点「确认」不会自动清洗；原始文件与配置只读不改；结果写入独立派生目录并留痕可追溯。Python 核心 1.0.4。</div>
-      <section class="cl-sec cl-baseline" data-role="cleaner-baseline">
-        <div class="cl-label">漂移基线 <span class="cl-hint">${esc(baselineStateShort)}</span></div>
-        <div class="cl-baseline-box">
-          <div class="cl-baseline-msg">${esc(baselineTitle)}</div>
-          <button type="button" class="cl-mini cl-save" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="为当前绑定数据生成只读 baseline contract（写入插件派生目录，不修改原始文件，不自动清洗）">${cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'}</button>
-        </div>
-      </section>
-      <section class="cl-sec cl-run">
-        <div class="cl-label">最近一次确认结果 <span class="cl-hint">${st.input.exists ? `输入 ${fmtInt(st.rowCount)} 行 · ${esc(rulesOriginHint)}` : '数据不可用'}</span></div>
-        ${renderCleanerRun(st.lastRun)}
-      </section>
     </div>`
   cleaningLastRenderKey = cleaningRenderKey(st)
 }
@@ -2581,6 +2680,18 @@ function applyCleaningState(next: CleaningStatePayload | null, options: { force?
     || JSON.stringify(next.presets) !== JSON.stringify(prev.presets)
     || JSON.stringify(next.defaults) !== JSON.stringify(prev.defaults)
   cleaningState = next
+  // 0.3.23: keep batch-delete selections / confirmation dialog consistent with
+  // the latest conversation list (raw inputs can never enter this set).
+  const validDerived = new Set((next.conversation?.files ?? []).filter((file) => file.derived || file.role === 'derived-output').map((file) => file.path))
+  for (const path of [...derivedChecked]) {
+    if (!validDerived.has(path)) derivedChecked.delete(path)
+  }
+  if (derivedDeleteDialog.open) {
+    const remaining = derivedDeleteDialog.paths.filter((path) => validDerived.has(path))
+    if (remaining.length === 0) derivedDeleteDialog = { open: false, paths: [], names: [], busy: false, error: null }
+    else derivedDeleteDialog = { ...derivedDeleteDialog, paths: remaining, names: remaining.map((path) => basenameOf(path)) }
+    renderDerivedDeleteDialog()
+  }
   if (options.force || structural) renderCleaner()
   else {
     cleaningLastRenderKey = cleaningRenderKey(next)
@@ -2630,6 +2741,107 @@ async function postCleaning(path: string, body: Record<string, unknown>): Promis
   } catch (error) {
     return { ok: false, status: 0, data: { error: error instanceof Error ? error.message : String(error) } }
   }
+}
+
+function isDeletableDerived(file: ConversationDataFile): boolean {
+  const derived = file.derived === true || file.role === 'derived-output'
+  return derived && file.deletable !== false
+}
+
+function syncDerivedToolbar(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
+  if (!host) return
+  const derived = (cleaningState?.conversation?.files ?? []).filter(isDeletableDerived)
+  const active = derived.filter((file) => derivedChecked.has(file.path)).length
+  const all = host.querySelector<HTMLInputElement>('input[data-clean-field="derived-check-all"]')
+  if (all) all.checked = derived.length > 0 && active === derived.length
+  const button = host.querySelector<HTMLButtonElement>('[data-role="delete-selected-btn"]')
+  if (button) {
+    button.disabled = active === 0 || derivedDeleteDialog.busy
+    button.textContent = `删除所选（${active}）`
+  }
+}
+
+function renderDerivedDeleteDialog(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="modal"]')
+  if (!host) return
+  const dialog = derivedDeleteDialog
+  if (!dialog.open) { host.innerHTML = ''; return }
+  const items = dialog.paths.map((path, index) => `<li><b>${esc(dialog.names[index] ?? basenameOf(path))}</b><span>${esc(path)}</span></li>`).join('')
+  host.innerHTML = `<div class="modal-backdrop" data-role="derived-delete-backdrop">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="sd-del-title" data-role="derived-delete-dialog">
+      <div class="modal-head"><b id="sd-del-title">确认删除派生结果</b><span class="modal-badge">仅派生输出 · 删除前确认</span></div>
+      <div class="modal-body">
+        <div class="modal-warn">将删除以下 <b>${fmtInt(dialog.paths.length)}</b> 个派生结果（已清洗输出，删除后不可恢复）：</div>
+        <ul class="modal-list">${items}</ul>
+        <div class="modal-protect"><b>原始输入文件受保护：</b>原始 CSV / JSONL / Parquet 只读且不会出现在删除范围；删除只刷新列表与只读审计，不会自动执行清洗，也不会修改原始文件。</div>
+        ${dialog.error ? `<div class="modal-error" data-role="delete-dialog-error">${esc(dialog.error)}</div>` : ''}
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="cl-btn ghost" data-act="delete-dialog-cancel" ${dialog.busy ? 'disabled' : ''}>取消</button>
+        <button type="button" class="cl-btn danger" data-act="delete-dialog-confirm" ${dialog.busy ? 'disabled' : ''}>${dialog.busy ? '正在删除…' : '确认删除派生结果'}</button>
+      </div>
+    </div>
+  </div>`
+}
+
+function openDerivedDeleteDialog(paths: string[]): void {
+  if (!cleaningState) return
+  const files = cleaningState.conversation?.files ?? []
+  const chosen: string[] = []
+  for (const path of paths) {
+    if (!path || chosen.includes(path)) continue
+    const file = files.find((item) => item.path === path)
+    if (!file) {
+      cleaningError = `未在当前对话数据列表找到要删除的派生结果：${basenameOf(path)}；未删除任何文件。`
+      renderCleaner()
+      return
+    }
+    if (!isDeletableDerived(file)) {
+      cleaningError = `原始输入文件受保护，禁止删除：${file.name}。未删除任何文件。`
+      renderCleaner()
+      return
+    }
+    chosen.push(path)
+  }
+  if (chosen.length === 0) {
+    cleaningError = '请先勾选或选择要删除的派生结果（已清洗输出）；原始输入不可删除。'
+    renderCleaner()
+    return
+  }
+  derivedDeleteDialog = { open: true, paths: chosen, names: chosen.map((path) => basenameOf(path)), busy: false, error: null }
+  renderDerivedDeleteDialog()
+}
+
+function closeDerivedDeleteDialog(): void {
+  if (derivedDeleteDialog.busy) return
+  derivedDeleteDialog = { open: false, paths: [], names: [], busy: false, error: null }
+  renderDerivedDeleteDialog()
+}
+
+async function confirmDerivedDelete(): Promise<void> {
+  if (!derivedDeleteDialog.open || derivedDeleteDialog.busy) return
+  const paths = [...derivedDeleteDialog.paths]
+  derivedDeleteDialog = { ...derivedDeleteDialog, busy: true, error: null }
+  renderDerivedDeleteDialog()
+  const result = await postCleaning('/api/cleaning/derived/delete', { paths, clientId: CLEANER_CLIENT_ID })
+  if (result.ok && result.data?.ok) {
+    for (const path of paths) derivedChecked.delete(path)
+    const deleted = arr<AnyRec>(result.data.deleted)
+    derivedDeleteDialog = { open: false, paths: [], names: [], busy: false, error: null }
+    renderDerivedDeleteDialog()
+    cleaningError = null
+    if (result.data.state) applyCleaningState(result.data.state as unknown as CleaningStatePayload, { force: true })
+    await fetchSnapshot()
+    renderCleaner()
+    flash(`已删除 ${fmtInt(deleted.length)} 个派生结果 · 原始输入未改动、未自动清洗`)
+    return
+  }
+  const message = String(result.data?.error ?? `删除派生结果失败 (${result.status})`)
+  derivedDeleteDialog = { ...derivedDeleteDialog, busy: false, error: message }
+  if (result.data?.state) applyCleaningState(result.data.state as unknown as CleaningStatePayload, { force: true })
+  renderDerivedDeleteDialog()
+  renderCleaner()
 }
 
 function scheduleCleaningDraft(rules: CleaningRules, presetId: string | null): void {
@@ -2727,7 +2939,7 @@ async function bindCleaningSource(kind: 'latest' | 'history' | 'path' | 'default
   if (kind === 'path') {
     const path = (selectedPath ?? cleaningSourcePath).trim()
     if (!path) {
-      cleaningError = '请输入要选择的本对话历史数据文件路径（可相对当前对话目录）'
+      cleaningError = '请输入要选择的当前对话数据文件路径（可相对当前对话目录）'
       renderCleaner()
       return
     }
@@ -2737,7 +2949,7 @@ async function bindCleaningSource(kind: 'latest' | 'history' | 'path' | 'default
     body.kind = 'history'
     if (selectedPath && selectedPath.trim()) body.path = selectedPath.trim()
   } else {
-    body.kind = kind === 'default' ? 'default' : 'latest'
+    body.kind = 'latest'
   }
   cleaningSourceBusy = true
   cleaningError = null
@@ -2753,8 +2965,12 @@ async function bindCleaningSource(kind: 'latest' | 'history' | 'path' | 'default
     // never runs cleaning (confirm remains the only trigger).
     await fetchSnapshot()
     const cols = state.availableColumns?.length ?? 0
-    const action = state.sourceMode === 'history' ? '已切换本对话历史数据' : '已切换到当下最新数据'
-    flash(`${action} · ${state.input.name} · ${fmtInt(state.rowCount)} 行 · ${cols} 个可用数值列 · 只读审计未清洗`)
+    const action = !state.input.exists
+      ? '当前对话暂无数据'
+      : state.source?.kind === 'file'
+        ? '已选择当前对话文件'
+        : '已回到最新原始输入'
+    flash(`${action}${state.input.name ? ` · ${state.input.name} · ${fmtInt(state.rowCount)} 行 · ${cols} 个可用数值列` : ''} · 只读审计未清洗`)
   } else {
     cleaningError = String(result.data?.error ?? `切换数据源失败 (${result.status})`)
     renderCleaner()
@@ -2828,9 +3044,31 @@ function onCleaningChange(event: Event): void {
   if (!target || !cleaningState) return
   const field = target.dataset.cleanField
   if (!field) return
-  if (field === 'sourceMode') {
-    if (target.value === 'history') void bindCleaningSource('history')
-    else if (target.value === 'latest') void bindCleaningSource('latest')
+  if (field === 'derived-check') {
+    const input = target as HTMLInputElement
+    const path = input.dataset.path ?? ''
+    const file = (cleaningState.conversation?.files ?? []).find((item) => item.path === path)
+    if (!file || !isDeletableDerived(file)) {
+      input.checked = false
+      cleaningError = '原始输入文件受保护，不可勾选删除；仅派生结果（已清洗输出）可删除。'
+      return
+    }
+    if (input.checked) derivedChecked.add(path)
+    else derivedChecked.delete(path)
+    cleaningError = null
+    syncDerivedToolbar()
+    return
+  }
+  if (field === 'derived-check-all') {
+    const input = target as HTMLInputElement
+    const derived = (cleaningState.conversation?.files ?? []).filter(isDeletableDerived)
+    derivedChecked = new Set(input.checked ? derived.map((file) => file.path) : [])
+    const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
+    host?.querySelectorAll<HTMLInputElement>('input[data-clean-field="derived-check"]').forEach((checkbox) => {
+      checkbox.checked = Boolean(checkbox.dataset.path && derivedChecked.has(checkbox.dataset.path))
+    })
+    cleaningError = null
+    syncDerivedToolbar()
     return
   }
   if (field === 'preset') {
@@ -3124,6 +3362,8 @@ function pinActive(): void {
 function onClick(event: Event): void {
   const target = event.target as HTMLElement | null
   if (!target) return
+  // 0.3.23: clicking the backdrop of the derived-result delete confirmation cancels it.
+  if (target.classList?.contains('modal-backdrop')) { closeDerivedDeleteDialog(); return }
   if (state.dockOpen && !target.closest('.dock-wrap')) {
     state.dockOpen = false
     renderTitlebar()
@@ -3171,9 +3411,26 @@ function onClick(event: Event): void {
   if (act === 'cleaning-source-default') { void bindCleaningSource('latest'); return }
   if (act === 'cleaning-source-select') {
     const path = node.dataset.path ?? ''
-    if (path) void selectCleaningHistoryFile(path)
+    if (path) {
+      // 0.3.23: clicking the item marked 最新 returns to follow-latest instead
+      // of pinning an explicit historical selection.
+      const picked = (cleaningState?.conversation?.files ?? []).find((file) => file.path === path)
+      if (picked?.latest) void bindCleaningSource('latest')
+      else void selectCleaningHistoryFile(path)
+    }
     return
   }
+  if (act === 'cleaning-derived-delete') {
+    openDerivedDeleteDialog([node.dataset.path ?? ''])
+    return
+  }
+  if (act === 'cleaning-derived-delete-selected') {
+    const derived = (cleaningState?.conversation?.files ?? []).filter(isDeletableDerived)
+    openDerivedDeleteDialog(derived.filter((file) => derivedChecked.has(file.path)).map((file) => file.path))
+    return
+  }
+  if (act === 'delete-dialog-cancel') { closeDerivedDeleteDialog(); return }
+  if (act === 'delete-dialog-confirm') { void confirmDerivedDelete(); return }
   if (act === 'insp-toggle') { toggleInspector(); return }
   if (act === 'filter') { setFilter(String(node.dataset.value ?? 'all') as ItemType | 'all'); return }
   if (act === 'sort') { setSort(String(node.dataset.value ?? 'type') as 'type' | 'name' | 'status'); return }
@@ -3232,6 +3489,13 @@ function onChange(event: Event): void {
 }
 
 function onKeyDown(event: KeyboardEvent): void {
+  if (derivedDeleteDialog.open) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeDerivedDeleteDialog()
+    }
+    return
+  }
   const target = event.target as HTMLElement | null
   const active = document.activeElement as HTMLElement | null
   const insideCleaner = (node: HTMLElement | null): boolean => Boolean(node && typeof node.closest === 'function' && node.closest('[data-region="cleaner"]'))
@@ -3308,6 +3572,7 @@ function shellHtml(): string {
       </aside>
     </div>
     <footer class="statusbar" data-region="statusbar"></footer>
+    <div class="modal-root" data-region="modal"></div>
   </div>`
 }
 

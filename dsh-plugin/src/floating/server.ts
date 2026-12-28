@@ -13,13 +13,11 @@ import { createReadStream } from 'node:fs'
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadAuditSnapshot } from '../scidata/audit.ts'
 import { CleaningError, CleaningManager, type PythonRunnerImpl } from './cleaning.ts'
 import { renderFloatingHtml } from './template.ts'
 import {
   FLOATING_WINDOW_TITLE,
   isValidFloatingSnapshot,
-  isValidLiveAudit,
   mergeFloatingSnapshot,
   type FloatingServerInfo,
   type FloatingSnapshot,
@@ -72,7 +70,7 @@ export interface FloatingServerHandle {
   readonly info: FloatingServerInfo
   snapshot: () => FloatingSnapshot
   refresh: () => Promise<{ ok: boolean; revision: number; liveCheckedAt: string | null; error?: string }>
-  reload: (snapshot: unknown) => { ok: boolean; revision: number; error?: string }
+  reload: (snapshot: unknown) => Promise<{ ok: boolean; revision: number; error?: string }>
   cleaning: () => CleaningManager
   close: () => Promise<void>
 }
@@ -189,6 +187,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   // consistent with the bound dataset instead of the build-time 30-row demo.
   let activeDataset: { key: string; series: JsonRecord | null; audit: JsonRecord } | null = null
   let activeDatasetKey = ''
+  let activeLive: JsonRecord | null = null
 
   if (options.seedFile) {
     const seed = await readJsonFile(options.seedFile)
@@ -221,40 +220,65 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
    */
   async function syncActiveDatasetSnapshot(force = false): Promise<boolean> {
     const st = cleaning.getState()
-    if (st.source.kind === 'default') {
-      const run = cleaning.getLastRunLive()
-      const nextKey = `default|${st.input.path}|${st.input.sha256 ?? ''}|${runIdOf(run)}`
-      const leavingNonDefault = activeDataset !== null || activeDatasetKey.startsWith('source|')
-      if (!leavingNonDefault && !run) {
-        // Default demo source: keep the embedded / host-seeded snapshot untouched
-        // (0.3.19 behavior); workspace rebinds must not overwrite it.
-        const changed = activeDatasetKey !== nextKey
-        activeDataset = null
-        activeDatasetKey = nextKey
-        return changed
-      }
-      if (!force && nextKey === activeDatasetKey) return false
-      activeDataset = null
-      activeDatasetKey = nextKey
-      currentLive = run ?? null
-      source = run ? 'refresh' : 'embedded'
-      liveRefreshError = null
-      return true
-    }
+    // 0.3.23: there is NO default/demo source anymore. `empty` yields the
+    // explicit empty read-only view (series null, no rows, no demo artifacts);
+    // every real current-conversation source yields its full read-only audit.
     const view = await cleaning.getSourceReadonlyView()
-    if (!view) return false
-    const run = cleaning.getLastRunLive()
+    const run = st.source.kind === 'empty' ? null : cleaning.getLastRunLive()
     const nextKey = `source|${view.key}|${runIdOf(run)}`
     if (!force && nextKey === activeDatasetKey) return false
     activeDataset = { key: nextKey, series: view.series, audit: view.audit }
     activeDatasetKey = nextKey
-    currentLive = run ?? view.live
+    activeLive = run ?? view.live
+    currentLive = activeLive
     source = 'refresh'
     liveRefreshError = null
     return true
   }
 
   function buildSnapshot(): FloatingSnapshot {
+    const st = cleaning.getState()
+    if (st.source.kind === 'empty' || (currentLive && (currentLive as JsonRecord).empty === true)) {
+      // 0.3.23: explicit empty conversation — build from the empty read-only
+      // live view ONLY (never merge the build-time 30-row demo series/audit/
+      // benchmark/performance, which would leak demo rows/charts into the UI).
+      const live = (activeLive && (activeLive as JsonRecord).empty === true ? activeLive : null)
+        ?? (currentLive && (currentLive as JsonRecord).empty === true ? currentLive : null)
+        ?? {
+          schema: 'scidata-audit/v1', readonly: true, available: true, empty: true, auditMode: 'empty-conversation',
+          generatedAt: now().toISOString(), tool: 'scidata-pipeline', version: String(baseData.pythonVersion ?? '1.0.4'),
+          rows: 0, columns: [], columnTypes: {}, gates: { schema: 'EMPTY', quality: 'EMPTY', drift: 'EMPTY', overall: 'EMPTY' },
+          summary: { samples: 0, primaryMetric: null, mean: null, std: null, metrics: {}, groups: { idColumns: [], unique: {} }, cost: { count: null, mean: null, p50: null, max: null, total: null } },
+          fingerprint: null, input: { path: '', name: '', sha256: null, bytes: 0 },
+        }
+      const emptyAudit = activeDataset?.audit ?? { checked: 0, total: 0, algorithm: 'sha256', generatedAt: now().toISOString(), note: '当前对话暂无数据，未校验任何文件，也未使用构建期 demo 产物。', files: [] }
+      const meta = {
+        version,
+        revision,
+        source: 'refresh',
+        serverStartedAt: startedAt,
+        liveCheckedAt: (live as JsonRecord).generatedAt as string | undefined ?? null,
+        liveRefreshError,
+      }
+      const snapshot: FloatingSnapshot = {
+        pluginVersion: version,
+        pythonVersion: typeof baseData.pythonVersion === 'string' ? baseData.pythonVersion : '1.0.4',
+        generatedAt: (live as JsonRecord).generatedAt as string | undefined ?? startedAt,
+        mode: 'empty',
+        live: { ...live },
+        series: null,
+        audit: emptyAudit,
+        benchmark: {},
+        performance: {},
+        provenance: '当前对话暂无产出数据（未使用内置示例/默认 demo） · 只读审计为空 · 不引用构建期 demo 产物',
+        floating: {
+          ...meta,
+          schema: 'scidata-floating/v1',
+          servedAt: now().toISOString(),
+        } as FloatingSnapshot['floating'],
+      }
+      return snapshot
+    }
     const live = currentLive ?? ((baseData.live && typeof baseData.live === 'object' ? baseData.live : {}) as JsonRecord)
     const meta = {
       version,
@@ -280,11 +304,10 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     return { ...snapshot, floating: { ...snapshot.floating, servedAt: now().toISOString() } }
   }
 
-  // 0.3.20: if a non-default workspace/session source is auto-bound at startup,
-  // the very first /api/snapshot already reflects that dataset (never stale demo).
-  if (cleaning.getState().source.kind !== 'default') {
-    await syncActiveDatasetSnapshot(true)
-  }
+  // 0.3.23: always sync the active dataset at startup — including the explicit
+  // empty-conversation state — so the first /api/snapshot never serves the
+  // embedded 30-row demo when the current conversation has no data.
+  await syncActiveDatasetSnapshot(true)
 
   let cached: FloatingSnapshot = buildSnapshot()
   const bump = (): void => {
@@ -453,75 +476,38 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   heartbeat.unref?.()
 
   async function refresh(): Promise<{ ok: boolean; revision: number; liveCheckedAt: string | null; error?: string }> {
-    // 0.3.20: for a non-default workspace/session file, never fall back to the
-    // demo audit artifacts on disk; rebuild the read-only source view (or the
-    // confirmed run that matches the active input) and refresh the whole snapshot.
-    if (cleaning.getState().source.kind !== 'default') {
-      const confirmed = await cleaning.refreshConfirmedLive()
-      if (confirmed) {
-        currentLive = { ...confirmed, checkedAt: now().toISOString() }
-        source = 'refresh'
-        liveRefreshError = null
-        await syncActiveDatasetSnapshot(false)
-      } else {
-        await syncActiveDatasetSnapshot(true)
-      }
-      bump()
-      broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
-      return { ok: true, revision, liveCheckedAt: cached.floating.liveCheckedAt }
-    }
-    // If the user already confirmed a panel cleaning run, manual refresh
-    // re-reads that run's derived artifacts instead of reverting to baseline.
+    // 0.3.23: always rebuild the read-only current-conversation source view
+    // (real dataset or explicit empty state); never touch the built-in demo
+    // audit artifacts on disk.
     const confirmed = await cleaning.refreshConfirmedLive()
     if (confirmed) {
       currentLive = { ...confirmed, checkedAt: now().toISOString() }
+      activeLive = currentLive
       source = 'refresh'
       liveRefreshError = null
-      bump()
-      broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
-      return { ok: true, revision, liveCheckedAt: cached.floating.liveCheckedAt }
+      await syncActiveDatasetSnapshot(true)
+    } else {
+      await syncActiveDatasetSnapshot(true)
     }
-    const dir = options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null
-    if (!dir && !options.projectRoot) {
-      liveRefreshError = 'no audit dir configured'
-      cached = buildSnapshot()
-      return { ok: false, revision, liveCheckedAt: cached.floating.liveCheckedAt, error: liveRefreshError }
-    }
-    try {
-      const live = await loadAuditSnapshot({
-        dir: dir ?? undefined,
-        projectRoot: options.projectRoot ?? undefined,
-        env,
-        checkedAt: now().toISOString(),
-      })
-      if (!isValidLiveAudit(live)) {
-        const reason = String((live as JsonRecord).reason ?? 'audit artifacts unavailable').slice(0, 200)
-        liveRefreshError = reason
-        cached = buildSnapshot()
-        return { ok: false, revision, liveCheckedAt: cached.floating.liveCheckedAt, error: reason }
-      }
-      currentLive = live as unknown as JsonRecord
-      source = 'refresh'
-      liveRefreshError = null
-      bump()
-      broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
-      return { ok: true, revision, liveCheckedAt: cached.floating.liveCheckedAt }
-    } catch (error) {
-      liveRefreshError = String(error instanceof Error ? error.message : error).slice(0, 220)
-      cached = buildSnapshot()
-      return { ok: false, revision, liveCheckedAt: cached.floating.liveCheckedAt, error: liveRefreshError }
-    }
+    bump()
+    broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+    return { ok: true, revision, liveCheckedAt: cached.floating.liveCheckedAt }
   }
 
-  function reload(snapshot: unknown): { ok: boolean; revision: number; error?: string } {
+  async function reload(snapshot: unknown): Promise<{ ok: boolean; revision: number; error?: string }> {
     if (!isValidFloatingSnapshot(snapshot)) return { ok: false, revision, error: 'invalid floating snapshot' }
     const { floating: _floating, ...rest } = snapshot
     baseData = rest
     currentLive = snapshot.live as JsonRecord
     activeDataset = null
     activeDatasetKey = ''
+    activeLive = null
     source = 'host'
     liveRefreshError = null
+    // 0.3.23: a host seed/reload must never replace the active current-conversation
+    // dataset with the embedded demo or stale host rows — immediately re-sync
+    // the read-only source view (including the explicit empty state).
+    await syncActiveDatasetSnapshot(true)
     bump()
     broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
     return { ok: true, revision }
@@ -720,6 +706,31 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         sendJson(res, 200, { ok: true, state })
         return
       }
+      if (method === 'POST' && path === '/api/cleaning/derived/delete') {
+        // 0.3.23: delete derived results (cleaned outputs) after explicit user
+        // confirmation. Raw inputs are rejected with 403 RAW_INPUT_PROTECTED.
+        const body = await readJsonObject(req)
+        const paths = Array.isArray(body.paths) ? body.paths : (typeof body.path === 'string' ? [body.path] : [])
+        const result = await cleaning.deleteDerivedResults(paths, typeof body.clientId === 'string' ? body.clientId : null)
+        activeDatasetKey = ''
+        await syncActiveDatasetSnapshot(true)
+        bump()
+        broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+        announceCleaning('derived-deleted', {
+          count: result.deleted.length,
+          names: result.deleted.map((item) => item.name),
+          sourceKind: result.state.source.kind,
+          path: result.state.input.path,
+        })
+        sendJson(res, 200, {
+          ok: true,
+          revision,
+          cleaningRevision,
+          state: result.state,
+          deleted: result.deleted,
+        })
+        return
+      }
       if (method === 'POST' && path === '/api/cleaning/confirm') {
         const body = await readJsonObject(req)
         const result = await cleaning.confirm({
@@ -781,7 +792,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       if (method === 'POST' && path === '/api/reload') {
         let body: unknown
         try { body = JSON.parse(await readBody(req)) } catch { sendJson(res, 400, { ok: false, error: 'invalid JSON' }); return }
-        const result = reload(body)
+        const result = await reload(body)
         sendJson(res, result.ok ? 200 : 400, result)
         return
       }
