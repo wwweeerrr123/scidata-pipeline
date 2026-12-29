@@ -31,7 +31,15 @@ await build({
   format: 'esm',
   platform: 'node',
   target: 'node20',
-  packages: 'external',
+  // 0.3.25: the detached server is staged outside the plugin package (under
+  // <stateDir>/runtime). Bundle its pure-JS dependencies (yaml) so running the
+  // staged copy never resolves node_modules from inside the package directory.
+  packages: 'bundle',
+  // yaml's CJS build still calls require("process"); provide a real
+  // createRequire shim so the bundled ESM works from any staged directory.
+  banner: {
+    js: "import { createRequire as __sdCreateRequire } from 'node:module'; const require = __sdCreateRequire(import.meta.url);",
+  },
   legalComments: 'none',
   sourcemap: false,
   logLevel: 'info',

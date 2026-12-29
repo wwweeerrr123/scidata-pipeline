@@ -9,7 +9,7 @@
  * benchmark numbers. It never writes data files and never calls an LLM.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { createReadStream } from 'node:fs'
+import { createReadStream, type ReadStream } from 'node:fs'
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -61,6 +61,8 @@ export interface FloatingServerOptions {
   readonly pythonPath?: string | null
   /** Test seam for the confirm-gated Python run; defaults to spawning `python -m scidata_pipeline`. */
   readonly runPython?: PythonRunnerImpl
+  /** 0.3.25: when true (standalone CLI), `/api/shutdown` exits the process after closing the server. */
+  readonly exitOnClose?: boolean
 }
 
 export interface FloatingServerHandle {
@@ -135,9 +137,14 @@ async function readJsonFile(path: string): Promise<JsonRecord | null> {
 
 async function writeFileAtomic(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true })
-  const temp = `${path}.${process.pid}.tmp`
-  await writeFile(temp, text, 'utf8')
-  await rename(temp, path)
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`
+  try {
+    await writeFile(temp, text, 'utf8')
+    await rename(temp, path)
+  } catch (error) {
+    await unlink(temp).catch(() => {})
+    throw error
+  }
 }
 
 /**
@@ -316,6 +323,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   }
 
   const sseClients = new Set<ServerResponse>()
+  const activeMediaStreams = new Set<ReadStream>()
   const legacyMediaFile = options.mediaFile ?? null
   const mediaDir = options.mediaDir ?? (legacyMediaFile ? dirname(legacyMediaFile) : null)
   const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/
@@ -451,13 +459,36 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     })
     if (headOnly) { res.end(); return }
     await new Promise<void>((resolve) => {
-      const stream = createReadStream(media.path, { start, end })
-      stream.on('error', () => {
-        try { res.destroy() } catch { /* socket gone */ }
+      let settled = false
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        res.off('close', abort)
+        res.off('error', abort)
+        req.off('aborted', abort)
         resolve()
+      }
+      const stream = createReadStream(media.path, { start, end })
+      const cleanup = (): void => { activeMediaStreams.delete(stream) }
+      const abort = (): void => {
+        cleanup()
+        try { stream.destroy() } catch { /* already closed */ }
+        finish()
+      }
+      activeMediaStreams.add(stream)
+      stream.on('close', cleanup)
+      stream.on('error', () => {
+        cleanup()
+        try { res.destroy() } catch { /* socket gone */ }
+        finish()
       })
-      stream.on('end', () => resolve())
-      res.on('close', () => { try { stream.destroy() } catch { /* ignore */ }; resolve() })
+      stream.on('end', () => {
+        cleanup()
+        finish()
+      })
+      res.on('close', abort)
+      res.on('error', abort)
+      req.on('aborted', abort)
       stream.pipe(res)
     })
   }
@@ -613,6 +644,8 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           liveCheckedAt: cached.floating.liveCheckedAt,
           liveRefreshError,
           auditDir: options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null,
+          runtimeCwd: process.cwd(),
+          mediaDir: mediaDir ?? null,
           mediaAvailable: mediaList.length > 0,
           mediaCount: mediaList.length,
           cleaningRevision,
@@ -798,7 +831,11 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       }
       if (method === 'POST' && path === '/api/shutdown') {
         sendJson(res, 200, { ok: true })
-        setTimeout(() => { void handle.close() }, 30).unref?.()
+        setTimeout(() => {
+          void handle.close().finally(() => {
+            if (options.exitOnClose === true) process.exit(0)
+          })
+        }, 30).unref?.()
         return
       }
       if (method === 'GET' && path === '/api/events') {
@@ -863,9 +900,34 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       if (closed) return
       closed = true
       clearInterval(heartbeat)
-      for (const client of sseClients) { try { client.end() } catch { /* gone */ } }
+      for (const client of sseClients) {
+        try { client.end() } catch { /* gone */ }
+        try { client.destroy() } catch { /* gone */ }
+      }
       sseClients.clear()
-      await new Promise<void>((resolve) => { server.close(() => resolve()) })
+      // 0.3.25: break paused/leaked video streams immediately; otherwise a
+      // hidden window (or a dead WebView2 network process) can keep MP4 file
+      // handles open forever and block plugin updates on Windows.
+      for (const stream of [...activeMediaStreams]) {
+        try { stream.destroy() } catch { /* already closed */ }
+      }
+      activeMediaStreams.clear()
+      await new Promise<void>((resolve) => {
+        let finished = false
+        const finish = (): void => {
+          if (finished) return
+          finished = true
+          resolve()
+        }
+        const timer = setTimeout(() => {
+          try { server.closeAllConnections?.() } catch { /* not available */ }
+          finish()
+        }, 800)
+        timer.unref?.()
+        server.close(() => { clearTimeout(timer); finish() })
+        try { server.closeIdleConnections?.() } catch { /* not available */ }
+        try { server.closeAllConnections?.() } catch { /* not available */ }
+      })
       const current = await readJsonFile(join(stateDir, SERVER_JSON))
       if (current && current.pid === process.pid) {
         try { await unlink(join(stateDir, SERVER_JSON)) } catch { /* already removed */ }
@@ -931,9 +993,15 @@ export async function runFloatingServerMain(argv: readonly string[]): Promise<Fl
     mediaFile: parsed.mediaFile,
     port: parsed.port,
     pythonPath: parsed.pythonPath,
+    exitOnClose: true,
   })
   process.stdout.write(`floating-server listening on ${handle.url}\n`)
-  const shutdown = (): void => { void handle.close().then(() => process.exit(0)) }
+  let shuttingDown = false
+  const shutdown = (): void => {
+    if (shuttingDown) return
+    shuttingDown = true
+    void handle.close().finally(() => process.exit(0))
+  }
   process.on('SIGINT', shutdown)
   process.on('SIGTERM', shutdown)
   return handle

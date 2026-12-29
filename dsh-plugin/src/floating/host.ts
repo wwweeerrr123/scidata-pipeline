@@ -30,15 +30,23 @@ declare const __SCIDATA_VERSION__: unknown
 
 const SEP = process.platform === 'win32' ? '\\' : '/'
 const SERVER_SCRIPT = 'floating-server.js'
+const SERVER_ASSET_FILES = [SERVER_SCRIPT, 'floating-app.js', 'floating-app.css'] as const
 const SERVER_STATE_FILE = 'server.json'
 const SEED_FILE = 'snapshot.json'
 const WINDOW_STATE_FILE = 'window-state.json'
 const SHOW_REQUEST_FILE = 'show.request'
-const MEDIA_DIR = joinPath('floating', 'media')
+const SOURCE_MEDIA_DIR = joinPath('floating', 'media')
+const RUNTIME_DIR_NAME = 'runtime'
+const STAGED_MEDIA_DIR_NAME = 'media'
+const RUNTIME_MANIFEST_FILE = 'runtime.json'
+const MEDIA_MANIFEST_FILE = '.manifest.json'
 const WINDOW_EXE = 'SciDataFloatingWindow.exe'
-const WINDOW_SOURCE = joinPath('floating', 'window', 'SciDataFloatingWindow.cs')
-const WINDOW_MANIFEST = joinPath('floating', 'window', 'app.manifest')
-const WINDOW_SDK = joinPath('floating', 'sdk')
+const SOURCE_WINDOW_DIR = joinPath('floating', 'window')
+const SOURCE_SDK_DIR = joinPath('floating', 'sdk')
+const WINDOW_SOURCE_NAME = 'SciDataFloatingWindow.cs'
+const WINDOW_MANIFEST_NAME = 'app.manifest'
+const STAGED_WINDOW_DIR = 'window'
+const STAGED_SDK_DIR = 'sdk'
 const SDK_DLLS = ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll'] as const
 
 // --- tiny dependency-free path helpers (host resolution must stay sync) ----
@@ -201,33 +209,68 @@ export function resolveFloatingStateDir(env: NodeJS.ProcessEnv = process.env): s
   return joinPath(home, 'scidata-floating')
 }
 
+function sanitizeVersionSegment(version: string): string {
+  const cleaned = version.trim().replace(/[^0-9A-Za-z._-]+/g, '_').replace(/^\.+/, '')
+  return cleaned === '' ? 'unknown' : cleaned
+}
+
 export interface FloatingPaths {
   readonly stateDir: string
   readonly pluginRoot: string
+  readonly version: string
+  /** Staged runtime directory outside the plugin package (`<stateDir>/runtime/<version>`). */
+  readonly runtimeDir: string
+  readonly runtimeManifest: string
+  /** Staged server entry outside the plugin package; never the installed package copy. */
   readonly serverScript: string
+  readonly assetsDir: string
+  readonly sourceServerScript: string
+  readonly sourceAssetsDir: string
+  readonly sourceMediaDir: string
+  readonly mediaDir: string
+  readonly sourceWindowSource: string
+  readonly sourceWindowManifest: string
+  readonly sourceWindowSdk: string
+  readonly windowSource: string
+  readonly windowManifest: string
+  readonly windowSdk: string
   readonly serverJson: string
   readonly seedFile: string
   readonly windowState: string
   readonly showRequest: string
-  readonly mediaDir: string
   readonly windowExe: string
   readonly windowLog: string
   readonly webviewData: string
 }
 
-export function floatingPaths(options: Pick<FloatingHostOptions, 'env' | 'pluginRoot' | 'stateDir'> = {}): FloatingPaths {
+export function floatingPaths(options: Pick<FloatingHostOptions, 'env' | 'pluginRoot' | 'stateDir' | 'version'> = {}): FloatingPaths {
   const env = { ...process.env, ...(options.env ?? {}) }
   const pluginRoot = options.pluginRoot ?? resolvePluginRoot()
   const stateDir = options.stateDir ? resolvePath(options.stateDir) : resolveFloatingStateDir(env)
+  const version = options.version ?? builtinVersion()
+  const runtimeDir = joinPath(stateDir, RUNTIME_DIR_NAME, sanitizeVersionSegment(version))
   return {
     stateDir,
     pluginRoot,
-    serverScript: joinPath(pluginRoot, 'lib', SERVER_SCRIPT),
+    version,
+    runtimeDir,
+    runtimeManifest: joinPath(runtimeDir, RUNTIME_MANIFEST_FILE),
+    serverScript: joinPath(runtimeDir, SERVER_SCRIPT),
+    assetsDir: runtimeDir,
+    sourceServerScript: joinPath(pluginRoot, 'lib', SERVER_SCRIPT),
+    sourceAssetsDir: joinPath(pluginRoot, 'lib'),
+    sourceMediaDir: joinPath(pluginRoot, SOURCE_MEDIA_DIR),
+    mediaDir: joinPath(stateDir, STAGED_MEDIA_DIR_NAME),
+    sourceWindowSource: joinPath(pluginRoot, SOURCE_WINDOW_DIR, WINDOW_SOURCE_NAME),
+    sourceWindowManifest: joinPath(pluginRoot, SOURCE_WINDOW_DIR, WINDOW_MANIFEST_NAME),
+    sourceWindowSdk: joinPath(pluginRoot, SOURCE_SDK_DIR),
+    windowSource: joinPath(runtimeDir, STAGED_WINDOW_DIR, WINDOW_SOURCE_NAME),
+    windowManifest: joinPath(runtimeDir, STAGED_WINDOW_DIR, WINDOW_MANIFEST_NAME),
+    windowSdk: joinPath(runtimeDir, STAGED_SDK_DIR),
     serverJson: joinPath(stateDir, SERVER_STATE_FILE),
     seedFile: joinPath(stateDir, SEED_FILE),
     windowState: joinPath(stateDir, WINDOW_STATE_FILE),
     showRequest: joinPath(stateDir, SHOW_REQUEST_FILE),
-    mediaDir: joinPath(pluginRoot, MEDIA_DIR),
     windowExe: joinPath(stateDir, 'bin', WINDOW_EXE),
     windowLog: joinPath(stateDir, 'window.log'),
     webviewData: joinPath(stateDir, 'webview2'),
@@ -323,11 +366,248 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  const { mkdir, rename, writeFile } = await import('node:fs/promises')
+  const { mkdir, rename, unlink, writeFile } = await import('node:fs/promises')
   await mkdir(dirName(path), { recursive: true })
-  const temp = `${path}.${process.pid}.tmp`
-  await writeFile(temp, JSON.stringify(value, null, 2), 'utf8')
-  await rename(temp, path)
+  const temp = `${path}.${process.pid}.${Date.now()}.tmp`
+  try {
+    await writeFile(temp, JSON.stringify(value, null, 2), 'utf8')
+    await rename(temp, path)
+  } catch (error) {
+    await unlink(temp).catch(() => {})
+    throw error
+  }
+}
+
+async function sha256File(path: string): Promise<string> {
+  const { createHash } = await import('node:crypto')
+  const { createReadStream } = await import('node:fs')
+  return await new Promise<string>((resolveHash, rejectHash) => {
+    const hash = createHash('sha256')
+    const stream = createReadStream(path)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.on('error', rejectHash)
+    stream.on('end', () => resolveHash(hash.digest('hex')))
+  })
+}
+
+/** Copy a small runtime file byte-for-byte when it differs (idempotent across opens). */
+async function syncRuntimeFile(source: string, dest: string): Promise<boolean> {
+  const { copyFile, mkdir, readFile, rename, rm, stat } = await import('node:fs/promises')
+  const srcInfo = await stat(source)
+  if (!srcInfo.isFile()) throw new Error(`floating runtime source is not a file: ${source}`)
+  let same = false
+  try {
+    const dstInfo = await stat(dest)
+    if (dstInfo.isFile() && dstInfo.size === srcInfo.size) {
+      const [srcBytes, dstBytes] = await Promise.all([readFile(source), readFile(dest)])
+      same = srcBytes.equals(dstBytes)
+    }
+  } catch { /* not staged yet */ }
+  if (same) return false
+  await mkdir(dirName(dest), { recursive: true })
+  const temp = `${dest}.${process.pid}.${Date.now()}.tmp`
+  await copyFile(source, temp)
+  try {
+    await rename(temp, dest)
+  } catch (error) {
+    await rm(dest, { force: true }).catch(() => {})
+    try {
+      await rename(temp, dest)
+    } catch (retryError) {
+      await rm(temp, { force: true }).catch(() => {})
+      throw retryError ?? error
+    }
+  }
+  return true
+}
+
+interface MediaManifest {
+  schema?: string
+  version?: string
+  items?: Record<string, { bytes?: number; sha256?: string }>
+}
+
+interface StagedMediaSummary {
+  count: number
+  bytes: number
+  copied: number
+  reused: number
+  items: Array<{ name: string; bytes: number; sha256: string }>
+}
+
+const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/
+
+/**
+ * Stage the read-only video playlist into `<stateDir>/media` once (content
+ * hash cached) so the detached loopback server never opens files inside the
+ * installed plugin directory. This is the key 0.3.25 fix for Windows pnpm
+ * `EPERM rename ... -> dsh-scidata-plugin` while an old floating runtime is alive.
+ */
+async function stageFloatingMedia(paths: FloatingPaths): Promise<StagedMediaSummary> {
+  const { copyFile, mkdir, readdir, rename, rm, stat } = await import('node:fs/promises')
+  await mkdir(paths.mediaDir, { recursive: true })
+  let sourceEntries: Array<{ name: string; isFile(): boolean }> = []
+  try {
+    sourceEntries = await readdir(paths.sourceMediaDir, { withFileTypes: true })
+  } catch { /* no bundled media — server starts with an empty playlist */ }
+  const names = sourceEntries
+    .filter((entry) => entry.isFile() && MEDIA_NAME_RE.test(entry.name))
+    .map((entry) => entry.name)
+    .sort()
+  const manifestPath = joinPath(paths.mediaDir, MEDIA_MANIFEST_FILE)
+  const previous = await readJsonFile<MediaManifest>(manifestPath)
+  const items: Array<{ name: string; bytes: number; sha256: string }> = []
+  let copied = 0
+  let reused = 0
+  let totalBytes = 0
+  for (const name of names) {
+    const source = joinPath(paths.sourceMediaDir, name)
+    const info = await stat(source)
+    if (!info.isFile() || info.size <= 0) continue
+    const sha256 = await sha256File(source)
+    const dest = joinPath(paths.mediaDir, name)
+    let canReuse = false
+    const prior = previous?.items?.[name]
+    try {
+      const destInfo = await stat(dest)
+      if (destInfo.isFile() && destInfo.size === info.size) {
+        if (prior && prior.sha256 === sha256 && prior.bytes === info.size) canReuse = true
+        else if ((await sha256File(dest)) === sha256) canReuse = true
+      }
+    } catch { /* missing or unreadable cache entry */ }
+    if (canReuse) {
+      reused += 1
+    } else {
+      const temp = joinPath(paths.mediaDir, `.${name}.${process.pid}.${Date.now()}.tmp`)
+      await copyFile(source, temp)
+      try {
+        await rename(temp, dest)
+      } catch (error) {
+        await rm(dest, { force: true }).catch(() => {})
+        try {
+          await rename(temp, dest)
+        } catch (retryError) {
+          await rm(temp, { force: true }).catch(() => {})
+          throw retryError ?? error
+        }
+      }
+      copied += 1
+    }
+    totalBytes += info.size
+    items.push({ name, bytes: info.size, sha256 })
+  }
+  const keep = new Set(names)
+  try {
+    for (const entry of await readdir(paths.mediaDir, { withFileTypes: true })) {
+      if (entry.isFile() && MEDIA_NAME_RE.test(entry.name) && !keep.has(entry.name)) {
+        await rm(joinPath(paths.mediaDir, entry.name), { force: true }).catch(() => {})
+      }
+    }
+  } catch { /* best-effort cleanup of removed clips */ }
+  const manifest: MediaManifest = {
+    schema: 'scidata-floating-media/v1',
+    version: paths.version,
+    items: Object.fromEntries(items.map((item) => [item.name, { bytes: item.bytes, sha256: item.sha256 }])),
+  }
+  await writeJsonAtomic(manifestPath, manifest)
+  return { count: items.length, bytes: totalBytes, copied, reused, items }
+}
+
+interface StagedRuntimeScaffold {
+  copied: number
+  serverAssets: string[]
+  windowStaged: boolean
+  sdkFiles: string[]
+}
+
+/**
+ * Copy the loopback server bundle, frontend assets and native-window sources
+ * out of the installed plugin package into `<stateDir>/runtime/<version>`.
+ * Only small files are handled here; the video playlist lives in
+ * `<stateDir>/media` (see stageFloatingMedia).
+ */
+async function stageRuntimeScaffold(_ctx: ResolvedContext, paths: FloatingPaths): Promise<StagedRuntimeScaffold> {
+  const { mkdir } = await import('node:fs/promises')
+  await mkdir(paths.runtimeDir, { recursive: true })
+  let copied = 0
+  for (const name of SERVER_ASSET_FILES) {
+    const source = joinPath(paths.sourceAssetsDir, name)
+    if (!(await pathExists(source))) {
+      throw new Error(`floating runtime asset missing: ${source} (run node scripts/build-floating.mjs)`)
+    }
+    if (await syncRuntimeFile(source, joinPath(paths.runtimeDir, name))) copied += 1
+  }
+  let windowStaged = true
+  for (const [source, dest] of [
+    [paths.sourceWindowSource, paths.windowSource],
+    [paths.sourceWindowManifest, paths.windowManifest],
+  ] as const) {
+    if (await pathExists(source)) {
+      if (await syncRuntimeFile(source, dest)) copied += 1
+    } else {
+      windowStaged = false
+    }
+  }
+  const sdkFiles: string[] = []
+  for (const file of [...SDK_DLLS, 'LICENSE.txt', 'NOTICE.txt']) {
+    const source = joinPath(paths.sourceWindowSdk, file)
+    if (!(await pathExists(source))) {
+      if ((SDK_DLLS as readonly string[]).includes(file)) windowStaged = false
+      continue
+    }
+    if (await syncRuntimeFile(source, joinPath(paths.windowSdk, file))) copied += 1
+    sdkFiles.push(file)
+  }
+  return { copied, serverAssets: [...SERVER_ASSET_FILES], windowStaged, sdkFiles }
+}
+
+export interface StagedFloatingRuntime {
+  readonly paths: FloatingPaths
+  readonly mediaCount: number
+  readonly mediaBytes: number
+  readonly copiedMedia: number
+  readonly reusedMedia: number
+}
+
+async function stageFloatingRuntimeForContext(ctx: ResolvedContext): Promise<StagedFloatingRuntime> {
+  const paths = floatingPaths(ctx)
+  const scaffold = await stageRuntimeScaffold(ctx, paths)
+  const media = await stageFloatingMedia(paths)
+  await writeJsonAtomic(paths.runtimeManifest, {
+    schema: 'scidata-floating-runtime/v1',
+    version: ctx.version,
+    sourcePluginRoot: ctx.pluginRoot,
+    runtimeDir: paths.runtimeDir,
+    mediaDir: paths.mediaDir,
+    stagedAt: new Date(ctx.now()).toISOString(),
+    assets: scaffold.serverAssets,
+    window: {
+      staged: scaffold.windowStaged,
+      source: paths.windowSource,
+      manifest: paths.windowManifest,
+      sdk: scaffold.sdkFiles,
+    },
+    media: {
+      count: media.count,
+      bytes: media.bytes,
+      files: media.items,
+    },
+  })
+  return {
+    paths,
+    mediaCount: media.count,
+    mediaBytes: media.bytes,
+    copiedMedia: media.copied,
+    reusedMedia: media.reused,
+  }
+}
+
+/**
+ * Public staging helper (also used by tests): copy every runtime asset out of
+ * the plugin package so no detached process needs a handle or cwd inside it.
+ */
+export async function stageFloatingRuntime(options: FloatingHostOptions = {}): Promise<StagedFloatingRuntime> {
+  return await stageFloatingRuntimeForContext(resolveContext(options))
 }
 
 export function pidAlive(pid: number | undefined | null): boolean {
@@ -373,34 +653,44 @@ export function serverVersionMatches(servedVersion: unknown, currentVersion: str
 }
 
 /**
- * Stop a detached server + native window that were started by an older plugin
- * version. The old window must go first so it does not hold the single-instance
- * mutex while the new version launches, and so no WebView keeps showing the old
- * bundle. Read-only data is untouched.
+ * Detached runtimes started from this plugin instance, keyed by stateDir.
+ * Plugin teardown only stops runtimes it actually launched in this process
+ * (never an unrelated profile's runtime, and never during unit tests that
+ * merely exercise `apply()`).
  */
-async function stopStaleFloatingRuntime(
-  ctx: ResolvedContext,
-  paths: FloatingPaths,
-  info: FloatingServerInfo,
-): Promise<void> {
+const activeFloatingStateDirs = new Set<string>()
+
+/**
+ * Stop a detached server + native window owned by one state directory. The
+ * old window goes first so it does not hold the single-instance mutex; the
+ * server gets a graceful `/api/shutdown`, then a bounded force-kill fallback
+ * so an old/leaked runtime can never keep files open during a plugin update.
+ * Read-only data is untouched.
+ */
+async function stopStaleFloatingRuntime(ctx: ResolvedContext, paths: FloatingPaths): Promise<void> {
   const windowState = await readJsonFile<FloatingWindowState>(paths.windowState)
-  if (windowState?.pid && pidAlive(windowState.pid)) {
-    await killPidTree(ctx, windowState.pid)
+  const windowPid = windowState?.pid
+  if (windowPid && pidAlive(windowPid)) {
+    await killPidTree(ctx, windowPid)
     const windowDeadline = ctx.now() + 1200
-    while (ctx.now() < windowDeadline && pidAlive(windowState.pid)) await ctx.sleep(60)
+    while (ctx.now() < windowDeadline && pidAlive(windowPid)) await ctx.sleep(60)
   }
-  if (pidAlive(info.pid)) {
-    const shutdown = await httpJson(ctx, `http://127.0.0.1:${info.port}/api/shutdown`, { method: 'POST', timeoutMs: 900 })
-    if (!shutdown.ok) await killPidTree(ctx, info.pid)
+  const info = await readJsonFile<FloatingServerInfo>(paths.serverJson)
+  const serverPid = info?.pid
+  if (info && info.port > 0 && pidAlive(serverPid)) {
+    await httpJson(ctx, `http://127.0.0.1:${info.port}/api/shutdown`, { method: 'POST', timeoutMs: 900 })
+    const grace = ctx.now() + 1800
+    while (ctx.now() < grace && pidAlive(serverPid)) await ctx.sleep(80)
   }
-  const deadline = ctx.now() + 2200
-  while (ctx.now() < deadline && pidAlive(info.pid)) await ctx.sleep(80)
-  if (pidAlive(info.pid)) await killPidTree(ctx, info.pid)
-  while (ctx.now() < deadline + 600 && pidAlive(info.pid)) await ctx.sleep(60)
+  if (pidAlive(serverPid)) {
+    await killPidTree(ctx, serverPid)
+    const deadline = ctx.now() + 1200
+    while (ctx.now() < deadline && pidAlive(serverPid)) await ctx.sleep(60)
+  }
   try {
     const { unlink } = await import('node:fs/promises')
-    if (!pidAlive(info.pid)) await unlink(paths.serverJson).catch(() => {})
-    if (windowState?.pid && !pidAlive(windowState.pid)) await unlink(paths.windowState).catch(() => {})
+    if (!pidAlive(serverPid)) await unlink(paths.serverJson).catch(() => {})
+    if (!pidAlive(windowPid)) await unlink(paths.windowState).catch(() => {})
     await unlink(paths.showRequest).catch(() => {})
   } catch { /* stale markers are harmless; the next spawn overwrites them */ }
 }
@@ -411,41 +701,57 @@ export async function ensureFloatingServer(
   seed: JsonRecord | null,
 ): Promise<{ info: FloatingServerInfo; reused: boolean; spawnedPid: number | null }> {
   const paths = floatingPaths(ctx)
-  const { mkdir } = await import('node:fs/promises')
+  const { mkdir, unlink } = await import('node:fs/promises')
   await mkdir(ctx.stateDir, { recursive: true })
   const existing = await readJsonFile<FloatingServerInfo>(paths.serverJson)
   if (existing && existing.port > 0 && pidAlive(existing.pid)) {
     const health = await httpJson(ctx, serverHealthUrl(existing), { timeoutMs: 900 })
-    if (health.ok && health.json?.ok === true) {
-      if (serverVersionMatches(health.json.version, ctx.version)) return { info: existing, reused: true, spawnedPid: null }
-      // A detached server left over from an older plugin version would keep
-      // serving the old panel bundle (for example 0.3.6 without the inspector
-      // recovery / video fixes) even after the plugin was upgraded. Stop both
-      // the stale native window and server, then start the current version.
-      await stopStaleFloatingRuntime(ctx, paths, existing)
+    if (health.ok && health.json?.ok === true && serverVersionMatches(health.json.version, ctx.version)) {
+      activeFloatingStateDirs.add(ctx.stateDir)
+      return { info: existing, reused: true, spawnedPid: null }
     }
+    // A detached server left over from an older plugin version (or one that
+    // stopped answering health checks) would keep serving the old bundle and
+    // could still hold files in the package directory. Stop both the stale
+    // native window and server, then stage/start the current version outside
+    // the package.
+    await stopStaleFloatingRuntime(ctx, paths)
+  } else if (existing) {
+    if (pidAlive(existing.pid)) {
+      await killPidTree(ctx, existing.pid)
+      const deadline = ctx.now() + 1000
+      while (ctx.now() < deadline && pidAlive(existing.pid)) await ctx.sleep(60)
+    }
+    await unlink(paths.serverJson).catch(() => {})
   }
-  if (!(await pathExists(paths.serverScript))) {
-    throw new Error(`floating server bundle missing: ${paths.serverScript} (run node scripts/build-floating.mjs)`)
+  // 0.3.25: stage the server bundle, assets, native-window sources and video
+  // playlist under `<stateDir>` before spawning. The detached runtime must
+  // never execute from, set its cwd to, or stream media out of the installed
+  // plugin directory — otherwise pnpm cannot replace that directory on update.
+  const staged = await stageFloatingRuntimeForContext(ctx)
+  const runtimePaths = staged.paths
+  if (!(await pathExists(runtimePaths.serverScript))) {
+    throw new Error(`floating server bundle missing after staging: ${runtimePaths.serverScript}`)
   }
   const args = [
-    paths.serverScript,
+    runtimePaths.serverScript,
     '--state-dir', ctx.stateDir,
     '--audit-dir', ctx.auditDir,
     '--project-root', ctx.projectRoot,
     '--port', '0',
-    '--assets-dir', dirName(paths.serverScript),
-    '--media-dir', paths.mediaDir,
+    '--assets-dir', runtimePaths.assetsDir,
+    '--media-dir', runtimePaths.mediaDir,
   ]
   if (ctx.pythonPath) args.push('--python', ctx.pythonPath)
   if (ctx.workspaceDir) args.push('--workspace-dir', ctx.workspaceDir)
   if (ctx.sessionId) args.push('--session-id', ctx.sessionId)
   if (ctx.sessionCreatedAt !== null) args.push('--session-created-at', String(ctx.sessionCreatedAt))
-  if (seed) args.push('--seed', paths.seedFile)
+  if (seed) args.push('--seed', runtimePaths.seedFile)
   const child = await doSpawn(ctx, process.execPath, args, {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
+    cwd: runtimePaths.runtimeDir,
     env: { ...ctx.env, ELECTRON_RUN_AS_NODE: '1' },
   })
   child.unref?.()
@@ -455,34 +761,47 @@ export async function ensureFloatingServer(
     const info = await readJsonFile<FloatingServerInfo>(paths.serverJson)
     if (info && info.port > 0 && (info.pid === child.pid || pidAlive(info.pid))) {
       const health = await httpJson(ctx, serverHealthUrl(info), { timeoutMs: 900 })
-      if (health.ok && health.json?.ok === true) return { info, reused: false, spawnedPid: child.pid ?? null }
+      if (health.ok && health.json?.ok === true) {
+        activeFloatingStateDirs.add(ctx.stateDir)
+        return { info, reused: false, spawnedPid: child.pid ?? null }
+      }
     }
   }
   throw new Error('floating server did not become healthy in time')
 }
 
-async function sha256Text(text: string): Promise<string> {
-  const { createHash } = await import('node:crypto')
-  return createHash('sha256').update(text, 'utf8').digest('hex')
-}
-
 /** Compile the C# WebView2 window host with the in-box .NET Framework csc, cached by source hash. */
-export async function ensureFloatingWindowExe(ctx: ResolvedContext): Promise<{ ok: boolean; exe: string; compiled: boolean; reason?: string }> {
+async function ensureFloatingWindowExeForContext(ctx: ResolvedContext): Promise<{ ok: boolean; exe: string; compiled: boolean; reason?: string }> {
   const paths = floatingPaths(ctx)
-  const exe = paths.windowExe
-  const binDir = dirName(exe)
-  const stampFile = joinPath(binDir, 'build.json')
-  const sourcePath = joinPath(ctx.pluginRoot, WINDOW_SOURCE)
-  const manifestPath = joinPath(ctx.pluginRoot, WINDOW_MANIFEST)
-  const sdkDir = joinPath(ctx.pluginRoot, WINDOW_SDK)
-  if (!(await pathExists(sourcePath))) return { ok: false, exe, compiled: false, reason: `window source missing: ${sourcePath}` }
-  for (const dll of SDK_DLLS) {
-    if (!(await pathExists(joinPath(sdkDir, dll)))) return { ok: false, exe, compiled: false, reason: `WebView2 SDK file missing: ${dll}` }
+  // Stage window sources + vendored SDK outside the plugin package first.
+  // csc.exe then runs with cwd/out/r under stateDir, so compilation never
+  // reads or writes the installed package directory.
+  await stageRuntimeScaffold(ctx, paths)
+  const sourcePath = paths.windowSource
+  const manifestPath = paths.windowManifest
+  const sdkDir = paths.windowSdk
+  if (!(await pathExists(sourcePath))) {
+    return { ok: false, exe: paths.windowExe, compiled: false, reason: `window source missing: ${paths.sourceWindowSource}` }
   }
-  const { copyFile, mkdir, writeFile } = await import('node:fs/promises')
+  for (const dll of SDK_DLLS) {
+    if (!(await pathExists(joinPath(sdkDir, dll)))) {
+      return { ok: false, exe: paths.windowExe, compiled: false, reason: `WebView2 SDK file missing: ${dll}` }
+    }
+  }
+  const { copyFile, mkdir, readFile, writeFile } = await import('node:fs/promises')
+  const { createHash } = await import('node:crypto')
   const source = (await readTextFile(sourcePath)) ?? ''
   const manifest = (await readTextFile(manifestPath)) ?? ''
-  const hash = await sha256Text(`${source}\n--manifest--\n${manifest}\n--sdk--\n${SDK_DLLS.join(',')}`)
+  const hasher = createHash('sha256')
+  hasher.update(source, 'utf8')
+  hasher.update('\n--manifest--\n', 'utf8')
+  hasher.update(manifest, 'utf8')
+  hasher.update('\n--sdk--\n', 'utf8')
+  for (const dll of SDK_DLLS) hasher.update(await readFile(joinPath(sdkDir, dll)))
+  const hash = hasher.digest('hex')
+  const binDir = joinPath(paths.stateDir, 'bin', hash.slice(0, 16))
+  const exe = joinPath(binDir, WINDOW_EXE)
+  const stampFile = joinPath(binDir, 'build.json')
   const stamp = await readJsonFile<{ hash?: string }>(stampFile)
   if ((await pathExists(exe)) && stamp?.hash === hash) return { ok: true, exe, compiled: false }
 
@@ -505,7 +824,7 @@ export async function ensureFloatingWindowExe(ctx: ResolvedContext): Promise<{ o
   if (await pathExists(manifestPath)) args.push(`/win32manifest:${manifestPath}`)
   args.push(sourcePath)
   try {
-    await doExecFile(ctx, csc, args, { windowsHide: true, timeout: 90000 })
+    await doExecFile(ctx, csc, args, { windowsHide: true, timeout: 90000, cwd: binDir })
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     try { await writeFile(joinPath(binDir, 'compile-error.log'), detail, 'utf8') } catch { /* read-only fs */ }
@@ -514,6 +833,11 @@ export async function ensureFloatingWindowExe(ctx: ResolvedContext): Promise<{ o
   if (!(await pathExists(exe))) return { ok: false, exe, compiled: false, reason: 'csc reported success but the exe is missing' }
   await writeJsonAtomic(stampFile, { hash, exe, compiledAt: new Date().toISOString(), version: ctx.version })
   return { ok: true, exe, compiled: true }
+}
+
+/** Public wrapper (also used by tests): resolve options, stage and compile the native window host outside the package. */
+export async function ensureFloatingWindowExe(options: FloatingHostOptions = {}): Promise<{ ok: boolean; exe: string; compiled: boolean; reason?: string }> {
+  return await ensureFloatingWindowExeForContext(resolveContext(options))
 }
 
 /** Read-only status of the detached server and the native window. */
@@ -679,7 +1003,7 @@ export async function openFloatingWindow(options: FloatingHostOptions = {}): Pro
     }
   }
 
-  const exe = await ensureFloatingWindowExe(ctx)
+  const exe = await ensureFloatingWindowExeForContext(ctx)
   if (!exe.ok) {
     const status = await getFloatingStatus(options)
     return {
@@ -743,6 +1067,7 @@ export async function openFloatingWindow(options: FloatingHostOptions = {}): Pro
   ], {
     detached: true,
     stdio: 'ignore',
+    cwd: paths.stateDir,
   })
   child.unref?.()
   const state = child.pid ? await waitForWindow(ctx, paths.windowState, child.pid) : null
@@ -773,7 +1098,7 @@ async function killPidTree(ctx: ResolvedContext, pid: number | undefined | null)
   if (!pidAlive(pid)) return
   try {
     if (ctx.platform === 'win32') {
-      await doExecFile(ctx, 'taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 15000 })
+      await doExecFile(ctx, 'taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 15000, cwd: ctx.stateDir })
     } else {
       process.kill(pid as number, 'SIGTERM')
     }
@@ -784,19 +1109,33 @@ async function killPidTree(ctx: ResolvedContext, pid: number | undefined | null)
 export async function closeFloatingWindow(options: FloatingHostOptions = {}): Promise<FloatingStatusPayload> {
   const ctx = resolveContext(options)
   const paths = floatingPaths(ctx)
-  const windowState = await readJsonFile<FloatingWindowState>(paths.windowState)
-  if (windowState?.pid) await killPidTree(ctx, windowState.pid)
-  const info = await readJsonFile<FloatingServerInfo>(paths.serverJson)
-  if (info) {
-    const shutdown = await httpJson(ctx, `http://127.0.0.1:${info.port}/api/shutdown`, { method: 'POST', timeoutMs: 900 })
-    if (!shutdown.ok) await killPidTree(ctx, info.pid)
-  }
-  for (let i = 0; i < 20; i += 1) {
-    if (!pidAlive(windowState?.pid) && !pidAlive(info?.pid)) break
-    await ctx.sleep(80)
-  }
+  await stopStaleFloatingRuntime(ctx, paths)
+  activeFloatingStateDirs.delete(ctx.stateDir)
   const status = await getFloatingStatus(options)
   return { ...status, message: '系统浮窗已关闭' }
+}
+
+/**
+ * Stop every floating runtime launched by this plugin process (used by the
+ * Cordis unload disposer). Bounded and best-effort: never throws, never scans
+ * or stops state directories this process did not open, and never touched
+ * read-only user data.
+ */
+export async function shutdownActiveFloatingRuntime(): Promise<void> {
+  const stateDirs = [...activeFloatingStateDirs]
+  activeFloatingStateDirs.clear()
+  for (const stateDir of stateDirs) {
+    try {
+      const ctx = resolveContext({ stateDir })
+      const paths = floatingPaths(ctx)
+      await stopStaleFloatingRuntime(ctx, paths)
+    } catch { /* teardown must never block plugin unload */ }
+  }
+}
+
+/** Explicitly stop the floating runtime for one state directory (diagnostics/tests). */
+export async function shutdownFloatingRuntime(options: FloatingHostOptions = {}): Promise<FloatingStatusPayload> {
+  return await closeFloatingWindow(options)
 }
 
 /** Ask the running detached server to re-read the read-only audit artifacts from disk. */

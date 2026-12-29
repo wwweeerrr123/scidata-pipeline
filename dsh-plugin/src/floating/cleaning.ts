@@ -14,7 +14,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
@@ -39,6 +39,22 @@ import {
 } from '../cleaning/rules.ts'
 
 export const CLEANING_STATE_SCHEMA = 'scidata-cleaning-state/v1'
+
+/**
+ * 0.3.25: true when `path` is the installed dsh-scidata-plugin package root.
+ * Python children must never inherit that directory as their cwd, otherwise
+ * Windows keeps the package directory busy while pnpm replaces it on update.
+ */
+export function isPluginPackageRoot(path: string): boolean {
+  try {
+    const pkgPath = join(resolve(path), 'package.json')
+    if (!existsSync(pkgPath)) return false
+    const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { name?: unknown }
+    return parsed.name === 'dsh-scidata-plugin'
+  } catch {
+    return false
+  }
+}
 const SESSION_FILES_SCHEMA = 'scidata-session-files/v2'
 const SESSION_FILES_SCHEMA_V1 = 'scidata-session-files/v1'
 const EMPTY_SOURCE_HINT = '当前对话暂无数据：尚未在本对话中发现真实产出的 CSV / JSONL / Parquet 文件。未使用内置示例 sample_raw.csv（30 行 demo）或默认 demo 顶替；请先在当前对话生成或保存数据文件，原始文件只读，不会自动修改。'
@@ -867,6 +883,11 @@ export class CleaningManager {
     this.defaultsConfigPath = join(this.projectRoot, 'configs', 'demo.yaml')
   }
 
+  /** Run Python in the project/workspace cwd; never inside the plugin package itself. */
+  private pythonCwd(): string {
+    return isPluginPackageRoot(this.projectRoot) ? this.stateDir : this.projectRoot
+  }
+
   /** Load defaults, conversation files, presets and the last confirmed run (read-only; never runs Python). */
   async init(): Promise<void> {
     await mkdir(this.runsDir, { recursive: true })
@@ -1287,7 +1308,7 @@ export class CleaningManager {
     const result = await this.runPythonImpl({
       python,
       args: ['-c', PARQUET_INSPECT_SCRIPT, inputPath],
-      cwd: this.projectRoot,
+      cwd: this.pythonCwd(),
       env: this.pythonEnv(),
       timeoutMs: 30_000,
     })
@@ -2189,7 +2210,7 @@ export class CleaningManager {
       const profileResult = await this.runPythonImpl({
         python,
         args: ['-m', 'scidata_pipeline', 'profile', '--config', profileConfigPath, '--output', contractPath],
-        cwd: this.projectRoot,
+        cwd: this.pythonCwd(),
         env,
         timeoutMs: this.timeoutMs,
       })
@@ -2689,7 +2710,7 @@ export class CleaningManager {
         const probe = await this.runPythonImpl({
           python: candidate,
           args: ['-c', 'import scidata_pipeline, pandas, yaml; print("ok")'],
-          cwd: this.projectRoot,
+          cwd: this.pythonCwd(),
           env,
           timeoutMs: 15_000,
         })
@@ -2774,7 +2795,7 @@ export class CleaningManager {
       const cleanCommand = {
         python,
         args: ['-m', 'scidata_pipeline', 'clean', '--config', configPath],
-        cwd: this.projectRoot,
+        cwd: this.pythonCwd(),
         env,
         timeoutMs: this.timeoutMs,
       }
@@ -2818,7 +2839,7 @@ export class CleaningManager {
         const validationResult = await this.runPythonImpl({
           python,
           args: validationArgs,
-          cwd: this.projectRoot,
+          cwd: this.pythonCwd(),
           env,
           timeoutMs: this.timeoutMs,
         })
