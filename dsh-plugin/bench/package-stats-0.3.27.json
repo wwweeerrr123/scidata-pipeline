@@ -1,0 +1,37 @@
+{
+  "schema": "scidata-package-stats/v1",
+  "pluginVersion": "0.3.27",
+  "generatedAt": "2026-12-29T11:45:21Z",
+  "source": "npm pack --pack-destination tmp/uat-0327/pkg-0327 (final 0.3.27 build with 0.3.27 dashboard seed)",
+  "tarballBytes": 80513433,
+  "unpackedBytes": 82244147,
+  "files": 46,
+  "sha256": "92d4d204f622a078ac1ce1dd053973c6cedb031dd4f9e293fe8de8e3e6d77045",
+  "shasum": "3a857f519a2bd60976744eb14ae53573b38b731d",
+  "integrity": "sha512-R89HYaGVTxSOKLbWdKsFIPaztLXTPcXhEQKDp6jrR2h9SmFlvZiDvBEkTUSpKW6TcwxAdJTV4f0ijWiIscD8zQ==",
+  "mediaBytes": 72215143,
+  "previous": {
+    "version": "0.3.26",
+    "tarballBytes": 80511876,
+    "unpackedBytes": 82236935,
+    "files": 46,
+    "serverBytes": 250395,
+    "appJsBytes": 175388,
+    "appCssBytes": 88981,
+    "indexBytes": 170896
+  },
+  "delta": {
+    "tarballBytes": 1557,
+    "unpackedBytes": 7212,
+    "serverDeltaBytes": 0,
+    "appJsDeltaBytes": -2098,
+    "appCssDeltaBytes": 320,
+    "indexDeltaBytes": 0
+  },
+  "libFiles": {
+    "floating-server.js": 250395,
+    "floating-app.js": 173290,
+    "floating-app.css": 89301,
+    "index.js": 170896
+  }
+}
