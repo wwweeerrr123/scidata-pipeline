@@ -1,14 +1,14 @@
 {
   "schema": "scidata-package-stats/v1",
   "pluginVersion": "0.3.27",
-  "generatedAt": "2026-12-29T11:45:21Z",
-  "source": "npm pack --pack-destination tmp/uat-0327/pkg-0327 (final 0.3.27 build with 0.3.27 dashboard seed)",
-  "tarballBytes": 80513433,
-  "unpackedBytes": 82244147,
+  "generatedAt": "2026-12-29T13:12:14Z",
+  "source": "published npm tarball built by publish-version.ps1 from main commit 112d97c41941f27d040467412b296b1c44809439; independently verified via npm pack dsh-scidata-plugin@0.3.27",
+  "tarballBytes": 80514905,
+  "unpackedBytes": 82243751,
   "files": 46,
-  "sha256": "92d4d204f622a078ac1ce1dd053973c6cedb031dd4f9e293fe8de8e3e6d77045",
-  "shasum": "3a857f519a2bd60976744eb14ae53573b38b731d",
-  "integrity": "sha512-R89HYaGVTxSOKLbWdKsFIPaztLXTPcXhEQKDp6jrR2h9SmFlvZiDvBEkTUSpKW6TcwxAdJTV4f0ijWiIscD8zQ==",
+  "sha256": "66B72497D04CEF2C8085894EA3C5D21059142202E6C73F7C9556F2B511739E56",
+  "shasum": "77c9f132e8f99c097fb904893772abb32c6ef6b9",
+  "integrity": "sha512-ft6odHgorbVy1r19wQJryyZry+TG/EqNNOs4/FKpsaqK8NOOXCCP7hngOfM7Fv65DS+sdCuL82bWojJV2SLilg==",
   "mediaBytes": 72215143,
   "previous": {
     "version": "0.3.26",
@@ -21,8 +21,8 @@
     "indexBytes": 170896
   },
   "delta": {
-    "tarballBytes": 1557,
-    "unpackedBytes": 7212,
+    "tarballBytes": 3029,
+    "unpackedBytes": 6816,
     "serverDeltaBytes": 0,
     "appJsDeltaBytes": -2098,
     "appCssDeltaBytes": 320,
@@ -33,5 +33,6 @@
     "floating-app.js": 173290,
     "floating-app.css": 89301,
     "index.js": 170896
-  }
+  },
+  "note": "lib file bytes match the pre-release local npm pack build (80,513,433 B); final published tarball bytes differ only from pack tooling/tar metadata. Stats above are the actual registry-verified bytes/hashes."
 }
