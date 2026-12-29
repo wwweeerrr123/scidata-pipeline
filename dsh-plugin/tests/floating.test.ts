@@ -463,7 +463,7 @@ describe('floating host helpers', () => {
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.23')
+      expect(snapshot.pluginVersion).toBe('0.3.24')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)
@@ -945,6 +945,9 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(container.querySelector('.bench-banner')).toBeNull()
     expect(container.querySelector('.tag-offline')?.textContent).toContain('synthetic / offline')
     expect(container.querySelectorAll('.colrow').length).toBe(4)
+    // 0.3.24: each row groups its two metrics so narrow cards can wrap instead of overlapping.
+    expect(container.querySelectorAll('.colrow .col-metrics').length).toBe(4)
+    expect(container.querySelectorAll('.colrow .col-metrics .col-metric').length).toBe(8)
     expect(container.querySelectorAll('.it').length).toBeGreaterThanOrEqual(20)
     expect(text).toContain('逐项详情浏览器')
     expect(text).toContain('SSE 实时推送')
@@ -1312,10 +1315,12 @@ describe('floating app (jsdom DOM behaviour)', () => {
       expect(row.querySelector('[data-clean-field="derived-check"]')).toBeNull()
       expect(row.querySelector('.cl-src-protected')?.textContent).toContain('原始输入 · 受保护')
     }
-    // Derived row exposes both single delete and batch checkbox; toolbar has protected select-all.
+    // Derived row exposes single delete only (no per-row 选中 checkbox); toolbar keeps protected select-all.
     const derivedRow = list.querySelector<HTMLElement>(`.cl-src-row[data-path="${derived.path}"]`)!
     expect(derivedRow.querySelector('.cl-src-del')?.textContent).toContain('删除')
-    expect(derivedRow.querySelector('[data-clean-field="derived-check"]')).not.toBeNull()
+    expect(derivedRow.querySelector('.cl-derived-check')).toBeNull()
+    expect(derivedRow.querySelector('[data-clean-field="derived-check"]')).toBeNull()
+    expect(list.querySelector('.cl-derived-check')).toBeNull()
     expect(list.querySelector('[data-clean-field="derived-check-all"]')).not.toBeNull()
     expect(list.querySelector<HTMLButtonElement>('[data-role="delete-selected-btn"]')?.disabled).toBe(true)
     expect(cleaner.querySelector('[data-role="cleaner-advanced"]')?.textContent).toContain('高级：按路径选择本对话文件')
@@ -1433,27 +1438,24 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="raw-input"]')).toHaveLength(2)
     expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="raw-input"] [data-clean-field="derived-check"]')).toHaveLength(0)
     expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="raw-input"] .cl-src-del')).toHaveLength(0)
-    expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="derived-output"] [data-clean-field="derived-check"]')).toHaveLength(2)
+    // 0.3.24: derived cards no longer render a per-row 选中 checkbox; only the top select-all remains.
+    expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="derived-output"] .cl-src-del')).toHaveLength(2)
+    expect(cleaner.querySelectorAll('.cl-derived-check')).toHaveLength(0)
+    expect(cleaner.querySelectorAll('input[data-clean-field="derived-check"]')).toHaveLength(0)
     const deleteSelected = cleaner.querySelector<HTMLButtonElement>('[data-role="delete-selected-btn"]')!
     expect(deleteSelected).not.toBeNull()
     expect(deleteSelected.disabled).toBe(true)
     expect(deleteSelected.textContent).toContain('删除所选（0）')
 
-    // Checking one derived result enables batch delete for exactly that one.
-    const checkA = cleaner.querySelector<HTMLInputElement>(`[data-clean-field="derived-check"][data-path="${derivedA.path}"]`)!
-    checkA.checked = true
-    checkA.dispatchEvent(new Event('change', { bubbles: true }))
-    expect(deleteSelected.disabled).toBe(false)
-    expect(deleteSelected.textContent).toContain('删除所选（1）')
-
-    // Select-all only checks derived rows (raw inputs have no checkbox at all).
+    // The top select-all remains the only batch selector and only selects derived rows.
     const selectAll = cleaner.querySelector<HTMLInputElement>('[data-clean-field="derived-check-all"]')!
     selectAll.checked = true
     selectAll.dispatchEvent(new Event('change', { bubbles: true }))
-    const checkedBoxes = [...cleaner.querySelectorAll<HTMLInputElement>('input[data-clean-field="derived-check"]')].filter((box) => box.checked)
-    expect(checkedBoxes.map((box) => box.dataset.path).sort()).toEqual([derivedA.path, derivedB.path].sort())
     expect(deleteSelected.disabled).toBe(false)
     expect(deleteSelected.textContent).toContain('删除所选（2）')
+    expect(cleaner.textContent).toContain('全选派生')
+    expect(cleaner.textContent).toContain('全选派生 → 删除所选')
+    expect(cleaner.querySelectorAll('.cl-derived-check')).toHaveLength(0)
 
     // Batch delete asks for confirmation, lists only derived files, and does nothing before confirm.
     deleteSelected.click()
@@ -1492,7 +1494,7 @@ describe('floating app (jsdom DOM behaviour)', () => {
 describe('0.3.23 — empty conversation read-only presentation', () => {
   it('renders no demo KPIs/items/series for the explicit empty snapshot and keeps the honest empty copy', () => {
     const empty = {
-      pluginVersion: '0.3.23',
+      pluginVersion: '0.3.24',
       pythonVersion: '1.0.4',
       generatedAt: '2026-12-28T00:00:00.000Z',
       mode: 'empty',
@@ -1507,7 +1509,7 @@ describe('0.3.23 — empty conversation read-only presentation', () => {
       audit: { checked: 0, total: 0, algorithm: 'sha256', generatedAt: '2026-12-28T00:00:00.000Z', files: [] },
       benchmark: {}, performance: {},
       provenance: '当前对话暂无产出数据（未使用内置示例/默认 demo） · 只读审计为空 · 不引用构建期 demo 产物',
-      floating: { schema: FLOATING_SCHEMA, version: '0.3.23', revision: 1, source: 'refresh', servedAt: '2026-12-28T00:00:00.000Z' },
+      floating: { schema: FLOATING_SCHEMA, version: '0.3.24', revision: 1, source: 'refresh', servedAt: '2026-12-28T00:00:00.000Z' },
     } as unknown as FloatingSnapshot
     expect(isEmptySnapshot(empty)).toBe(true)
     expect(isEmptySnapshot(parseSnapshot(realData as never))).toBe(false)
