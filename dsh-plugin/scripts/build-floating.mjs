@@ -7,11 +7,11 @@
 // The native window host (floating/window/SciDataFloatingWindow.cs + vendored
 // WebView2 SDK DLLs under floating/sdk) ships as source in the package and is
 // compiled on first use by the DSH plugin host with the in-box csc.exe.
-import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
-import { build } from 'esbuild'
+import { build, transform } from 'esbuild'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 process.chdir(root)
@@ -41,6 +41,8 @@ await build({
     js: "import { createRequire as __sdCreateRequire } from 'node:module'; const require = __sdCreateRequire(import.meta.url);",
   },
   legalComments: 'none',
+  // 0.3.26: minify the detached server bundle as well (smaller package + faster cold parse).
+  minify: true,
   sourcemap: false,
   logLevel: 'info',
   define: {
@@ -63,7 +65,10 @@ await build({
   logLevel: 'info',
 })
 
-await copyFile('src/floating/app.css', 'lib/floating-app.css')
+// 0.3.26: minify the shipped stylesheet (source app.css stays readable for tests/devs).
+const cssSource = await readFile('src/floating/app.css', 'utf8')
+const cssMin = await transform(cssSource, { loader: 'css', minify: true, target: 'chrome110', legalComments: 'none' })
+await writeFile('lib/floating-app.css', cssMin.code, 'utf8')
 
 for (const file of ['lib/floating-server.js', 'lib/floating-app.js', 'lib/floating-app.css']) {
   const info = await stat(file)

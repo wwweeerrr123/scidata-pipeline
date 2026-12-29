@@ -2286,3 +2286,86 @@ describe('0.3.23 — explicit empty conversation, unified list and protected der
     expect(rewritten.sourceMode).toBe('latest')
   })
 })
+
+describe('0.3.26 — preset manager, cancellable confirm, per-input baseline & batch grouping', () => {
+  it('renames, exports and imports presets without running Python or touching the input', async () => {
+    const ws = await realConversationWorkspace('scidata-preset-0326-')
+    const mock = makeMockRunner()
+    const manager = new CleaningManager(conversationManagerOptions(ws, { pluginVersion: '0.3.26', runPython: mock.runner }))
+    await manager.init()
+    const initial = manager.getState()
+    const rules = parseCleaningRules({ ...initial.defaults, fillStrategy: 'mean', outlierMethod: 'percentile', percentileLow: 2, percentileHigh: 98 }).rules!
+    const saved = await manager.savePreset({ name: '区间缩尾规则', rules }, 'float-a')
+    const preset = saved.presets.find((p) => p.name === '区间缩尾规则')!
+    const renamed = await manager.renamePreset(preset.id, '稳健缩尾规则')
+    expect(renamed.presets.find((p) => p.id === preset.id)?.name).toBe('稳健缩尾规则')
+    expect(renamed.draftPresetId).toBe(preset.id)
+    await expect(manager.renamePreset(preset.id, '稳健缩尾规则2')).resolves.toBeTruthy()
+    await expect(manager.renamePreset(preset.id, '内置默认（与对话同源）')).rejects.toMatchObject({ code: 'PRESET_NAME_CONFLICT' })
+    await expect(manager.renamePreset('builtin-default', 'x')).rejects.toMatchObject({ code: 'BUILTIN_PRESET' })
+    expect(manager.getState().draft.fillStrategy).toBe('mean')
+
+    const exported = manager.exportPresets()
+    expect(exported.schema).toBe('scidata-cleaning-presets-export/v1')
+    expect(exported.presets.some((p) => p.name === '稳健缩尾规则2')).toBe(true)
+    expect(exported.presets.some((p) => p.builtin)).toBe(false)
+
+    const imported = await manager.importPresets({ presets: [
+      { name: '导入规则A', rules },
+      { name: '稳健缩尾规则2', rules: { ...rules, madK: 2 } },
+      { name: '内置默认（与对话同源）', rules },
+      { name: '', rules },
+      { name: '坏规则', rules: { valueColumns: [] } },
+    ] })
+    expect(imported.imported).toBe(1)
+    expect(imported.updated).toBe(1)
+    expect(imported.skipped).toBe(3)
+    expect(imported.state.presets.some((p) => p.name === '导入规则A')).toBe(true)
+    expect(mock.calls).toHaveLength(0)
+  })
+
+  it('cancels an in-flight confirm cleanly, leaves no partial derived run and keeps the input untouched', async () => {
+    const ws = await realConversationWorkspace('scidata-cancel-0326-')
+    const before = readFileSync(ws.inputPath)
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => { markStarted = resolve })
+    const runner: PythonRunnerImpl = (command) => new Promise((_resolve, reject) => {
+      if (command.signal?.aborted) { reject(new Error('CLEANING_CANCELLED')); return }
+      command.signal?.addEventListener('abort', () => reject(new Error('CLEANING_CANCELLED')), { once: true })
+      markStarted()
+    })
+    const manager = new CleaningManager(conversationManagerOptions(ws, { pluginVersion: '0.3.26', runPython: runner }))
+    await manager.init()
+    const pending = manager.confirm({ rules: manager.getState().draft, clientId: 'float-cancel' })
+    await started
+    expect(manager.getState().running).toBe(true)
+    const cancelling = await manager.cancelRun()
+    expect(cancelling.cancelling).toBe(true)
+    await expect(pending).rejects.toMatchObject({ code: 'CLEANING_CANCELLED' })
+    const after = manager.getState()
+    expect(after.running).toBe(false)
+    expect(after.lastRun).toBeNull()
+    expect(after.error).toBeNull()
+    expect(readFileSync(ws.inputPath).equals(before)).toBe(true)
+  })
+
+  it('exposes derived batches and per-raw baseline flags in the conversation scope', async () => {
+    const ws = await realConversationWorkspace('scidata-batch-0326-')
+    const mock = makeMockRunner()
+    const manager = new CleaningManager(conversationManagerOptions(ws, { pluginVersion: '0.3.26', runPython: mock.runner }))
+    await manager.init()
+    await manager.confirm({ rules: manager.getState().draft, clientId: 'float-batch' })
+    const state = manager.getState()
+    const conv = state.conversation!
+    expect(conv.files.some((f) => f.derived)).toBe(true)
+    expect(Array.isArray(conv.batches)).toBe(true)
+    expect(conv.batches!.length).toBeGreaterThanOrEqual(1)
+    expect(conv.batches![0]!.count).toBe(conv.files.filter((f) => f.derived).length)
+    const raw = conv.files.find((f) => !f.derived)!
+    expect(raw.deletable).toBe(false)
+    expect(raw.baselineSaved).toBe(false)
+    expect(state.baselineSuggestion?.needed).toBe(true)
+    expect(state.baselineSuggestion?.afterFirstRun).toBe(true)
+    expect(state.baselineSuggestion?.label).toContain('基线')
+  })
+})

@@ -1,0 +1,305 @@
+{
+  "autoInspect": {
+    "version": "v0.3.26",
+    "cards": 12,
+    "lazy": 6,
+    "series": "样本序列 · 折线图 36 行 · out/sim-cleanup-20261227/raw.csv · 只读输入 value 逐行原始值 32/36 有效 · 缺失 2 · 异常候选 2 · SHA-256 一致 ✓ − 100% ＋ PNG CSV 96 98.7 101.3 104 缺失 缺失 9999→候选 -500→候选 低 97.6 S01·1 S02·2 S03·3 S05·1 S06·2 S07·3 S09·1 S10·2 S11·3 缺失 2 行：#6 S02·step3、#20 S07·step",
+    "kpis": [
+      "保留行数 36 / 36 丢弃 0 · 保留率 100.0%",
+      "缺失填充 0 格 待确认清洗 · 全表缺失 4 格 · 2.78%",
+      "异常截断 0 处 待确认清洗 · 异常候选 2 处",
+      "质量门禁 待校验 0/3 跨数据集 · 需重建 baseline",
+      "漂移校验 跨数据集 需重建 baseline · 不误报 FAIL",
+      "运行指纹 53149449c7… SHA-256 · 核心 1.0.4"
+    ],
+    "rows": [
+      {
+        "name": "raw.csv",
+        "role": "raw-input",
+        "del": false,
+        "check": false,
+        "text": "raw.csv 最新 原始输入 已选择 CSV 36 行 2026-12-27 12:57 scidata-pipeline/out/sim-cleanup-20261227/raw.csv · 本对话工作区产出 原始输入 · 受保护"
+      },
+      {
+        "name": "drift_cleaned.csv",
+        "role": "derived-output",
+        "del": true,
+        "check": false,
+        "text": "drift_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/drift_cleaned.csv · 本对话工作区产出 删除"
+      },
+      {
+        "name": "outlier_cleaned.csv",
+        "role": "derived-output",
+        "del": true,
+        "check": false,
+        "text": "outlier_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/outlier_cleaned.csv · 本对话工作区产出 删除"
+      },
+      {
+        "name": "missing_cleaned.csv",
+        "role": "derived-output",
+        "del": true,
+        "check": false,
+        "text": "missing_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/missing_cleaned.csv · 本对话工作区产出 删除"
+      }
+    ],
+    "overflow": [],
+    "colOverlap": [
+      {
+        "name": "sim_id",
+        "bad": false,
+        "h": 49,
+        "metrics": "缺失 0.00% PSI —"
+      },
+      {
+        "name": "step",
+        "bad": false,
+        "h": 49,
+        "metrics": "缺失 0.00% PSI —"
+      },
+      {
+        "name": "value",
+        "bad": false,
+        "h": 49,
+        "metrics": "缺失 5.56% PSI —"
+      },
+      {
+        "name": "cost_ms",
+        "bad": false,
+        "h": 49,
+        "metrics": "缺失 5.56% PSI —"
+      }
+    ],
+    "pinned": "清洗 正常 已固定 × 行保留 / 丢弃 Row retention 36 / 36 输入行 rowsIn 36 输出行 rowsOut 36 丢弃行 rowsDropped 0 保留率 retainedRatio 100.0% 口径 只读清洗审计（显式配置驱动 Python 核心） 原始 JSON { \"rowsIn\": 36, \"rowsOut\": 36, \"rowsDropped\": 0, ",
+    "inspCount": "46 / 46 项",
+    "items": 46,
+    "convSummary": "当前对话数据 4 个（原始 1 / 派生 3）· 按时间倒序 · 默认最新原始输入",
+    "controls": {
+      "search": true,
+      "chips": 3,
+      "sort": true,
+      "groups": 2,
+      "presetPreview": "内置默认（与对话同源） · 内置 value · 填充 median · 异常 IQR k=1.5 未改动",
+      "presetBtns": [
+        "重命名",
+        "导出预设",
+        "导入预设"
+      ]
+    },
+    "toast": 0
+  },
+  "lazyAfter": {
+    "lazy": 0,
+    "cards": 12,
+    "cardsWithChartTools": 25,
+    "tools": 5
+  },
+  "source": {
+    "fDerived": {
+      "rows": 3,
+      "names": [
+        "drift_cleaned.csv",
+        "outlier_cleaned.csv",
+        "missing_cleaned.csv"
+      ],
+      "searchValue": ""
+    },
+    "fRaw": {
+      "rows": 1,
+      "names": [
+        "raw.csv"
+      ]
+    },
+    "emptySearch": {
+      "rows": 0,
+      "empty": true,
+      "searchVal": "zzz-no-such",
+      "focus": "source-search"
+    },
+    "searchCleaned": {
+      "rows": 3,
+      "names": [
+        "drift_cleaned.csv",
+        "outlier_cleaned.csv",
+        "missing_cleaned.csv"
+      ]
+    },
+    "sortedNames": [
+      "drift_cleaned.csv",
+      "missing_cleaned.csv",
+      "outlier_cleaned.csv",
+      "raw.csv"
+    ],
+    "groupHeads": [
+      "原始输入 1 个 · 只读受保护",
+      "派生批次 批次 scidata-pipeline/out · 2026-12-22 · 3 个"
+    ],
+    "folded": {
+      "collapsed": true,
+      "derivedRows": 0,
+      "rawVisible": 1
+    }
+  },
+  "preset": {
+    "sliderInfo": {
+      "range": true,
+      "num": true,
+      "rangeVal": "1",
+      "numVal": "1",
+      "preview": "内置默认（与对话同源） · 内置 value · 填充 median · 异常 分位 1–99% 未保存修改"
+    },
+    "validationBad": {
+      "text": "分位数范围无效：低分位 (60) 必须小于高分位 (50)，且都在 0–100 之间",
+      "hidden": false,
+      "confirmDisabled": true,
+      "preview": "内置默认（与对话同源） · 内置 value · 填充 median · 异常 分位 60–99% 未保存修改"
+    },
+    "afterSave": {
+      "preview": "036稳健530098 · 已保存 value · 填充 median · 异常 分位 1–99% 未改动",
+      "renameEnabled": true,
+      "deleteEnabled": true,
+      "options": [
+        "内置默认（与对话同源）",
+        "036稳健530098 · 已保存"
+      ]
+    },
+    "afterRename": {
+      "toast": [
+        "已重命名为「036稳健530098改名」· 规则内容未变、未自动清洗"
+      ],
+      "preview": "036稳健530098改名 · 已保存 value · 填充 median · 异常 分位 1–99% 未改动",
+      "options": [
+        "内置默认（与对话同源）",
+        "036稳健530098改名 · 已保存"
+      ]
+    },
+    "exported": {
+      "dialog": true,
+      "mode": "export",
+      "json": "{\n  \"ok\": true,\n  \"schema\": \"scidata-cleaning-presets-export/v1\",\n  \"exportedAt\": \"2026-12-29T08:22:17.359Z\",\n  \"pluginVersion\": \"0.3.26\",\n  \"pythonCoreVersion\": \"1.0.4\",\n  \"presets\": [\n    {\n      \"id\": \"preset-my8fu2as-f8c09d\",\n      \"name\": \"036稳健530098改名\",\n      \"builtin\": false,\n      \"rules\": {\n        \"valueColumns\": [\n          \"value\"\n        ],\n        \"costColumn\": \"cost_ms\",\n        \"i",
+      "hasDownload": true
+    },
+    "afterImport": {
+      "dialog": false,
+      "toast": [
+        "预设导入完成 · 新增 1 · 更新 0"
+      ],
+      "options": [
+        "内置默认（与对话同源）",
+        "036稳健530098改名 · 已保存",
+        "036稳健530098导入 · 已保存"
+      ]
+    },
+    "afterRestore": {
+      "preview": "内置默认（与对话同源） · 内置 value · 填充 median · 异常 IQR k=1.5 未改动",
+      "fill": "median",
+      "toast": [
+        "已载入清洗规则预置（未执行清洗）"
+      ]
+    }
+  },
+  "switchGuard": {
+    "dirtyInfo": {
+      "badge": "内置默认（与对话同源） · 内置 value · 填充 mean · 异常 IQR k=1.5 未保存修改",
+      "pill": "有未确认修改 · 不会自动清洗"
+    },
+    "switchDlg": {
+      "dialog": true,
+      "text": "当前规则存在未保存或未确认修改 切换前确认 切换到「drift_cleaned.csv」会重新读取该文件的列画像与规则草稿，当前未保存/未确认的规则修改将被替换（已保存预设仍保留在预设列表中）。 只读与不清洗保证：切换只更新只读审计与可用列识别，不会自动执行清洗，也不会修改任何原始文件。 保留当前修改，取消切换 放弃修改并切换"
+    },
+    "afterSwitchDerived": {
+      "dialog": false,
+      "chip": "当前对话 · 派生结果",
+      "hint": "已选择当前对话派生结果 / 本对话历史派生输出（已清洗文件）：drift_cleaned.csv（240 行，22957 B）。该文件是已清洗结果，缺失/截断可能全为 0；建议改选原始输入文件。原始文件只读未改动。",
+      "selectedRole": "derived-output",
+      "stillNoRun": true
+    }
+  },
+  "backRaw": {
+    "chip": "当前对话 · 最新原始输入",
+    "name": "raw.csv",
+    "rowCount": "CSV\n36 行\n2026-12-27 12:57",
+    "cleanHeader": "raw.csv · 36 行",
+    "preview": "内置默认（与对话同源） · 内置 value · 填充 median · 异常 IQR k=1.5 未改动",
+    "rawGuard": true
+  },
+  "afterBaseline": {
+    "recheckBtn": false,
+    "saveRecheck": false,
+    "gates": "",
+    "outcome": "",
+    "pill": "已确认 · 结果已同步两侧",
+    "baselineBadge": "基线已存",
+    "toast": [
+      "已确认清洗 · 保留 36 行 · 填充 4 · 截断 2 · 门禁 PASS"
+    ],
+    "series": "样本序列 · 折线图 36 行 · out/sim-cleanup-20261227/raw.csv · 只读输入 value 逐行原始值 32/36 有效 · 缺失 2 · 异常候选 2 · SHA-256 一致 ✓ − 100% ＋ PNG CSV 96 98.7 101.3 104 缺失 缺失 9999→截 -500→截 低 97.6 S01·1 S02·2 S03·3 S05·1 S06·2 S07·3 S09·1 S10·2 S11·3 缺失 2 行：#6 S02·",
+    "detail": "清洗 正常 已固定 × 行保留 / 丢弃 Row retention 36 / 36 输入行 rowsIn 36 输出行 rowsOut 36 丢弃行 rowsDropped 0 保留率 retainedRatio 100.0% 口径 只读清洗审计（显式配置驱动 Python 核心） 原始 JSON { \"rowsIn\": 36, \"rowsOut\": 36, \"rowsDropped\": 0, \"retainedRatio\": 1 }",
+    "conv": "当前对话数据 6 个（原始 1 / 派生 5）· 按时间倒序 · 默认最新原始输入",
+    "batches": [
+      "派生批次 批次 f0afc9 · 2026-12-29 · 内置默认（与对话同源） · 1 个",
+      "派生批次 批次 15d077 · 2026-12-29 · 内置默认（与对话同源） · 1 个",
+      "派生批次 批次 scidata-pipeline/out · 2026-12-22 · 3 个"
+    ],
+    "sawBaselineBusy": true,
+    "baselineDone": true
+  },
+  "delete": {
+    "delCount": 5,
+    "delDialog": {
+      "open": true,
+      "text": "确认删除派生结果 仅派生输出 · 删除前确认 将删除以下 1 个派生结果（已清洗输出，删除后不可恢复）： 影响范围：1 个派生文件 · 1 个批次 · 共 36 行 · 702 B；对应清洗历史会同步标记/清理，不影响原始输入。 cleaned.csv 36 行 · 702 B · 派生结果 · 批次 f0afc9 · …-floating/cleaning-runs/clean-20261229082228-f0afc9/cleaned.csv 原始输入文件受保护：原始 CSV / JSONL / Parquet 只读且不会出现在删除范围；删除只刷新列表与只读审计，不会自动执行清洗，也不会修改原始文件。 取消 确认删除派生结果",
+      "modalScope": "影响范围：1 个派生文件 · 1 个批次 · 共 36 行 · 702 B；对应清洗历史会同步标记/清理，不影响原始输入。"
+    },
+    "batchInfo": {
+      "feedback": "已选 5/5 个派生结果",
+      "disabled": false
+    }
+  },
+  "interact": {
+    "zoomBefore": "",
+    "zoomAfter": {
+      "transformed": true,
+      "imgBtn": true,
+      "csvBtn": true,
+      "hover": false
+    },
+    "beforeKey": {
+      "active": "行保留 / 丢弃\nRow retention\n36 / 36\n清洗 · 已固定",
+      "pinned": "清洗\n正常\n已固定\n×\n行保留 / 丢弃\nRow retention\n36 / 36\n输入行 rowsIn\n36\n输出行"
+    },
+    "afterKey": {
+      "active": "样本序列 · cost_ms 折线\nOriginal sample rows ·",
+      "hoverPinned": true
+    },
+    "afterEnter": {
+      "detail": "清洗 正常 已固定 × 样本序列 · cost_ms 折线 Original sample rows · cost_ms（只读输入） 34 有效 / 36 行 source out/sim-cleanup-20261227/raw.csv ",
+      "pinnedClass": true
+    },
+    "afterSlash": {
+      "focus": "search",
+      "tag": "INPUT"
+    },
+    "afterSearch": {
+      "count": "2 / 44 项",
+      "items": 2
+    },
+    "afterFilter": {
+      "activeChip": "列画像",
+      "count": "1 / 44 项"
+    },
+    "afterSort": {
+      "active": "名称",
+      "first": "包体 · Tarball\nnpm pack · 24 files\n1.92 MB"
+    }
+  },
+  "layoutAudit": {
+    "bad": [],
+    "overlapPairs": [],
+    "viewport": {
+      "w": 1200,
+      "h": 800
+    },
+    "scrollW": 1200,
+    "scrollH": 800
+  }
+}
