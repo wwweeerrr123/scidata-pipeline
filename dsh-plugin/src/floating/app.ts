@@ -1508,8 +1508,6 @@ let presetDialog: { mode: 'rename' | 'export' | 'import' | null; title: string; 
 let sourceSwitchDialog: { open: boolean; path: string; latest: boolean; name: string; busy: boolean } = {
   open: false, path: '', latest: false, name: '', busy: false,
 }
-let chartZoom: Record<string, number> = {}
-let chartDragged = false
 let toastState: { text: string; tone: 'ok' | 'fail' | 'info' | 'warn'; until: number } | null = null
 
 const FILL_LABELS: Record<string, string> = {
@@ -1627,7 +1625,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.26')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.27')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1926,20 +1924,13 @@ function benchBody(snap: FloatingSnapshot): string {
 
 // --- 0.3.4 visual cards: pie / treemap / line / bubble / comparison -------
 
-/** 0.3.26: chart actions (zoom / drag-to-pan / export PNG or CSV) without touching visuals at 100%. */
-function chartTools(id: string, label: string, opts: { zoom?: boolean; csv?: boolean } = {}): string {
-  const zoom = opts.zoom !== false
+/** 0.3.27: chart actions keep PNG/CSV export only (zoom controls and scrollbars removed). */
+function chartTools(id: string, label: string, opts: { csv?: boolean } = {}): string {
   const csv = opts.csv !== false
-  const z = chartZoom[id] ?? 1
   return `<div class="chart-tools" data-role="chart-tools">
-    ${zoom ? `<div class="chart-zoom-group">
-      <button type="button" class="chart-tool" data-act="chart-act" data-chart-act="zoom-out" data-chart-id="${esc(id)}" title="缩小图表" aria-label="缩小${esc(label)}">−</button>
-      <button type="button" class="chart-zoom-read" data-act="chart-act" data-chart-act="zoom-reset" data-chart-id="${esc(id)}" title="重置缩放（点击恢复 100%）">${Math.round(z * 100)}%</button>
-      <button type="button" class="chart-tool" data-act="chart-act" data-chart-act="zoom-in" data-chart-id="${esc(id)}" title="放大图表（可拖拽平移）" aria-label="放大${esc(label)}">＋</button>
-    </div>` : ''}
     <div class="chart-export-group">
-      <button type="button" class="chart-tool chart-tool-text" data-act="chart-act" data-chart-act="export-png" data-chart-id="${esc(id)}" title="导出图表为 PNG 图片">PNG</button>
-      ${csv ? `<button type="button" class="chart-tool chart-tool-text" data-act="chart-act" data-chart-act="export-csv" data-chart-id="${esc(id)}" title="导出图表数据为 CSV">CSV</button>` : ''}
+      <button type="button" class="chart-tool chart-tool-text" data-act="chart-act" data-chart-act="export-png" data-chart-id="${esc(id)}" title="导出${esc(label)}为 PNG 图片">PNG</button>
+      ${csv ? `<button type="button" class="chart-tool chart-tool-text" data-act="chart-act" data-chart-act="export-csv" data-chart-id="${esc(id)}" title="导出${esc(label)}数据为 CSV">CSV</button>` : ''}
     </div>
   </div>`
 }
@@ -1948,16 +1939,15 @@ function chartShell(
   id: string,
   label: string,
   inner: string,
-  options: { itemId?: string; zoom?: boolean; csv?: boolean; className?: string } = {},
+  options: { itemId?: string; csv?: boolean; className?: string } = {},
 ): string {
-  const z = chartZoom[id] ?? 1
   const itemAttrs = options.itemId
     ? ` data-act="item" data-item-id="${esc(options.itemId)}" role="button" tabindex="0" title="点击固定 · ${esc(label)}"`
     : ''
-  return `<div class="chart-shell${z > 1 ? ' is-zoomed' : ''}${options.className ? ` ${options.className}` : ''}" data-chart-shell="${esc(id)}">
+  return `<div class="chart-shell${options.className ? ` ${options.className}` : ''}" data-chart-shell="${esc(id)}">
     ${chartTools(id, label, options)}
-    <div class="chart-viewport${options.itemId ? ' chart-pannable' : ''}" data-chart-viewport="${esc(id)}"${itemAttrs}>
-      <div class="chart-zoom-inner" data-chart-zoom="${esc(id)}" style="width:${Math.round(z * 100)}%">${inner}</div>
+    <div class="chart-viewport${options.itemId ? ' chart-clickable' : ''}" data-chart-viewport="${esc(id)}"${itemAttrs}>
+      <div class="chart-canvas">${inner}</div>
     </div>
   </div>`
 }
@@ -2073,20 +2063,6 @@ function exportChartPng(chartId: string): void {
   }
 }
 
-function applyChartZoom(chartId: string, nextZoom: number): void {
-  const clamped = Math.max(0.75, Math.min(2.5, Math.round(nextZoom * 100) / 100))
-  if (Math.abs(clamped - 1) < 0.001) delete chartZoom[chartId]
-  else chartZoom[chartId] = clamped
-  const shell = root?.querySelector<HTMLElement>(`[data-chart-shell="${chartId}"]`)
-  if (shell) {
-    const inner = shell.querySelector<HTMLElement>(`[data-chart-zoom="${chartId}"]`)
-    if (inner) inner.style.width = `${Math.round(clamped * 100)}%`
-    shell.classList.toggle('is-zoomed', clamped > 1)
-    const readout = shell.querySelector<HTMLElement>('[data-chart-act="zoom-reset"]')
-    if (readout) readout.textContent = `${Math.round(clamped * 100)}%`
-  }
-}
-
 function cellsBody(snap: FloatingSnapshot): string {
   const comp = cellComposition(snap)
   if (!comp) return '<div class="hint-line">暂无可解析的单元格构成数据</div>'
@@ -2108,7 +2084,7 @@ function treemapBody(snap: FloatingSnapshot): string {
   const legend = pending
     ? '<div class="tm-legend"><span><i class="tm-dot t-emerald"></i>正常</span><span><i class="tm-dot t-blue"></i>缺失（待清洗）</span><span><i class="tm-dot t-amber"></i>异常候选</span><em>点击列块看详情</em></div>'
     : '<div class="tm-legend"><span><i class="tm-dot t-emerald"></i>正常</span><span><i class="tm-dot t-blue"></i>缺失→填充</span><span><i class="tm-dot t-amber"></i>异常→截断</span><em>点击列块看详情</em></div>'
-  return `${chartShell('treemap', '列×质量树状图', treemapSvg(model), { csv: true })}${legend}`
+  return `<div class="chart-card-fill"><div class="chart-card-main">${chartShell('treemap', '列×质量树状图', treemapSvg(model), { csv: true })}${legend}</div></div>`
 }
 
 function seriesBody(snap: FloatingSnapshot): string {
@@ -2212,7 +2188,7 @@ function bubbleBody(snap: FloatingSnapshot): string {
   if (metrics.length === 0) return '<div class="hint-line">暂无 summary.metrics 数值分布</div>'
   const svg = bubbleChartSvg(metrics, { width: 320, height: 200 })
   const legend = metrics.map((m) => `<span class="bb-lg t-${m.tone}"><i></i>${esc(m.name)} <b>[${fmtNum(m.min)}, ${fmtNum(m.max)}]</b></span>`).join('')
-  return `${chartShell('bubble', '数值列分布·圆圈图', svg, { csv: true })}<div class="bb-legend">${legend}</div><div class="hint-line">圆圈半径 ∝ 标准差 σ · 须线为 min–max 值域 · summary.metrics（清洗后只读汇总）</div>`
+  return `<div class="chart-card-fill"><div class="chart-card-main">${chartShell('bubble', '数值列分布·圆圈图', svg, { csv: true })}<div class="bb-legend">${legend}</div></div><div class="hint-line">圆圈半径 ∝ 标准差 σ · 须线为 min–max 值域 · summary.metrics（清洗后只读汇总）</div></div>`
 }
 
 function compareBody(snap: FloatingSnapshot): string {
@@ -2517,7 +2493,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${flashText || esc(`下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.26'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.27'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -4165,8 +4141,6 @@ function onClick(event: Event): void {
     else if (sourceSwitchDialog.open) closeSourceSwitchDialog()
     return
   }
-  // chart drag suppresses the synthetic click that follows pointerup.
-  if (chartDragged) { chartDragged = false; return }
   if (state.dockOpen && !target.closest('.dock-wrap')) {
     state.dockOpen = false
     renderTitlebar()
@@ -4179,10 +4153,7 @@ function onClick(event: Event): void {
     const chartId = node.dataset.chartId ?? ''
     const chartAct = node.dataset.chartAct ?? ''
     if (!chartId) return
-    if (chartAct === 'zoom-in') applyChartZoom(chartId, (chartZoom[chartId] ?? 1) + 0.25)
-    else if (chartAct === 'zoom-out') applyChartZoom(chartId, (chartZoom[chartId] ?? 1) - 0.25)
-    else if (chartAct === 'zoom-reset') applyChartZoom(chartId, 1)
-    else if (chartAct === 'export-png') exportChartPng(chartId)
+    if (chartAct === 'export-png') exportChartPng(chartId)
     else if (chartAct === 'export-csv') exportChartCsv(chartId)
     return
   }
@@ -4326,43 +4297,6 @@ function onPointerOut(event: Event): void {
     syncLinkedHighlight()
     renderDetail()
   }
-}
-
-// 0.3.26: drag-to-pan zoomed charts (pointer capture on the chart viewport).
-let chartPan: { viewport: HTMLElement; startX: number; startY: number; left: number; top: number; moved: boolean } | null = null
-
-function onPointerDown(event: PointerEvent): void {
-  const target = event.target as HTMLElement | null
-  const viewport = target?.closest<HTMLElement>('[data-chart-viewport]')
-  if (!viewport || event.button !== 0) return
-  const id = viewport.dataset.chartViewport ?? ''
-  const zoomed = (chartZoom[id] ?? 1) > 1 || viewport.scrollWidth > viewport.clientWidth + 2
-  if (!zoomed) return
-  chartPan = { viewport, startX: event.clientX, startY: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop, moved: false }
-  viewport.classList.add('is-panning')
-}
-
-function onPointerMove(event: PointerEvent): void {
-  if (!chartPan) return
-  const dx = event.clientX - chartPan.startX
-  const dy = event.clientY - chartPan.startY
-  if (!chartPan.moved && Math.abs(dx) + Math.abs(dy) > 3) {
-    chartPan.moved = true
-    chartDragged = true
-  }
-  if (chartPan.moved) {
-    chartPan.viewport.scrollLeft = chartPan.left - dx
-    chartPan.viewport.scrollTop = chartPan.top - dy
-    event.preventDefault()
-  }
-}
-
-function onPointerUp(): void {
-  if (!chartPan) return
-  chartPan.viewport.classList.remove('is-panning')
-  const moved = chartPan.moved
-  chartPan = null
-  if (moved) window.setTimeout(() => { chartDragged = false }, 60)
 }
 
 function onInput(event: Event): void {
@@ -4549,10 +4483,6 @@ export function bootFloatingApp(container?: HTMLElement): void {
   document.addEventListener('input', onInput)
   document.addEventListener('change', onChange)
   document.addEventListener('keydown', onKeyDown)
-  root.addEventListener('pointerdown', (event) => onPointerDown(event as PointerEvent))
-  document.addEventListener('pointermove', (event) => onPointerMove(event as PointerEvent))
-  document.addEventListener('pointerup', onPointerUp)
-  document.addEventListener('pointercancel', onPointerUp)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       closeEvents()

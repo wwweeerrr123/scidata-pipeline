@@ -1,0 +1,735 @@
+{
+  "schema": "scidata-chart-controls-uat/v1",
+  "pluginVersion": "0.3.27",
+  "environment": "DSH CLI 0.4.0-rc.1 isolated tmp/dsh-home-0326 real page Chrome CDP 1200x800@1.5",
+  "before": {
+    "tag": "before",
+    "benchOpen": false,
+    "report": {
+      "version": "v0.3.26",
+      "chartCount": 7,
+      "allToolButtons": [
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV"
+      ],
+      "visibleButtons": [
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV",
+        "−",
+        "100%",
+        "＋",
+        "PNG",
+        "CSV"
+      ],
+      "overflowNodes": [
+        {
+          "card": "cells",
+          "cls": "chart-viewport chart-pannable",
+          "scrollW": 193,
+          "clientW": 143
+        }
+      ],
+      "charts": [
+        {
+          "card": "cells",
+          "id": "cells:composition",
+          "tools": [
+            "−",
+            "100%",
+            "＋",
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 4,
+          "viewport": {
+            "w": 143.3,
+            "h": 114,
+            "scrollW": 193,
+            "clientW": 143,
+            "scrollH": 104,
+            "clientH": 104,
+            "overflowX": "auto",
+            "overflowY": "auto",
+            "hScroll": true,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 104,
+            "h": 104,
+            "leftGap": 0,
+            "rightGap": 39.3,
+            "centerDelta": -19.7
+          },
+          "shell": {
+            "w": 143.3,
+            "leftGap": 14,
+            "rightGap": 14
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": true,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"cells:composition\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-zoom-group\">\n      <button type=\"button\" "
+        },
+        {
+          "card": "treemap",
+          "id": "treemap",
+          "tools": [
+            "−",
+            "100%",
+            "＋",
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 4,
+          "viewport": {
+            "w": 143.3,
+            "h": 87.8,
+            "scrollW": 143,
+            "clientW": 143,
+            "scrollH": 88,
+            "clientH": 88,
+            "overflowX": "auto",
+            "overflowY": "auto",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 143.3,
+            "h": 87.8,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 143.3,
+            "leftGap": 14,
+            "rightGap": 14
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": true,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"treemap\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-zoom-group\">\n      <button type=\"button\" class=\"cha"
+        },
+        {
+          "card": "bubble",
+          "id": "bubble",
+          "tools": [
+            "−",
+            "100%",
+            "＋",
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 4,
+          "viewport": {
+            "w": 143.3,
+            "h": 89.6,
+            "scrollW": 143,
+            "clientW": 143,
+            "scrollH": 90,
+            "clientH": 90,
+            "overflowX": "auto",
+            "overflowY": "auto",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 143.3,
+            "h": 89.6,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 143.3,
+            "leftGap": 14,
+            "rightGap": 14
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": true,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"bubble\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-zoom-group\">\n      <button type=\"button\" class=\"char"
+        },
+        {
+          "card": "series",
+          "id": "series:value",
+          "tools": [
+            "−",
+            "100%",
+            "＋",
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 4,
+          "viewport": {
+            "w": 314.7,
+            "h": 128.9,
+            "scrollW": 315,
+            "clientW": 315,
+            "scrollH": 129,
+            "clientH": 129,
+            "overflowX": "auto",
+            "overflowY": "auto",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 314.7,
+            "h": 128.9,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 314.7,
+            "leftGap": 14,
+            "rightGap": 205.3
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": true,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"series:value\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-zoom-group\">\n      <button type=\"button\" class"
+        },
+        {
+          "card": "series",
+          "id": "series:cost",
+          "tools": [
+            "−",
+            "100%",
+            "＋",
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 4,
+          "viewport": {
+            "w": 233.4,
+            "h": 95.6,
+            "scrollW": 233,
+            "clientW": 233,
+            "scrollH": 96,
+            "clientH": 96,
+            "overflowX": "auto",
+            "overflowY": "auto",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 233.4,
+            "h": 95.6,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 233.4,
+            "leftGap": 342.7,
+            "rightGap": -42.1
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": true,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"series:cost\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-zoom-group\">\n      <button type=\"button\" class="
+        },
+        {
+          "card": "benchmark",
+          "id": "bench:psi",
+          "tools": [
+            "−",
+            "100%",
+            "＋",
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 4,
+          "viewport": {
+            "w": 275.6,
+            "h": 89,
+            "scrollW": 276,
+            "clientW": 276,
+            "scrollH": 89,
+            "clientH": 89,
+            "overflowX": "auto",
+            "overflowY": "auto",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 275.6,
+            "h": 89,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 275.6,
+            "leftGap": 25,
+            "rightGap": 233.4
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": true,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"bench:psi\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-zoom-group\">\n      <button type=\"button\" class=\"c"
+        },
+        {
+          "card": "benchmark",
+          "id": "bench:accuracy",
+          "tools": [
+            "−",
+            "100%",
+            "＋",
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 4,
+          "viewport": {
+            "w": 176.4,
+            "h": 92.6,
+            "scrollW": 176,
+            "clientW": 176,
+            "scrollH": 93,
+            "clientH": 93,
+            "overflowX": "auto",
+            "overflowY": "auto",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 176.4,
+            "h": 92.6,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 176.4,
+            "leftGap": 332.6,
+            "rightGap": 25
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": true,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"bench:accuracy\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-zoom-group\">\n      <button type=\"button\" cla"
+        }
+      ],
+      "zoomGroupCount": 7,
+      "zoomBtnCount": 21,
+      "pngCount": 7,
+      "csvCount": 7,
+      "overflowXBody": false,
+      "contentScrollW": 588,
+      "contentClientW": 558
+    }
+  },
+  "after": {
+    "tag": "after2",
+    "benchOpen": true,
+    "report": {
+      "version": "v0.3.27",
+      "chartCount": 7,
+      "allToolButtons": [
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV"
+      ],
+      "visibleButtons": [
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV",
+        "PNG",
+        "CSV"
+      ],
+      "overflowNodes": [],
+      "charts": [
+        {
+          "card": "cells",
+          "id": "cells:composition",
+          "tools": [
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 0,
+          "viewport": {
+            "w": 143.3,
+            "h": 169.7,
+            "scrollW": 143,
+            "clientW": 143,
+            "scrollH": 170,
+            "clientH": 170,
+            "overflowX": "hidden",
+            "overflowY": "hidden",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 104,
+            "h": 104,
+            "leftGap": 19.7,
+            "rightGap": 19.7,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 143.3,
+            "leftGap": 14,
+            "rightGap": 14
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": false,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"cells:composition\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-export-group\">\n      <button type=\"button"
+        },
+        {
+          "card": "treemap",
+          "id": "treemap",
+          "tools": [
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 0,
+          "viewport": {
+            "w": 143.3,
+            "h": 87.8,
+            "scrollW": 143,
+            "clientW": 143,
+            "scrollH": 88,
+            "clientH": 88,
+            "overflowX": "hidden",
+            "overflowY": "hidden",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 143.3,
+            "h": 87.8,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 143.3,
+            "leftGap": 14,
+            "rightGap": 14
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": false,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"treemap\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-export-group\">\n      <button type=\"button\" class=\"c"
+        },
+        {
+          "card": "bubble",
+          "id": "bubble",
+          "tools": [
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 0,
+          "viewport": {
+            "w": 143.3,
+            "h": 89.6,
+            "scrollW": 143,
+            "clientW": 143,
+            "scrollH": 90,
+            "clientH": 90,
+            "overflowX": "hidden",
+            "overflowY": "hidden",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 143.3,
+            "h": 89.6,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 143.3,
+            "leftGap": 14,
+            "rightGap": 14
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": false,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"bubble\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-export-group\">\n      <button type=\"button\" class=\"ch"
+        },
+        {
+          "card": "series",
+          "id": "series:value",
+          "tools": [
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 0,
+          "viewport": {
+            "w": 246,
+            "h": 100.7,
+            "scrollW": 246,
+            "clientW": 246,
+            "scrollH": 101,
+            "clientH": 101,
+            "overflowX": "hidden",
+            "overflowY": "hidden",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 246,
+            "h": 100.7,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 246,
+            "leftGap": 14,
+            "rightGap": 274
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": false,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"series:value\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-export-group\">\n      <button type=\"button\" cla"
+        },
+        {
+          "card": "series",
+          "id": "series:cost",
+          "tools": [
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 0,
+          "viewport": {
+            "w": 246,
+            "h": 100.7,
+            "scrollW": 246,
+            "clientW": 246,
+            "scrollH": 101,
+            "clientH": 101,
+            "overflowX": "hidden",
+            "overflowY": "hidden",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 246,
+            "h": 100.7,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 246,
+            "leftGap": 274,
+            "rightGap": 14
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": false,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"series:cost\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-export-group\">\n      <button type=\"button\" clas"
+        },
+        {
+          "card": "benchmark",
+          "id": "bench:psi",
+          "tools": [
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 0,
+          "viewport": {
+            "w": 275.6,
+            "h": 89,
+            "scrollW": 276,
+            "clientW": 276,
+            "scrollH": 89,
+            "clientH": 89,
+            "overflowX": "hidden",
+            "overflowY": "hidden",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 275.6,
+            "h": 89,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 275.6,
+            "leftGap": 25,
+            "rightGap": 233.4
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": false,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"bench:psi\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-export-group\">\n      <button type=\"button\" class="
+        },
+        {
+          "card": "benchmark",
+          "id": "bench:accuracy",
+          "tools": [
+            "PNG",
+            "CSV"
+          ],
+          "zoomControls": 0,
+          "viewport": {
+            "w": 176.4,
+            "h": 92.6,
+            "scrollW": 176,
+            "clientW": 176,
+            "scrollH": 93,
+            "clientH": 93,
+            "overflowX": "hidden",
+            "overflowY": "hidden",
+            "hScroll": false,
+            "vScroll": false
+          },
+          "svg": {
+            "w": 176.4,
+            "h": 92.6,
+            "leftGap": 0,
+            "rightGap": 0,
+            "centerDelta": 0
+          },
+          "shell": {
+            "w": 176.4,
+            "leftGap": 332.6,
+            "rightGap": 25
+          },
+          "cardPad": {
+            "l": "13px",
+            "r": "13px",
+            "b": "12px"
+          },
+          "hasZoomInner": false,
+          "shellHtmlSnippet": "<div class=\"chart-shell\" data-chart-shell=\"bench:accuracy\">\n    <div class=\"chart-tools\" data-role=\"chart-tools\">\n    <div class=\"chart-export-group\">\n      <button type=\"button\" c"
+        }
+      ],
+      "zoomGroupCount": 0,
+      "zoomBtnCount": 0,
+      "pngCount": 7,
+      "csvCount": 7,
+      "overflowXBody": false,
+      "contentScrollW": 558,
+      "contentClientW": 558
+    }
+  }
+}

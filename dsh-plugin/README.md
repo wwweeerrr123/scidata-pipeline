@@ -14,7 +14,14 @@ SciData-Pipeline 的 DSH 只读审计插件：内嵌数据面板专注纯视频�
 
 ![0.3.13 已发布真实界面：逐项详情浏览器关闭后点击恢复胶囊完整恢复](assets/screenshot-20-inspector-reopened.png)
 
-## 0.3.26：包体/性能优化 + 基线闭环与多批次管理 + 交互与规则面板打磨（当前版本，本地真机验证通过，待合并后发布 npm 0.3.26）
+## 0.3.27：删除图表卡片缩放控件与横向滚动条 + 卡片居中排版（当前版本，本地真机验证通过，待合并后发布 npm 0.3.27）
+
+- **只改图表卡片交互控件样式**：全部图表卡片（扇形图、列×质量树状图、数值列分布·圆圈图、样本序列·折线图、离线合成基准折线图）的「− / 100% / ＋」缩放控件组（`.chart-zoom-group` / `.chart-zoom-read` / `data-chart-act="zoom-*"`）及其 `chartZoom` / `chartDragged` / `applyChartZoom()` / `chartPan` 拖拽逻辑已删除；`.chart-viewport` 从 `overflow:auto` 横向滚动容器改为 `display:flex; align-items:center; justify-content:center; overflow:hidden` 居中容器，移除 `.chart-zoom-inner` 固定宽度，新增 `.chart-canvas` 居中包装。**PNG / CSV** 导出按钮与图表原有内容全部保留；无缩放控件、无横向滚动条。
+- **卡片排版重排**：保留图表 shell 13–14px 内边距；扇形图 `.dn-wrap` 纵向居中（环形图在上、图例在下），`.dn-ledger` 最大宽 220px 居中；折线图 `.ln-grid2` 改为 `repeat(2, minmax(0,1fr))`、`.ln-head` / `.ln-note` 可换行、`.ln-block{min-width:0}` 消除右列裁切；首行 cells / treemap / bubble 卡片用 `.chart-card-fill` / `.chart-card-main` 纵向居中内容，避免 143px 窄卡片溢出与底部大空洞。实测所有图表 `centerDelta=0`，无重叠、无截断、无滚动条。
+- **保持不变**：内嵌「数据面板」纯视频 7 段（`dashboard-01..07.mp4`，数量/内容/清晰度/满幅/边缘渐隐/播完随机瞬时切换不变；真实隔离 DSH 实测 `playing=true`、`1153×649`、`cleanerCount=0`）；独立悬浮窗规则面板 + 审计卡片 + 逐项详情 + 视频；只读审计、确认后才清洗、原始文件只读、36 行 `raw.csv` 自动绑定、默认规则与对话同源；Python 核心 1.0.4 未改；旧功能与 demo 输出（30 样本、填充 1、截断 1）不回退。
+- **真机验证与截图**：隔离 DSH 0.4.0-rc.1 真实页面同一会话状态副本，Chrome CDP 前后探针（`tmp/uat-0327/chart-probe-before.json` vs `chart-probe-after2.json`，归档 `bench/chart-controls-0.3.27.json`）：修复前 0.3.26 有 7 组缩放控件 / 21 个缩放按钮、`cells` 横向溢出 `193>143`、`series` 右列 `rightGap=-42.1`；修复后 0.3.27 `zoomGroupCount=0` / `zoomBtnCount=0`、可见按钮仅 `PNG/CSV`×7、`overflowNodes=[]`、`hScrollCharts=[]`、7 个图表 `centerDelta=0`，treemap/bubble/series/benchmark 无横向或纵向滚动。截图 `tmp/uat-0327/shots/floating-0327-before-{top,charts,series}.png`（0.3.26）与 `floating-0327-after2-{top,charts,series,bench}.png`（0.3.27）。
+- **验证与复现**：`npm run check` 通过（TS **313/313**、9 文件，含 `node --check client.js`、三套 tsc、build）；`audit --check` 21/21；`bench/package-stats-0.3.27.json` 为真实 pack 统计；`bench/dashboard-data-0.3.27.json` 继承 0.3.26 seed 仅更新插件版本；无新增运行时依赖（仍仅 `yaml@2.9.1`）；Python 核心 1.0.4 未改、7 段 MP4 72,215,143 B 未改。
+## 0.3.26：包体/性能优化 + 基线闭环与多批次管理 + 交互与规则面板打磨（历史版本，已发布 npm 0.3.26）
 
 - **包体与性能（图片/视频观感不变）**：`lib/floating-server.js` 开启 minify **477,493 → 250,395 B（-47.6%）**、`lib/floating-app.css` minify **92,244 → 88,981 B（-3.5%，含新增样式）**、`lib/index.js` 170,896 → 170,896 B（未变）、`lib/` 合计 **877,733 → 685,660 B（-21.9%）**；npm pack **80,521,947 → 80,510,443 B**、unpacked **82,413,041 → 82,237,314 B**。卡片按需渲染（首屏可见卡同步、其余 6 张 `IntersectionObserver` 骨架替换，无 IO 回退全量），真实 Chrome 1200×800 冷加载 DOM **1429 → 1233（-13.7%）**，滚到底 12 卡完整懒占位 0；`client.js` 缓存 `/api/media` 30s/版本，并用 `IntersectionObserver` + `pagehide/pageshow/freeze/resume` 在页面隐藏/离屏时暂停视频解码、恢复可见继续，7 段视频数量/内容/清晰度/满幅/边缘渐隐/随机瞬时切换未改。
 - **基线闭环与多批次管理**：每个原始输入按路径+SHA 独立关联 `baselineSaved/baselineCreatedAt`；首次确认清洗后提示「首次确认清洗已完成（保留 36 行），保存当前数据基线并复验即可得到 PASS/FAIL」，一键按钮「保存当前基线并复验」保存后自动按当前规则重跑门禁，避免长期停在 `CROSS_DATASET`；派生结果按 `runId`/`batch+day` 分组折叠/展开（标签含批次号/日期/预设名），保留单删、顶部全选派生批量删与确认弹窗，弹窗显示影响范围（文件数/批次/行数/字节/是否含当前选中/是否含最新），原始输入只读受保护绝不误删。
