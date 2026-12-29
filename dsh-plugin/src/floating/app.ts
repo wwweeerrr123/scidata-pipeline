@@ -1594,7 +1594,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.23')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.24')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1674,8 +1674,10 @@ function liveColsRows(snap: FloatingSnapshot): string {
       <span class="dot dot-${status}"></span>
       <span class="col-name">${esc(name)}</span>
       <span class="tag tag-type">${esc(String(column.type ?? '—'))}</span>
-      <span class="col-metric"><i>缺失</i><b class="mini-bar"><em style="width:${missW}%"></em></b><u>${fmtPct(column.missingRatio, 2)}</u></span>
-      <span class="col-metric"><i>PSI</i><b class="mini-bar mini-psi"><em style="width:${psiW}%"></em></b><u>${column.psi === null || column.psi === undefined ? '—' : num(column.psi).toFixed(3)}</u></span>
+      <span class="col-metrics">
+        <span class="col-metric"><i>缺失</i><b class="mini-bar"><em style="width:${missW}%"></em></b><u>${fmtPct(column.missingRatio, 2)}</u></span>
+        <span class="col-metric"><i>PSI</i><b class="mini-bar mini-psi"><em style="width:${psiW}%"></em></b><u>${column.psi === null || column.psi === undefined ? '—' : num(column.psi).toFixed(3)}</u></span>
+      </span>
       <span class="col-flags">${num(column.filled) > 0 ? `<span class="tag tag-fill">填 ${fmtInt(column.filled)}</span>` : ''}${num(column.clipped) > 0 ? `<span class="tag tag-clip">截 ${fmtInt(column.clipped)}</span>` : ''}<span class="col-count">${fmtInt(column.count)} 行</span></span>
     </div>`
   }).join('')
@@ -2245,7 +2247,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${flashText || esc(`下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.23'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.24'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -2380,7 +2382,6 @@ function conversationSignature(st: CleaningStatePayload): string {
 function renderConversationItem(file: ConversationDataFile): string {
   const derived = file.derived === true || file.role === 'derived-output'
   const deletable = derived && file.deletable !== false
-  const checked = derivedChecked.has(file.path)
   const badges = [
     `<span class="cl-src-badge ${file.latest ? 'is-latest' : 'is-history'}">${file.latest ? '最新' : '历史'}</span>`,
     `<span class="cl-src-badge ${derived ? 'is-derived' : 'is-raw'}">${esc(file.roleLabel)}</span>`,
@@ -2395,7 +2396,6 @@ function renderConversationItem(file: ConversationDataFile): string {
       </button>
       ${deletable
         ? `<span class="cl-src-tools">
-            <label class="cl-derived-check" title="勾选用于批量删除派生结果（删除前需确认；原始输入受保护）"><input type="checkbox" data-clean-field="derived-check" data-path="${esc(file.path)}"${checked ? ' checked' : ''} aria-label="勾选派生结果 ${esc(file.name)}"><span>选中</span></label>
             <button type="button" class="cl-src-del" data-act="cleaning-derived-delete" data-path="${esc(file.path)}" title="删除该派生结果（删除前需确认；原始输入受保护）">删除</button>
           </span>`
         : '<span class="cl-src-tools"><span class="cl-src-protected" title="原始输入文件只读，无删除入口">原始输入 · 受保护</span></span>'}
@@ -2426,7 +2426,7 @@ function renderConversationList(conversation: ConversationScopeInfo): string {
       </div>` : ''}
     </div>
     <div class="cl-history cl-conversation-list" data-role="cleaner-conversation-history">${files.map(renderConversationItem).join('')}</div>
-    ${derivedCount > 0 ? '<div class="cl-hint cl-delete-hint">派生结果（cleaned.csv 等）可单条删除或勾选批量删除，删除前需二次确认；原始输入文件只读且受保护，绝不会被删除或误选。</div>' : ''}
+    ${derivedCount > 0 ? '<div class="cl-hint cl-delete-hint">派生结果（cleaned.csv 等）可单条删除，或用顶部「全选派生 → 删除所选」批量删除（删除前需二次确认）；原始输入文件只读且受保护，绝不会被删除或误选。</div>' : ''}
   </div>`
 }
 
@@ -2805,7 +2805,7 @@ function openDerivedDeleteDialog(paths: string[]): void {
     chosen.push(path)
   }
   if (chosen.length === 0) {
-    cleaningError = '请先勾选或选择要删除的派生结果（已清洗输出）；原始输入不可删除。'
+    cleaningError = '请先使用顶部「全选派生」选择要批量删除的派生结果（或用单条「删除」按钮）；原始输入不可删除。'
     renderCleaner()
     return
   }
@@ -3044,29 +3044,10 @@ function onCleaningChange(event: Event): void {
   if (!target || !cleaningState) return
   const field = target.dataset.cleanField
   if (!field) return
-  if (field === 'derived-check') {
-    const input = target as HTMLInputElement
-    const path = input.dataset.path ?? ''
-    const file = (cleaningState.conversation?.files ?? []).find((item) => item.path === path)
-    if (!file || !isDeletableDerived(file)) {
-      input.checked = false
-      cleaningError = '原始输入文件受保护，不可勾选删除；仅派生结果（已清洗输出）可删除。'
-      return
-    }
-    if (input.checked) derivedChecked.add(path)
-    else derivedChecked.delete(path)
-    cleaningError = null
-    syncDerivedToolbar()
-    return
-  }
   if (field === 'derived-check-all') {
     const input = target as HTMLInputElement
     const derived = (cleaningState.conversation?.files ?? []).filter(isDeletableDerived)
     derivedChecked = new Set(input.checked ? derived.map((file) => file.path) : [])
-    const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
-    host?.querySelectorAll<HTMLInputElement>('input[data-clean-field="derived-check"]').forEach((checkbox) => {
-      checkbox.checked = Boolean(checkbox.dataset.path && derivedChecked.has(checkbox.dataset.path))
-    })
     cleaningError = null
     syncDerivedToolbar()
     return

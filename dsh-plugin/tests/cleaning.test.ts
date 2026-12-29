@@ -77,7 +77,7 @@ async function tempDir(prefix: string): Promise<string> {
 }
 
 /**
- * 0.3.23: tests must no longer rely on the removed bundled demo fallback. This
+ * 0.3.24: tests must no longer rely on the removed bundled demo fallback. This
  * creates an isolated current-conversation workspace holding a real copy of
  * `examples/sample_raw.csv` (30 rows) as the newest raw input, with a bound
  * session ledger. No files are ever written into the real project workspace.
@@ -116,7 +116,7 @@ function conversationManagerOptions(ws: Awaited<ReturnType<typeof realConversati
     sessionId: ws.sessionId,
     sessionCreatedAt: ws.sessionCreatedAt,
     auditDir: QUALITY_DIR,
-    pluginVersion: '0.3.23',
+    pluginVersion: '0.3.24',
     pythonPath: 'mock-python',
     ...extra,
   }
@@ -1131,7 +1131,7 @@ describe('0.3.19 — auto-bind newest real workspace output even inside the nest
       projectRoot: profile,
       workspaceDir: root,
       auditDir: QUALITY_DIR,
-      pluginVersion: '0.3.23',
+      pluginVersion: '0.3.24',
       pythonPath: 'mock-python',
       runPython: async () => { throw new Error('must not run Python on init') },
     })
@@ -1318,7 +1318,7 @@ describe('0.3.20 — raw-vs-derived source audit, whole-snapshot sync & cross-da
       projectRoot: profile,
       workspaceDir: root,
       auditDir: QUALITY_DIR,
-      pluginVersion: '0.3.23',
+      pluginVersion: '0.3.24',
       pythonPath: 'mock-python',
       runPython: mock.runner,
     })
@@ -2030,7 +2030,7 @@ describe('0.3.23 — explicit empty conversation, unified list and protected der
       sessionCreatedAt: Date.now() - 60_000,
       embedded: REAL_DATA,
       assets: { js: '', css: '' },
-      version: '0.3.23',
+      version: '0.3.24',
       pythonPath: 'mock-python',
       runPython: mock.runner,
     })
@@ -2100,7 +2100,7 @@ describe('0.3.23 — explicit empty conversation, unified list and protected der
     const rawBefore = readFileSync(ws.inputPath)
     const mock = makeMockRunner()
     const manager = new CleaningManager(conversationManagerOptions(ws, {
-      pluginVersion: '0.3.23',
+      pluginVersion: '0.3.24',
       runPython: mock.runner,
     }))
     await manager.init()
@@ -2195,7 +2195,7 @@ describe('0.3.23 — explicit empty conversation, unified list and protected der
       projectRoot: PROJECT_ROOT,
       embedded: REAL_DATA,
       assets: { js: '', css: '' },
-      version: '0.3.23',
+      version: '0.3.24',
       pythonPath: 'mock-python',
       runPython: mock.runner,
     })
@@ -2268,7 +2268,7 @@ describe('0.3.23 — explicit empty conversation, unified list and protected der
       updatedAt: new Date().toISOString(),
     }), 'utf8')
     const manager = new CleaningManager(conversationManagerOptions(ws, {
-      pluginVersion: '0.3.23',
+      pluginVersion: '0.3.24',
       runPython: async () => { throw new Error('must not run Python during migration') },
     }))
     await manager.init()
