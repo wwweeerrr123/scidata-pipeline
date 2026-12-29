@@ -14,7 +14,15 @@ SciData-Pipeline 的 DSH 只读审计插件：内嵌数据面板专注纯视频�
 
 ![0.3.13 已发布真实界面：逐项详情浏览器关闭后点击恢复胶囊完整恢复](assets/screenshot-20-inspector-reopened.png)
 
-## 0.3.24：修复派生卡片选中框 + 列画像重叠 + 兼容 DSH 0.4.0-rc.1（当前版本，本地真机验证通过，待合并后发布 npm 0.3.24）
+## 0.3.25：修复 Windows 更新/重装插件 EPERM 文件占用（当前版本，本地真机验证通过，待合并后发布 npm 0.3.25）
+
+- **根因（真实现场）**：Windows 上 pnpm 替换 `node_modules\dsh-scidata-plugin` 时报 `ERR_PNPM_EPERM: operation not permitted, rename ...`。检查真实 DSH 桌面 profile 发现失败更新后遗留 `floating/media/dashboard-{02,05,06}.mp4`，而旧 0.3.23 的 detached 浮窗服务 PID 22644 仍从插件包目录运行，独占锁住这 3 个视频文件；旧逻辑的 server 脚本/assets/视频与原生窗口 exe 全部从插件包目录直接加载，`spawn` 继承 DSH profile cwd，窗口/托盘退出不通知 server，server 关闭时也不销毁活跃媒体流/连接，插件卸载 disposer 也不停止浮窗服务。
+- **运行时移出插件包目录**：`host.ts` 将 `floating-server.js`、`floating-app.js/.css`、窗口源码/manifest、WebView2 SDK DLL 复制到 `<stateDir>/runtime/<version>/` 并写 `runtime.json`，视频按内容 SHA-256 缓存复制到 `<stateDir>/media/`，原生窗口编译到 `<stateDir>/bin/<hash16>/SciDataFloatingWindow.exe`；server 的 `cwd`/脚本/`--assets-dir`/`--media-dir`、native window `cwd`、csc 编译 `cwd`、taskkill `cwd` 全部指向 stateDir；`cleaning.ts` 的 Python 子进程 `cwd` 经 `pythonCwd()` 保护，projectRoot 若误指插件包则改用 stateDir；`lib/floating-server.js` 改为自包含 bundle（`yaml` 打入，477,493 B）。
+- **更新/停用/关闭释放占用**：`stopStaleFloatingRuntime()` 关闭旧窗口、请求 `/api/shutdown`、超时/残留强制终止；`shutdownActiveFloatingRuntime()` 接入 Cordis `ctx.effect` 异步 disposer；`/api/shutdown` 在 CLI 服务模式退出进程；server 跟踪/销毁 active media streams、`handle.close()` 销毁 SSE/媒体流并 `closeAllConnections`；`SciDataFloatingWindow.cs` 托盘退出/真正关闭时 POST `/api/shutdown`。
+- **保持不变**：只读审计、确认后才清洗、原始文件只读、36 行 `raw.csv` 自动绑定并跳过派生 cleaned、内嵌「数据面板」纯视频、系统悬浮窗左侧规则面板 + 右侧只读审计卡片/逐项详情/视频、默认规则与对话同源、保存/重建基线零清洗、Python 核心 1.0.4 未改，旧功能与 demo 输出（30 样本、填充 1、截断 1）不回退。
+- **验证（DSH CLI 0.4.0-rc.1 隔离实测，Python 核心 1.0.4 未改）**：`npm run check` 通过（TS **310/310**、9 文件，含 build/三套 tsc/client check）、`audit --check` 21/21。真实隔离 DSH 0.4.0-rc.1（`tmp/dsh-home-0325`）打开真实会话「数据面板」：内嵌纯视频 7 段、`videoState=playing`、全宽 1153×649、cleaner=0/buttons=0/cleaningRequests=0；浮窗 `v0.3.25`（server PID 26588）`runtimeCwd`/`mediaDir` 在 `tmp/dsh-home-0325/scidata-floating/` 下、mediaCount 7，自动绑定 36 行 `raw.csv`（1 原始/3 派生、lastRun=null/history=0），窗口 exe 来自 `scidata-floating/bin/404734e191ea2e6c/`，无运行进程命令行/路径指向插件包目录；运行中重命名 profile 插件目录 `dsh-scidata-plugin` → `dsh-scidata-plugin.__lockprobe` → 改回成功且健康检查继续 ok；真实 `dsh plugin --profile web add` 把 0.3.25 更新到临时 0.3.26 tarball 退出 0（1.74 s，无 EPERM，server/window 仍存活），随后 `remove`（退出 0，0.98 s）并重装 0.3.25（退出 0，1.60 s）均在浮窗运行时成功；`/api/shutdown` 后 server 1.5 s 内退出。真实 desktop profile 中旧 0.3.23 服务 PID 22644 已停止，损坏的遗留 `node_modules/dsh-scidata-plugin` 目录已移除（真实 DSH 桌面进程与业务数据未触碰）。截图 `tmp/uat-0325/shots/dsh-0325-embedded.png`、`tmp/uat-0325/shots/floating-0325-raw36.png`。
+
+## 0.3.24：修复派生卡片选中框 + 列画像重叠 + 兼容 DSH 0.4.0-rc.1（历史版本，已发布 npm 0.3.24）
 
 - **派生结果卡片移除「选中」勾选框**：左侧「当前对话数据」列表中派生结果卡片右侧、「删除」按钮上方的「选中」勾选框（`<label class="cl-derived-check">` / `input[data-clean-field="derived-check"]`）及 `.cl-derived-check` 样式、事件分支全部删除；派生行仅保留「删除」按钮。顶部「全选派生 → 删除所选（N）」批量工具栏、批量删除二次确认、单条删除确认、原始输入保护（UI 无删除入口 + API 403 `RAW_INPUT_PROTECTED`）保持不变，布局整齐对齐。
 - **列画像卡片窄窗不重叠/不截断**：`liveColsRows()` 将缺失率与 PSI 两个 `.col-metric` 收入 `.col-metrics` 容器；`.colrows` 启用 `container-type:inline-size`（`colprofile`），宽屏保持 5 列单行网格，容器 ≤560px 时 `.colrow` 自动两行排布：第一行 dot / 列名 / 类型 / 36 行徽标，第二行 `.col-metrics` 占满整行两列等宽指标；`.col-metric u` 最小宽度 42px、`white-space:nowrap`，mini-bar 最小宽度 8px，并移除 ≤980px/≤720px 的旧 `.colrow` 覆盖与 `.col-flags{display:none}`。1200×800 默认窗口下 `.colrow` `clientWidth=scrollWidth=282`、`.col-metrics=268`、每个 `.col-metric=129`，`value` 与 `cost_ms` 行完整显示「缺失 5.56%」「PSI —」「36 行」，无数字/文字重叠或截断；1800×1200 宽屏保持单行布局且无溢出。
@@ -898,7 +906,11 @@ SciData 子进程级失败返回（非零退出、超时、找不到 Python、`S
 
 ## 验证记录（本机，2026-12-21 / 2026-12-23 / 2026-12-24 / 2026-12-26 / 2026-12-28）
 
-### 0.3.24（当前）
+### 0.3.25（当前）
+
+- 2026-12-29：`npm run check` 等本地门禁全绿——TS **310/310**（9 文件）、`npm run typecheck`、`node --check client.js`、`npm run build`、`audit --check` 21/21；Python 核心 1.0.4 未改。真实隔离 DSH 0.4.0-rc.1（`tmp/dsh-home-0325`、`tmp/uat-0325`）：加载 0.3.25 后打开真实会话「数据面板」内嵌纯视频正常（7 段、playing、1153×649、cleaner=0/buttons=0）；浮窗 server PID 26588 与窗口进程 21112 的路径/cwd/参数全部位于 `tmp/dsh-home-0325/scidata-floating/` 下（`runtime/0.3.25`、`media`、`bin/404734e191ea2e6c`），自动绑定 36 行 `raw.csv`，无任何进程引用插件包目录；运行中插件目录改名探针成功（无文件锁）；真实 `dsh plugin --profile web add` 0.3.25→0.3.26 退出 0（1.74 s，pnpm 替换成功、无 EPERM，server/window 继续存活），`remove` 退出 0（0.98 s）+ 重装 0.3.25 退出 0（1.60 s）均在浮窗运行中通过；`/api/shutdown` 后 server 1.5 s 内退出。真实 desktop profile 中旧 0.3.23 服务 PID 22644 已停止并移除损坏的遗留插件目录；真实 DSH 桌面进程与业务数据未改动。截图 `tmp/uat-0325/shots/dsh-0325-embedded.png`（DSH 内嵌纯视频）、`tmp/uat-0325/shots/floating-0325-raw36.png`（v0.3.25 悬浮窗 36 行只读审计）。
+
+### 0.3.24（历史）
 
 - 2026-12-29：`npm run check` 等本地门禁全绿——TS **306/306**（9 文件）、`npm run typecheck`、`node --check client.js`、`npm run build`、`audit --check` 21/21、`sync-dashboard --check`；Python 核心 1.0.4 未改。真实回环 UAT `tmp/uat-0324/results-real.json`（7 组断言、page errors 0、截断 0，1200×800 与 1800×1200）：5 文件单列表（2 原始/3 派生）自动绑定 `raw.csv` 36 行，派生行无「选中」框且保留删除按钮，顶部全选只选 2 个派生并确认删除，单删取消/确认与原始保护通过（原始 SHA 不变、零清洗）；切 `raw-extra.csv` 6 行与派生只读零清洗；保存基线零清洗后确认 `clean-20261229023323-5960c1`（36→36、填充 4、截断 2、gates PASS、drift 4/4、新派生输出进列表无勾选框）；1200×800 列画像 4 行/8 指标零溢出/零重叠/零截断（`value`/`cost_ms` 5.56% / 36 行），1800×1200 单行无溢出。真实隔离 DSH 0.4.0-rc.1 Web UAT `tmp/uat-0324/results-dsh.json`（3 组断言、main/float errors 0）：内嵌纯视频 `280,76 1153×652` / `280,78 1153×649`、7 段、`transition=0s`、cleaner=0/buttons=0/cleaningRequests=[]；真实 DSH 会话账本 `session-4e4953a95209b568925dce45.json`；DSH 悬浮窗 `v0.3.24` 自动绑定真实工作区 36 行 `raw.csv`（跳过 3 个派生，单列表 4 文件=1 原始/3 派生，零 demo、零 run），派生行仅删除无勾选框、列画像无重叠/截断。真实对比：`bench/interaction-0.3.24.json` 冷导航 39 ms（0.3.23 54 ms）、DOM 1359（0.3.23 1223，如实记录）、12 卡/44 项/6 KPI/charts 不变、0 错误；`bench/results-load-0.3.24.json`（0.3.23 已发布包 vs 0.3.24 构建，21 次交错）import 52.65→52.18 ms、create 3.41→3.34 ms、堆增量 3,294,544→3,276,464 B、RSS 6,119,424→6,144,000 B、导出 74/工具 4 不变。
 

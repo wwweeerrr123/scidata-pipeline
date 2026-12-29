@@ -47,8 +47,16 @@ export function apply(ctx: Context, config: ScidataPluginConfig = {}): void {
     throw new ScidataToolError('INVALID_CONFIG', `invalid dsh-scidata-plugin config: ${parsed.issues.join('; ')}`)
   }
   const bundle = createScidataBundle(parsed.value)
-  ctx.effect(() => () => {
+  ctx.effect(() => async () => {
     bundle.dispose()
+    // 0.3.25: when DSH unloads or updates the plugin, release the native
+    // floating window + detached loopback server this process opened. The
+    // runtime itself already lives outside the package; this also stops the
+    // processes promptly instead of leaving an orphan after uninstall.
+    try {
+      const host = await import('./floating/host.ts')
+      await host.shutdownActiveFloatingRuntime()
+    } catch { /* plugin teardown must never throw */ }
   })
   for (const tool of bundle.tools) {
     ctx.effect(() => ctx.tools.register(tool))

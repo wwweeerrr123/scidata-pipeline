@@ -10,9 +10,10 @@
  * pause, light theme toggle, native bridge messages).
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   createFloatingServer,
@@ -21,6 +22,7 @@ import {
 } from '../src/floating/server.ts'
 import {
   closeFloatingWindow,
+  ensureFloatingWindowExe,
   floatingPaths,
   getFloatingStatus,
   openFloatingWindow,
@@ -28,7 +30,10 @@ import {
   resolveFloatingStateDir,
   resolvePluginRoot,
   serverVersionMatches,
+  shutdownActiveFloatingRuntime,
+  stageFloatingRuntime,
 } from '../src/floating/host.ts'
+import { isPluginPackageRoot } from '../src/floating/cleaning.ts'
 import { createFloatingCommand, formatFloatingStatus, FLOATING_RESULT_PREFIX, invocationSessionCreatedAt, invocationSessionId, invocationWorkspaceDir } from '../src/floating/command.ts'
 import {
   FLOATING_SCHEMA,
@@ -350,6 +355,40 @@ describe('floating server (detached loopback)', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('0.3.25: close destroys paused media streams and resolves promptly', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'scidata-floating-stream-'))
+    const mediaDir = join(dir, 'media')
+    await mkdir(mediaDir)
+    await writeFile(join(mediaDir, 'dashboard-01.mp4'), Buffer.alloc(16 * 1024 * 1024, 7))
+    const withMedia = await createFloatingServer({
+      stateDir: dir,
+      embedded: realData,
+      assets: { js: '', css: '' },
+      mediaDir,
+      version: '0.3.25',
+    })
+    let req: ReturnType<typeof httpRequest> | null = null
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const request = httpRequest(`${withMedia.url}media/dashboard-01.mp4`, { headers: { Range: 'bytes=0-' } }, (res) => {
+          res.pause()
+          resolve()
+        })
+        req = request
+        request.on('error', () => { /* expected when close() destroys the socket */ })
+        request.on('timeout', reject)
+        request.end()
+      })
+      const started = Date.now()
+      await withMedia.close()
+      expect(Date.now() - started).toBeLessThan(1500)
+    } finally {
+      ;(req as ReturnType<typeof httpRequest> | null)?.destroy()
+      await withMedia.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('floating host helpers', () => {
@@ -373,6 +412,9 @@ describe('floating host helpers', () => {
     expect(source).toContain('/api/shutdown')
     expect(source).toContain('paths.windowState')
     expect(source).toContain("'--media-dir'")
+    expect(source).toContain('stageFloatingRuntime')
+    expect(source).toContain('shutdownActiveFloatingRuntime')
+    expect(source).toContain('cwd: runtimePaths.runtimeDir')
     expect(source).not.toContain('dashboard-loop.mp4')
   })
 
@@ -382,18 +424,132 @@ describe('floating host helpers', () => {
     const pluginRoot = resolvePluginRoot()
     expect(existsSync(join(pluginRoot, 'package.json'))).toBe(true)
     expect(JSON.parse(readFileSync(join(pluginRoot, 'package.json'), 'utf8')).name).toBe('dsh-scidata-plugin')
-    const paths = floatingPaths({ pluginRoot, stateDir: 'C:\\sd\\state' })
+    const paths = floatingPaths({ pluginRoot, stateDir: 'C:\\sd\\state', version: '0.3.25' })
     expect(paths.serverScript).toContain('floating-server.js')
+    expect(paths.serverScript.replace(/\\/g, '/')).toContain('/sd/state/runtime/0.3.25/')
+    expect(paths.serverScript.startsWith(pluginRoot)).toBe(false)
     expect(paths.windowExe).toContain('SciDataFloatingWindow.exe')
     expect(paths.webviewData).toContain('webview2')
     expect(paths.showRequest).toContain('show.request')
-    expect(paths.mediaDir.replace(/\\/g, '/')).toMatch(/\/floating\/media$/)
+    expect(paths.mediaDir.replace(/\\/g, '/')).toMatch(/\/sd\/state\/media$/)
+    expect(paths.mediaDir.startsWith(pluginRoot)).toBe(false)
+    expect(paths.sourceServerScript.replace(/\\/g, '/')).toMatch(/\/lib\/floating-server\.js$/)
+    expect(paths.sourceMediaDir.replace(/\\/g, '/')).toMatch(/\/floating\/media$/)
   })
 
   it('pidAlive reflects real process liveness', () => {
     expect(pidAlive(process.pid)).toBe(true)
     expect(pidAlive(undefined)).toBe(false)
     expect(pidAlive(-5)).toBe(false)
+  })
+
+  it('0.3.25: stages runtime assets + media outside the plugin package and caches media', async () => {
+    const pluginRoot = await mkdtemp(join(tmpdir(), 'scidata-stage-plugin-'))
+    const stateDir = await mkdtemp(join(tmpdir(), 'scidata-stage-state-'))
+    try {
+      await mkdir(join(pluginRoot, 'lib'), { recursive: true })
+      await mkdir(join(pluginRoot, 'floating', 'window'), { recursive: true })
+      await mkdir(join(pluginRoot, 'floating', 'sdk'), { recursive: true })
+      await mkdir(join(pluginRoot, 'floating', 'media'), { recursive: true })
+      for (const name of ['floating-server.js', 'floating-app.js', 'floating-app.css']) {
+        await writeFile(join(pluginRoot, 'lib', name), `// ${name}\n`, 'utf8')
+      }
+      await writeFile(join(pluginRoot, 'floating', 'window', 'SciDataFloatingWindow.cs'), '// window\n', 'utf8')
+      await writeFile(join(pluginRoot, 'floating', 'window', 'app.manifest'), '<assembly/>\n', 'utf8')
+      for (const dll of ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll']) {
+        await writeFile(join(pluginRoot, 'floating', 'sdk', dll), `dll:${dll}`, 'utf8')
+      }
+      await writeFile(join(pluginRoot, 'floating', 'media', 'dashboard-01.mp4'), 'fake-mp4-bytes', 'utf8')
+      await writeFile(join(pluginRoot, 'floating', 'media', 'notes.txt'), 'ignored', 'utf8')
+      const staged = await stageFloatingRuntime({ pluginRoot, stateDir, version: '9.9.9', platform: 'linux' })
+      expect(staged.paths.runtimeDir).toBe(join(stateDir, 'runtime', '9.9.9'))
+      expect(staged.mediaCount).toBe(1)
+      expect(staged.copiedMedia).toBe(1)
+      expect(staged.paths.serverScript.startsWith(pluginRoot)).toBe(false)
+      expect(staged.paths.mediaDir.startsWith(pluginRoot)).toBe(false)
+      expect(await readFile(staged.paths.serverScript, 'utf8')).toContain('// floating-server.js')
+      expect(await readFile(join(staged.paths.mediaDir, 'dashboard-01.mp4'), 'utf8')).toBe('fake-mp4-bytes')
+      expect(existsSync(join(staged.paths.mediaDir, 'notes.txt'))).toBe(false)
+      expect(existsSync(staged.paths.windowSource)).toBe(true)
+      expect(existsSync(join(staged.paths.windowSdk, 'WebView2Loader.dll'))).toBe(true)
+      const manifest = JSON.parse(await readFile(staged.paths.runtimeManifest, 'utf8')) as Record<string, any>
+      expect(manifest.schema).toBe('scidata-floating-runtime/v1')
+      expect(manifest.version).toBe('9.9.9')
+      expect(manifest.media.count).toBe(1)
+      const again = await stageFloatingRuntime({ pluginRoot, stateDir, version: '9.9.9', platform: 'linux' })
+      expect(again.copiedMedia).toBe(0)
+      expect(again.reusedMedia).toBe(1)
+    } finally {
+      await rm(pluginRoot, { recursive: true, force: true })
+      await rm(stateDir, { recursive: true, force: true })
+    }
+  })
+
+  it('0.3.25: compiles the native window host from staged sources with cwd outside the package', async () => {
+    const pluginRoot = await mkdtemp(join(tmpdir(), 'scidata-win-plugin-'))
+    const stateDir = await mkdtemp(join(tmpdir(), 'scidata-win-state-'))
+    const windir = await mkdtemp(join(tmpdir(), 'scidata-fake-windows-'))
+    try {
+      await mkdir(join(pluginRoot, 'lib'), { recursive: true })
+      await mkdir(join(pluginRoot, 'floating', 'window'), { recursive: true })
+      await mkdir(join(pluginRoot, 'floating', 'sdk'), { recursive: true })
+      for (const name of ['floating-server.js', 'floating-app.js', 'floating-app.css']) {
+        await writeFile(join(pluginRoot, 'lib', name), `// ${name}\n`, 'utf8')
+      }
+      await writeFile(join(pluginRoot, 'floating', 'window', 'SciDataFloatingWindow.cs'), '// window\n', 'utf8')
+      await writeFile(join(pluginRoot, 'floating', 'window', 'app.manifest'), '<assembly/>\n', 'utf8')
+      for (const dll of ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll']) {
+        await writeFile(join(pluginRoot, 'floating', 'sdk', dll), `dll:${dll}`, 'utf8')
+      }
+      const csc = join(windir, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+      await mkdir(dirname(csc), { recursive: true })
+      await writeFile(csc, 'fake-csc', 'utf8')
+      const calls: Array<{ file: string; args: readonly string[]; options: { cwd?: string } }> = []
+      const result = await ensureFloatingWindowExe({
+        pluginRoot,
+        stateDir,
+        version: '9.9.9',
+        platform: 'win32',
+        env: { ...process.env, WINDIR: windir },
+        execFileImpl: async (file, args, options) => {
+          calls.push({ file, args, options })
+          const out = args.find((arg) => arg.startsWith('/out:'))?.slice('/out:'.length)
+          if (out) {
+            await mkdir(dirname(out), { recursive: true })
+            await writeFile(out, 'fake-exe', 'utf8')
+          }
+          return { stdout: '', stderr: '' }
+        },
+      })
+      expect(result.ok).toBe(true)
+      expect(result.compiled).toBe(true)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.options.cwd?.startsWith(stateDir)).toBe(true)
+      expect(calls[0]?.options.cwd?.startsWith(pluginRoot)).toBe(false)
+      expect(calls[0]?.args.join(' ')).not.toContain(pluginRoot)
+      expect(calls[0]?.args[calls[0].args.length - 1]?.startsWith(join(stateDir, 'runtime', '9.9.9'))).toBe(true)
+      expect(result.exe.startsWith(stateDir)).toBe(true)
+      expect(result.exe.startsWith(pluginRoot)).toBe(false)
+    } finally {
+      await rm(pluginRoot, { recursive: true, force: true })
+      await rm(stateDir, { recursive: true, force: true })
+      await rm(windir, { recursive: true, force: true })
+    }
+  })
+
+  it('0.3.25: detects the installed plugin package root for safe Python child cwd', async () => {
+    const pkgDir = await mkdtemp(join(tmpdir(), 'scidata-pkg-root-'))
+    const otherDir = await mkdtemp(join(tmpdir(), 'scidata-other-root-'))
+    try {
+      await writeFile(join(pkgDir, 'package.json'), JSON.stringify({ name: 'dsh-scidata-plugin' }), 'utf8')
+      await writeFile(join(otherDir, 'package.json'), JSON.stringify({ name: 'some-other-package' }), 'utf8')
+      expect(isPluginPackageRoot(pkgDir)).toBe(true)
+      expect(isPluginPackageRoot(otherDir)).toBe(false)
+      expect(isPluginPackageRoot(join(otherDir, 'missing'))).toBe(false)
+    } finally {
+      await rm(pkgDir, { recursive: true, force: true })
+      await rm(otherDir, { recursive: true, force: true })
+    }
   })
 
   it('shipped floating source + vendored WebView2 SDK files exist', () => {
@@ -420,6 +576,10 @@ describe('floating host helpers', () => {
     expect(cs).toContain('RestoreFromHidden')
     expect(cs).toContain('--showflag')
     expect(cs).toContain('ShowBalloonTip')
+    // 0.3.25: tray exit / real window exit tells the detached loopback server
+    // to shut down so it never lingers with streamed video files open.
+    expect(cs).toContain('NotifyServerShutdown')
+    expect(cs).toContain('/api/shutdown')
     // 0.3.12: the single-instance mutex is keyed by the profile's state path,
     // not a session-wide constant that a second DSH profile / stray test
     // window could hold while the DSH video tab degrades to the blurred fallback.
@@ -460,10 +620,17 @@ describe('floating host helpers', () => {
       const health = await (await fetch(`${opened.url}api/health`)).json() as Record<string, any>
       expect(health.ok).toBe(true)
       expect(health.liveCheckedAt).toBeTruthy()
+      const pluginRoot = resolvePluginRoot()
+      const norm = (value: string): string => value.replace(/\\/g, '/').toLowerCase()
+      expect(norm(String(health.runtimeCwd))).toContain(`${norm(stateDir)}/runtime/0.3.4`)
+      expect(norm(String(health.runtimeCwd)).startsWith(norm(pluginRoot))).toBe(false)
+      expect(norm(String(health.mediaDir))).toBe(`${norm(stateDir)}/media`)
+      expect(health.mediaCount).toBe(7)
+      expect(existsSync(join(stateDir, 'runtime', '0.3.4', 'runtime.json'))).toBe(true)
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.24')
+      expect(snapshot.pluginVersion).toBe('0.3.25')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)
@@ -478,6 +645,18 @@ describe('floating host helpers', () => {
       expect(closed.ok).toBe(true)
       expect(closed.running).toBe(false)
       expect(pidAlive(opened.serverPid)).toBe(false)
+
+      // 0.3.25: plugin unload/uninstall stops a detached runtime opened by this
+      // process (tracked by stateDir), releasing files/processes promptly.
+      const reopened = await openFloatingWindow(options)
+      expect(reopened.ok).toBe(true)
+      expect(reopened.running).toBe(true)
+      expect(pidAlive(reopened.serverPid)).toBe(true)
+      await shutdownActiveFloatingRuntime()
+      for (let i = 0; i < 30 && pidAlive(reopened.serverPid); i += 1) {
+        await new Promise<void>((r) => setTimeout(r, 80))
+      }
+      expect(pidAlive(reopened.serverPid)).toBe(false)
     } finally {
       await new Promise<void>((r) => setTimeout(r, 250))
       await rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 })
