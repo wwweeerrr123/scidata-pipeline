@@ -246,7 +246,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // unstyled (raw text / broken layout / missing video). Always refresh the
     // stylesheet when its content or version changed.
     const STYLES_ID = 'dsh-sd-styles';
-    const STYLES_VERSION = '0.3.25';
+    const STYLES_VERSION = '0.3.26';
     function ensureStyles() {
       if (typeof document === 'undefined' || !document.head) return undefined;
       const existing = document.getElementById(STYLES_ID);
@@ -565,6 +565,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       const playlistRef = useRef([])
       const baseUrlRef = useRef('')
       const mediaSeqRef = useRef(0)
+      const lastMediaFetchRef = useRef(0)
       const failedRef = useRef(new Set())
       const currentSrcRef = useRef('')
       const loadedSrcRef = useRef('')
@@ -625,9 +626,14 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
             // Refresh the authoritative playlist from the loopback server. If
             // this fetch is blocked (CSP/offline), the static bundled list above
             // still drives multi-clip playback and random switching.
+            // 0.3.26: reuse the authoritative playlist briefly when the tab is re-activated
+// (no visual change; avoids a redundant /api/media fetch on every tab click).
+            const nowMedia = (typeof Date !== 'undefined' && Date.now) ? Date.now() : 0
+            const shouldFetchMedia = baseChanged || lastMediaFetchRef.current === 0 || (nowMedia - lastMediaFetchRef.current > 30000)
             const mediaSeq = ++mediaSeqRef.current
-            if (typeof fetch === 'function') {
+            if (shouldFetchMedia && typeof fetch === 'function') {
               try {
+                lastMediaFetchRef.current = nowMedia
                 const init = { cache: 'no-store' }
                 if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') init.signal = AbortSignal.timeout(2500)
                 Promise.resolve()
@@ -764,14 +770,17 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
       }, [videoSrc])
 
       // Lightweight playback lifecycle: pause decoding while the DSH window or
-      // tab is hidden; resume only when visible again.
+      // tab is hidden, scrolled offscreen, or frozen; resume only when visible again.
+      // 0.3.26: IntersectionObserver + pagehide/pageshow avoid decoding 72 MB of
+      // video while the embedded pure-video panel is not on screen; visuals unchanged.
       useEffect(() => {
         if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined
+        let inView = true
         const syncPlayback = () => {
           const video = videoRef.current
           if (!video) return
           try {
-            if (document.hidden) {
+            if (document.hidden || !inView) {
               if (typeof video.pause === 'function') video.pause()
             } else if (videoSrc && typeof video.play === 'function') {
               const played = video.play()
@@ -779,8 +788,35 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
             }
           } catch (error) { /* media API unavailable */ }
         }
+        let observer = null
+        if (typeof IntersectionObserver === 'function' && pageRef.current) {
+          try {
+            observer = new IntersectionObserver((entries) => {
+              const entry = entries && entries[0]
+              inView = !entry || entry.isIntersecting !== false
+              syncPlayback()
+            }, { threshold: 0.02 })
+            observer.observe(pageRef.current)
+          } catch (error) { observer = null }
+        }
+        const onPageHide = () => {
+          const video = videoRef.current
+          if (video && typeof video.pause === 'function') { try { video.pause() } catch (error) {} }
+        }
+        const onPageShow = () => { syncPlayback() }
         document.addEventListener('visibilitychange', syncPlayback)
-        return () => document.removeEventListener('visibilitychange', syncPlayback)
+        window.addEventListener('pagehide', onPageHide)
+        window.addEventListener('pageshow', onPageShow)
+        window.addEventListener('freeze', onPageHide)
+        window.addEventListener('resume', onPageShow)
+        return () => {
+          if (observer) observer.disconnect()
+          document.removeEventListener('visibilitychange', syncPlayback)
+          window.removeEventListener('pagehide', onPageHide)
+          window.removeEventListener('pageshow', onPageShow)
+          window.removeEventListener('freeze', onPageHide)
+          window.removeEventListener('resume', onPageShow)
+        }
       }, [videoSrc])
 
       const handlePlaying = useCallback(() => { setVideoState('playing') }, [])

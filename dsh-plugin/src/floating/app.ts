@@ -1495,6 +1495,23 @@ let cleaningPendingPresetId: string | null = null
 let cleaningLastRenderKey = ''
 const CLEANER_CLIENT_ID = `float-${Math.random().toString(36).slice(2, 10)}`
 
+// 0.3.26: interaction polish state (all local UI state; never mutates data).
+let cleaningValidation: { tone: 'info' | 'warn' | 'fail'; text: string } | null = null
+let cleaningOutcome: { tone: 'ok' | 'fail' | 'info'; text: string; at: number } | null = null
+let sourceSearch = ''
+let sourceFilter: 'all' | 'raw' | 'derived' = 'all'
+let sourceSort: 'time' | 'name' | 'rows' = 'time'
+const collapsedSourceGroups = new Set<string>()
+let presetDialog: { mode: 'rename' | 'export' | 'import' | null; title: string; value: string; error: string | null; busy: boolean } = {
+  mode: null, title: '', value: '', error: null, busy: false,
+}
+let sourceSwitchDialog: { open: boolean; path: string; latest: boolean; name: string; busy: boolean } = {
+  open: false, path: '', latest: false, name: '', busy: false,
+}
+let chartZoom: Record<string, number> = {}
+let chartDragged = false
+let toastState: { text: string; tone: 'ok' | 'fail' | 'info' | 'warn'; until: number } | null = null
+
 const FILL_LABELS: Record<string, string> = {
   median: '中位数填充 (median)',
   mean: '均值填充 (mean)',
@@ -1560,9 +1577,25 @@ function flash(text: string): void {
   state.flash = text
   state.flashUntil = Date.now() + 1800
   renderStatusbar()
+  toast(text, 'info')
   window.setTimeout(() => {
     if (Date.now() >= state.flashUntil) { state.flash = null; renderStatusbar() }
   }, 1900)
+}
+
+/** 0.3.26: transient capsule/toast feedback for every explicit operation. */
+function toast(text: string, tone: 'ok' | 'fail' | 'info' | 'warn' = 'info'): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="toast"]')
+  if (!host) return
+  toastState = { text, tone, until: Date.now() + 2200 }
+  host.innerHTML = `<div class="sd-toast sd-toast-${tone}" role="status">${esc(text)}</div>`
+  window.setTimeout(() => {
+    if (toastState && Date.now() >= toastState.until) {
+      toastState = null
+      const current = root?.querySelector<HTMLElement>('[data-region="toast"]')
+      if (current) current.innerHTML = ''
+    }
+  }, 2300)
 }
 
 // --- title bar -------------------------------------------------------------
@@ -1594,7 +1627,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.25')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.26')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1714,9 +1747,14 @@ function gatesBody(snap: FloatingSnapshot): string {
       : `契约基线：${esc(shortHash(contract.sha256, 18))} · 只读校验，不自动修改数据`
   const baselineBusy = cleaningBaselineBusy || cleaningBusy || cleaningState?.running === true
   const baselineCanRebuild = Boolean(cleaningState?.baselineCanRebuild) && !baselineBusy
+  const lastRunNeedsRecheck = cleaningState?.lastRunNeedsRecheck === true
+  const recheckAction = lastRunNeedsRecheck && !baselineBusy
+    ? `<button type="button" class="btn-baseline btn-recheck" data-act="baseline-recheck" title="按已保存的当前数据基线重新确认清洗并给出 PASS/FAIL（不会修改原始文件）">重新校验门禁</button>`
+    : ''
   const baselineAction = `<div class="baseline-actions">
       <button type="button" class="btn-baseline" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="为当前绑定数据生成只读 baseline contract（写入插件派生目录，不修改原始文件，不自动清洗）">${cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'}</button>
-      <span class="baseline-state">${baselineReady || (baselineSaved && !baselineNA) ? '基线已就绪' : baselineSavedSinceRun ? '基线已保存 · 待重新确认' : (cleaningState?.baselineManaged ? '已保存当前数据基线' : '当前为 ' + baselineLabel)}</span>
+      ${recheckAction}
+      <span class="baseline-state">${baselineReady || (baselineSaved && !baselineNA) ? (lastRunNeedsRecheck ? '基线已保存 · 待重新校验' : '基线已就绪') : baselineSavedSinceRun ? '基线已保存 · 待重新确认' : (cleaningState?.baselineManaged ? '已保存当前数据基线' : '当前为 ' + baselineLabel)}</span>
     </div>`
   return `<div class="gates-layout">
     <div class="gates">${gateItem('schema', String(gates.schema ?? '—'))}${gateItem('quality', String(gates.quality ?? '—'))}${gateItem('drift', String(gates.drift ?? '—'))}${gateItem('overall', String(gates.overall ?? '—'))}</div>
@@ -1873,8 +1911,8 @@ function benchBody(snap: FloatingSnapshot): string {
     : ''
   const charts = psiChart || accChart
     ? `<div class="bk-charts">
-        ${psiChart ? `<div class="bk-chart"><h4>漂移 PSI 曲线 · 10 列 <em>阈值 warn 0.10 / fail 0.25</em></h4>${psiChart}</div>` : ''}
-        ${accChart ? `<div class="bk-chart"><h4>场景准确率 / F1 折线 <em>Q1–Q4 · 注入错误</em></h4>${accChart}</div>` : ''}
+        ${psiChart ? `<div class="bk-chart"><h4>漂移 PSI 曲线 · 10 列 <em>阈值 warn 0.10 / fail 0.25</em></h4>${chartShell('bench:psi', '漂移 PSI 曲线', psiChart, { csv: true })}</div>` : ''}
+        ${accChart ? `<div class="bk-chart"><h4>场景准确率 / F1 折线 <em>Q1–Q4 · 注入错误</em></h4>${chartShell('bench:accuracy', '场景准确率折线', accChart, { csv: true })}</div>` : ''}
       </div>`
     : ''
   return `<div class="bench-body">
@@ -1888,16 +1926,177 @@ function benchBody(snap: FloatingSnapshot): string {
 
 // --- 0.3.4 visual cards: pie / treemap / line / bubble / comparison -------
 
+/** 0.3.26: chart actions (zoom / drag-to-pan / export PNG or CSV) without touching visuals at 100%. */
+function chartTools(id: string, label: string, opts: { zoom?: boolean; csv?: boolean } = {}): string {
+  const zoom = opts.zoom !== false
+  const csv = opts.csv !== false
+  const z = chartZoom[id] ?? 1
+  return `<div class="chart-tools" data-role="chart-tools">
+    ${zoom ? `<div class="chart-zoom-group">
+      <button type="button" class="chart-tool" data-act="chart-act" data-chart-act="zoom-out" data-chart-id="${esc(id)}" title="缩小图表" aria-label="缩小${esc(label)}">−</button>
+      <button type="button" class="chart-zoom-read" data-act="chart-act" data-chart-act="zoom-reset" data-chart-id="${esc(id)}" title="重置缩放（点击恢复 100%）">${Math.round(z * 100)}%</button>
+      <button type="button" class="chart-tool" data-act="chart-act" data-chart-act="zoom-in" data-chart-id="${esc(id)}" title="放大图表（可拖拽平移）" aria-label="放大${esc(label)}">＋</button>
+    </div>` : ''}
+    <div class="chart-export-group">
+      <button type="button" class="chart-tool chart-tool-text" data-act="chart-act" data-chart-act="export-png" data-chart-id="${esc(id)}" title="导出图表为 PNG 图片">PNG</button>
+      ${csv ? `<button type="button" class="chart-tool chart-tool-text" data-act="chart-act" data-chart-act="export-csv" data-chart-id="${esc(id)}" title="导出图表数据为 CSV">CSV</button>` : ''}
+    </div>
+  </div>`
+}
+
+function chartShell(
+  id: string,
+  label: string,
+  inner: string,
+  options: { itemId?: string; zoom?: boolean; csv?: boolean; className?: string } = {},
+): string {
+  const z = chartZoom[id] ?? 1
+  const itemAttrs = options.itemId
+    ? ` data-act="item" data-item-id="${esc(options.itemId)}" role="button" tabindex="0" title="点击固定 · ${esc(label)}"`
+    : ''
+  return `<div class="chart-shell${z > 1 ? ' is-zoomed' : ''}${options.className ? ` ${options.className}` : ''}" data-chart-shell="${esc(id)}">
+    ${chartTools(id, label, options)}
+    <div class="chart-viewport${options.itemId ? ' chart-pannable' : ''}" data-chart-viewport="${esc(id)}"${itemAttrs}>
+      <div class="chart-zoom-inner" data-chart-zoom="${esc(id)}" style="width:${Math.round(z * 100)}%">${inner}</div>
+    </div>
+  </div>`
+}
+
+export function chartCsvRows(snap: FloatingSnapshot, chartId: string): string[][] {
+  const live = rec(snap.live)
+  if (chartId === 'cells:composition') {
+    const comp = cellComposition(snap)
+    if (!comp) return []
+    return [['label', 'count', 'ratio'], ...comp.slices.map((s) => [s.label, String(s.count), s.ratio.toFixed(6)])]
+  }
+  if (chartId === 'treemap') {
+    const columns = arr<AnyRec>(live.columns)
+    return [['name', 'type', 'count', 'missingRatio', 'psi', 'filled', 'clipped'], ...columns.map((c) => [
+      String(c.name ?? ''), String(c.type ?? ''), String(num(c.count)), num(c.missingRatio).toFixed(6),
+      c.psi === null || c.psi === undefined ? '' : num(c.psi).toFixed(6), String(num(c.filled)), String(num(c.clipped)),
+    ])]
+  }
+  if (chartId === 'bubble') {
+    const metrics = bubbleMetrics(snap)
+    return [['metric', 'min', 'max', 'mean', 'std'], ...metrics.map((m) => [m.name, String(m.min), String(m.max), String(m.mean), String(m.std)])]
+  }
+  if (chartId === 'series:value' || chartId === 'series:cost') {
+    const series = sampleSeries(snap)
+    if (!series) return []
+    const colName = chartId === 'series:value' ? (series.primaryColumn || 'value') : (series.costColumn || '')
+    const idx = series.columns.indexOf(colName)
+    if (idx < 0) return []
+    const header = ['row', ...series.columns]
+    const rows = series.rows.map((row, i) => [String(i + 1), ...row.map((v) => (v === null || v === undefined ? '' : String(v)))])
+    return [header, ...rows]
+  }
+  if (chartId.startsWith('bench:')) {
+    const rows = arr<AnyRec>(rec(rec(snap.benchmark).quality).rows)
+    if (chartId === 'bench:accuracy') {
+      return [['id', 'scenario', 'accuracy', 'f1'], ...rows.map((r) => [String(r.id ?? ''), String(r.scenario ?? ''), String(r.accuracy ?? ''), r.f1 === null || r.f1 === undefined ? '' : String(r.f1)])]
+    }
+    const cols = arr<AnyRec>(rec(rec(snap.benchmark).drift).columns)
+    return [['column', 'psi', 'status', 'drifted'], ...cols.map((c) => [String(c.name ?? ''), String(c.psi ?? ''), String(c.status ?? ''), String(c.drifted === true)])]
+  }
+  return []
+}
+
+function csvEscapeCell(value: string): string {
+  return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
+}
+
+function exportChartCsv(chartId: string): void {
+  const snap = snapshot()
+  if (!snap) return
+  const rows = chartCsvRows(snap, chartId)
+  if (rows.length === 0) { toast('没有可导出的图表数据', 'warn'); return }
+  const text = `\uFEFF${rows.map((row) => row.map(csvEscapeCell).join(',')).join('\r\n')}\r\n`
+  const blob = new Blob([text], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `scidata-${chartId.replace(/[^a-zA-Z0-9_-]+/g, '-')}.csv`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+  toast(`已导出 ${rows.length - 1} 行图表数据 CSV`, 'ok')
+}
+
+function exportChartPng(chartId: string): void {
+  const shell = root?.querySelector<HTMLElement>(`[data-chart-shell="${chartId}"]`)
+  const svg = shell?.querySelector<SVGSVGElement>('svg')
+  if (!svg) { toast('当前图表没有可导出的 SVG', 'warn'); return }
+  try {
+    const clone = svg.cloneNode(true) as SVGSVGElement
+    const vb = clone.getAttribute('viewBox')?.split(/[\s,]+/).map(Number) ?? []
+    const width = vb.length === 4 && vb[2] > 0 ? vb[2] : (clone.clientWidth || 480)
+    const height = vb.length === 4 && vb[3] > 0 ? vb[3] : (clone.clientHeight || 240)
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    clone.setAttribute('width', String(width))
+    clone.setAttribute('height', String(height))
+    const cssVars = getComputedStyle(document.documentElement)
+    const bg = cssVars.getPropertyValue('--panel').trim() || '#0f172a'
+    const text = new XMLSerializer().serializeToString(clone)
+    const blob = new Blob([text], { type: 'image/svg+xml;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const img = new Image()
+    img.onload = () => {
+      const scale = 2
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.round(width * scale))
+      canvas.height = Math.max(1, Math.round(height * scale))
+      const ctx = canvas.getContext('2d')
+      if (ctx) {
+        ctx.fillStyle = bg
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        canvas.toBlob((png) => {
+          if (!png) { toast('PNG 导出失败', 'fail'); URL.revokeObjectURL(url); return }
+          const pngUrl = URL.createObjectURL(png)
+          const link = document.createElement('a')
+          link.href = pngUrl
+          link.download = `scidata-${chartId.replace(/[^a-zA-Z0-9_-]+/g, '-')}.png`
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
+          window.setTimeout(() => URL.revokeObjectURL(pngUrl), 1500)
+          toast('已导出图表明细 PNG（2× 清晰度）', 'ok')
+        }, 'image/png')
+      }
+      URL.revokeObjectURL(url)
+    }
+    img.onerror = () => { URL.revokeObjectURL(url); toast('PNG 导出失败：SVG 无法渲染', 'fail') }
+    img.src = url
+  } catch {
+    toast('PNG 导出失败', 'fail')
+  }
+}
+
+function applyChartZoom(chartId: string, nextZoom: number): void {
+  const clamped = Math.max(0.75, Math.min(2.5, Math.round(nextZoom * 100) / 100))
+  if (Math.abs(clamped - 1) < 0.001) delete chartZoom[chartId]
+  else chartZoom[chartId] = clamped
+  const shell = root?.querySelector<HTMLElement>(`[data-chart-shell="${chartId}"]`)
+  if (shell) {
+    const inner = shell.querySelector<HTMLElement>(`[data-chart-zoom="${chartId}"]`)
+    if (inner) inner.style.width = `${Math.round(clamped * 100)}%`
+    shell.classList.toggle('is-zoomed', clamped > 1)
+    const readout = shell.querySelector<HTMLElement>('[data-chart-act="zoom-reset"]')
+    if (readout) readout.textContent = `${Math.round(clamped * 100)}%`
+  }
+}
+
 function cellsBody(snap: FloatingSnapshot): string {
   const comp = cellComposition(snap)
   if (!comp) return '<div class="hint-line">暂无可解析的单元格构成数据</div>'
   const donut = donutSvg(comp.slices, { size: 124, thickness: 14, center: fmtInt(comp.total), centerSub: '单元格' })
   const legend = comp.slices.map((s) => `<li class="dn-li t-${s.tone}"><i class="dn-dot"></i><span>${esc(s.label)}</span><b>${fmtInt(s.count)}</b><em>${fmtPct(s.ratio, 1)}</em></li>`).join('')
   const stack = comp.slices.filter((s) => s.count > 0).map((s) => `<i class="t-${s.tone}" style="flex:${Math.max(1, s.count)}" title="${esc(s.label)} ${fmtInt(s.count)} 格"></i>`).join('')
-  return `<div class="chart-btn dn-wrap" data-act="item" data-item-id="cells:composition" role="button" tabindex="0" title="点击固定 · 单元格构成">
+  return `${chartShell('cells:composition', '单元格构成', `<div class="dn-wrap">
       <div class="dn-ring">${donut}</div>
       <ul class="dn-legend">${legend}</ul>
-    </div>
+    </div>`, { itemId: 'cells:composition', csv: true })}
     <div class="dn-stack">${stack}</div>
     <div class="hint-line">${fmtInt(comp.rows)} 行 × ${fmtInt(comp.columns)} 列 = ${fmtInt(comp.total)} 格 · 丢弃行 ${fmtInt(comp.droppedRows)} · 只读审计</div>`
 }
@@ -1909,7 +2108,7 @@ function treemapBody(snap: FloatingSnapshot): string {
   const legend = pending
     ? '<div class="tm-legend"><span><i class="tm-dot t-emerald"></i>正常</span><span><i class="tm-dot t-blue"></i>缺失（待清洗）</span><span><i class="tm-dot t-amber"></i>异常候选</span><em>点击列块看详情</em></div>'
     : '<div class="tm-legend"><span><i class="tm-dot t-emerald"></i>正常</span><span><i class="tm-dot t-blue"></i>缺失→填充</span><span><i class="tm-dot t-amber"></i>异常→截断</span><em>点击列块看详情</em></div>'
-  return `${treemapSvg(model)}${legend}`
+  return `${chartShell('treemap', '列×质量树状图', treemapSvg(model), { csv: true })}${legend}`
 }
 
 function seriesBody(snap: FloatingSnapshot): string {
@@ -1984,7 +2183,7 @@ function seriesBody(snap: FloatingSnapshot): string {
       })
       costBlock = `<div class="ln-block">
       <div class="ln-head"><span class="t-blue"><i class="ln-k"></i>${esc(costCol)} 逐行原始值</span><em>${costNums.length}/${fmtInt(series.rows.length)} 有效 · 圆带＝均值 ±σ</em></div>
-      <div class="chart-btn" data-act="item" data-item-id="series:cost" role="button" tabindex="0" title="点击固定 · ${esc(costCol)} 序列">${costChart}</div>
+      ${chartShell('series:cost', `${costCol} 序列`, costChart, { itemId: 'series:cost' })}
       <div class="ln-note"><span><i class="ln-legend-band"></i>阴影带＝均值 ±σ（summary.metrics）</span><span><i class="ln-legend-line ln-legend-dash"></i>虚线＝均值</span></div>
     </div>`
     }
@@ -2001,7 +2200,7 @@ function seriesBody(snap: FloatingSnapshot): string {
   return `<div class="ln-grid2">
     <div class="ln-block">
       <div class="ln-head"><span class="t-emerald"><i class="ln-k"></i>${esc(valueCol)} 逐行原始值</span><em>${valid.length}/${fmtInt(series.rows.length)} 有效 · 缺失 ${series.missingIndices.length} · 异常候选 ${series.outlierIndices.length} · ${hashOk ? 'SHA-256 一致 ✓' : '当前数据源输入'}</em></div>
-      <div class="chart-btn" data-act="item" data-item-id="series:value" role="button" tabindex="0" title="点击固定 · ${esc(valueCol)} 序列">${valueChart}</div>
+      ${chartShell('series:value', `${valueCol} 序列`, valueChart, { itemId: 'series:value' })}
       <div class="ln-note">${noteParts.join('')}<span><i class="ln-legend-line"></i>折线＝有效原始值 ${valid.length} 点（断线处不填充；异常候选不参与折线）</span></div>
     </div>
     ${costBlock}
@@ -2013,7 +2212,7 @@ function bubbleBody(snap: FloatingSnapshot): string {
   if (metrics.length === 0) return '<div class="hint-line">暂无 summary.metrics 数值分布</div>'
   const svg = bubbleChartSvg(metrics, { width: 320, height: 200 })
   const legend = metrics.map((m) => `<span class="bb-lg t-${m.tone}"><i></i>${esc(m.name)} <b>[${fmtNum(m.min)}, ${fmtNum(m.max)}]</b></span>`).join('')
-  return `<div class="bb-wrap">${svg}</div><div class="bb-legend">${legend}</div><div class="hint-line">圆圈半径 ∝ 标准差 σ · 须线为 min–max 值域 · summary.metrics（清洗后只读汇总）</div>`
+  return `${chartShell('bubble', '数值列分布·圆圈图', svg, { csv: true })}<div class="bb-legend">${legend}</div><div class="hint-line">圆圈半径 ∝ 标准差 σ · 须线为 min–max 值域 · summary.metrics（清洗后只读汇总）</div>`
 }
 
 function compareBody(snap: FloatingSnapshot): string {
@@ -2033,9 +2232,100 @@ function compareBody(snap: FloatingSnapshot): string {
   return `<div class="cmp-list">${html}</div><div class="hint-line">真实基准对比：CLI 基线 / 上一版本 → 当前 · 绿=改善 · 红=开销/回退</div>`
 }
 
+interface FloatingCardSpec {
+  readonly key: string
+  readonly span: number
+  readonly className: string
+  readonly head: string
+  readonly body: () => string
+}
+
+let lazyCards: FloatingCardSpec[] = []
+let lazyCardObserver: IntersectionObserver | null = null
+
+function floatingCardSpecs(snap: FloatingSnapshot): FloatingCardSpec[] {
+  const audit = rec(snap.audit)
+  const series = sampleSeries(snap)
+  return [
+    {
+      key: 'cells', span: 4, className: '',
+      head: '<header class="card-head"><h3>单元格构成 · 扇形图</h3><em>只读审计</em></header>',
+      body: () => cellsBody(snap),
+    },
+    {
+      key: 'treemap', span: 4, className: '',
+      head: '<header class="card-head"><h3>列 × 质量树状图</h3><em>Treemap · 面积∝格数</em></header>',
+      body: () => treemapBody(snap),
+    },
+    {
+      key: 'bubble', span: 4, className: '',
+      head: '<header class="card-head"><h3>数值列分布 · 圆圈图</h3><em>均值 ± σ · min–max</em></header>',
+      body: () => bubbleBody(snap),
+    },
+    {
+      key: 'series', span: 12, className: '',
+      head: `<header class="card-head"><h3>样本序列 · 折线图</h3><em>${series ? `${series.rowsCount > series.rows.length ? `预览 ${fmtInt(series.rows.length)}/${fmtInt(series.rowsCount)} 行` : `${fmtInt(series.rows.length)} 行`} · ${esc(series.source)} · 只读输入` : '只读输入'}</em></header>`,
+      body: () => seriesBody(snap),
+    },
+    {
+      key: 'clean', span: 5, className: '',
+      head: '<header class="card-head"><h3>行保留与缺失修复</h3><em>Cleaning audit · 实时</em></header>',
+      body: () => cleanBody(snap),
+    },
+    {
+      key: 'columns', span: 7, className: '',
+      head: `<header class="card-head"><h3>列画像 · Column profile</h3><em>${fmtInt(arr(rec(snap.live).columns).length)} 列 · 点击行固定详情</em></header>`,
+      body: () => `<div class="colrows">${liveColsRows(snap)}</div>`,
+    },
+    {
+      key: 'gates', span: 12, className: '',
+      head: '<header class="card-head"><h3>质量门禁与漂移校验</h3><em>Read-only gates · 完整状态不截断</em></header>',
+      body: () => gatesBody(snap),
+    },
+    {
+      key: 'timeline', span: 6, className: '',
+      head: '<header class="card-head"><h3>运行时间轴 · 清洗阶段</h3><em>只读阶段 · 非耗时</em></header>',
+      body: () => stageBody(snap),
+    },
+    {
+      key: 'perf', span: 6, className: '',
+      head: '<header class="card-head"><h3>性能与包体</h3><em>真实基准</em></header>',
+      body: () => perfBody(snap),
+    },
+    {
+      key: 'compare', span: 6, className: '',
+      head: '<header class="card-head"><h3>对比 · 基线与版本</h3><em>真实基准 · Δ%</em></header>',
+      body: () => compareBody(snap),
+    },
+    {
+      key: 'audit', span: 6, className: '',
+      head: `<header class="card-head"><h3>审计溯源 · Provenance</h3><em>${fmtInt(audit.checked)}/${fmtInt(audit.total)} verified</em></header>`,
+      body: () => auditBody(snap),
+    },
+    {
+      key: 'benchmark', span: 12, className: `card-bench ${state.benchOpen ? 'is-open' : ''}`,
+      head: `<header class="card-head">
+        <button class="bench-toggle" data-act="bench-toggle" aria-expanded="${state.benchOpen}">
+          ${state.benchOpen ? ICONS.chevron : ICONS.chevron}<h3>离线合成基准评测 · Benchmark</h3><em class="tag tag-offline">synthetic / offline · 注入错误</em>
+        </button>
+        <em>独立于实时审计 KPI · 点击展开/折叠</em>
+      </header>`,
+      body: () => benchBody(snap),
+    },
+  ]
+}
+
+function cardHtml(spec: FloatingCardSpec): string {
+  return `<section class="card span-${spec.span}${spec.className ? ` ${spec.className}` : ''}" data-card="${spec.key}">
+      ${spec.head}
+      ${spec.body()}
+    </section>`
+}
+
 function renderCards(): void {
   const host = root?.querySelector<HTMLElement>('[data-region="cards"]')
   if (!host) return
+  if (lazyCardObserver) { try { lazyCardObserver.disconnect() } catch { /* noop */ } lazyCardObserver = null }
   const snap = snapshot()
   if (!snap) { host.innerHTML = '<div class="skeleton-card"></div><div class="skeleton-card"></div>'; return }
   if (isEmptySnapshot(snap)) {
@@ -2055,62 +2345,42 @@ function renderCards(): void {
     </section>`
     return
   }
-  const audit = rec(snap.audit)
-  const series = sampleSeries(snap)
-  host.innerHTML = `
-    <section class="card span-4" data-card="cells">
-      <header class="card-head"><h3>单元格构成 · 扇形图</h3><em>只读审计</em></header>
-      ${cellsBody(snap)}
-    </section>
-    <section class="card span-4" data-card="treemap">
-      <header class="card-head"><h3>列 × 质量树状图</h3><em>Treemap · 面积∝格数</em></header>
-      ${treemapBody(snap)}
-    </section>
-    <section class="card span-4" data-card="bubble">
-      <header class="card-head"><h3>数值列分布 · 圆圈图</h3><em>均值 ± σ · min–max</em></header>
-      ${bubbleBody(snap)}
-    </section>
-    <section class="card span-12" data-card="series">
-      <header class="card-head"><h3>样本序列 · 折线图</h3><em>${series ? `${series.rowsCount > series.rows.length ? `预览 ${fmtInt(series.rows.length)}/${fmtInt(series.rowsCount)} 行` : `${fmtInt(series.rows.length)} 行`} · ${esc(series.source)} · 只读输入` : '只读输入'}</em></header>
-      ${seriesBody(snap)}
-    </section>
-    <section class="card span-5" data-card="clean">
-      <header class="card-head"><h3>行保留与缺失修复</h3><em>Cleaning audit · 实时</em></header>
-      ${cleanBody(snap)}
-    </section>
-    <section class="card span-7" data-card="columns">
-      <header class="card-head"><h3>列画像 · Column profile</h3><em>${fmtInt(arr(rec(snap.live).columns).length)} 列 · 点击行固定详情</em></header>
-      <div class="colrows">${liveColsRows(snap)}</div>
-    </section>
-    <section class="card span-12" data-card="gates">
-      <header class="card-head"><h3>质量门禁与漂移校验</h3><em>Read-only gates · 完整状态不截断</em></header>
-      ${gatesBody(snap)}
-    </section>
-    <section class="card span-6" data-card="timeline">
-      <header class="card-head"><h3>运行时间轴 · 清洗阶段</h3><em>只读阶段 · 非耗时</em></header>
-      ${stageBody(snap)}
-    </section>
-    <section class="card span-6" data-card="perf">
-      <header class="card-head"><h3>性能与包体</h3><em>真实基准</em></header>
-      ${perfBody(snap)}
-    </section>
-    <section class="card span-6" data-card="compare">
-      <header class="card-head"><h3>对比 · 基线与版本</h3><em>真实基准 · Δ%</em></header>
-      ${compareBody(snap)}
-    </section>
-    <section class="card span-6" data-card="audit">
-      <header class="card-head"><h3>审计溯源 · Provenance</h3><em>${fmtInt(audit.checked)}/${fmtInt(audit.total)} verified</em></header>
-      ${auditBody(snap)}
-    </section>
-    <section class="card span-12 card-bench ${state.benchOpen ? 'is-open' : ''}" data-card="benchmark">
-      <header class="card-head">
-        <button class="bench-toggle" data-act="bench-toggle" aria-expanded="${state.benchOpen}">
-          ${state.benchOpen ? ICONS.chevron : ICONS.chevron}<h3>离线合成基准评测 · Benchmark</h3><em class="tag tag-offline">synthetic / offline · 注入错误</em>
-        </button>
-        <em>独立于实时审计 KPI · 点击展开/折叠</em>
-      </header>
-      ${benchBody(snap)}
+  const specs = floatingCardSpecs(snap)
+  lazyCards = specs
+  // 0.3.26: keep the first 4 chart cards eager; defer below-the-fold heavy cards
+  // (columns/gates/timeline/perf/compare/audit/bench) until they approach the viewport.
+  // In jsdom / environments without IntersectionObserver everything renders eagerly.
+  const eagerCount = 4
+  const canLazy = typeof IntersectionObserver === 'function'
+  host.innerHTML = specs.map((spec, index) => {
+    if (!canLazy || index < eagerCount) return cardHtml(spec)
+    return `<section class="card span-${spec.span}${spec.className ? ` ${spec.className}` : ''} card-lazy" data-card="${spec.key}" data-lazy-card="${spec.key}" aria-busy="true">
+      ${spec.head}
+      <div class="lazy-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
     </section>`
+  }).join('')
+  if (!canLazy || specs.length <= eagerCount) return
+  const scroll = root?.querySelector<HTMLElement>('[data-role="scroll"]') ?? null
+  try {
+    lazyCardObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const target = entry.target as HTMLElement
+        const key = target.dataset.lazyCard
+        const spec = lazyCards.find((item) => item.key === key)
+        if (!spec) continue
+        const wrapper = document.createElement('div')
+        wrapper.innerHTML = cardHtml(spec)
+        const next = wrapper.firstElementChild
+        if (next) target.replaceWith(next)
+        lazyCardObserver?.unobserve(target)
+      }
+    }, { root: scroll, rootMargin: '260px 0px', threshold: 0.01 })
+    host.querySelectorAll<HTMLElement>('[data-lazy-card]').forEach((node) => lazyCardObserver?.observe(node))
+  } catch {
+    lazyCardObserver = null
+    host.innerHTML = specs.map(cardHtml).join('')
+  }
 }
 
 // --- inspector -------------------------------------------------------------
@@ -2247,7 +2517,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${flashText || esc(`下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.25'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.26'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -2299,7 +2569,11 @@ function cleanerIsDirty(st: CleaningStatePayload): boolean {
 }
 
 function cleanerStatus(st: CleaningStatePayload): { text: string; tone: 'ok' | 'warn' | 'fail' | 'info' } {
+  if (st.cancelling || st.phase === 'cancelling') return { text: '正在取消清洗 · 未生成派生结果', tone: 'warn' }
+  if (st.phase === 'baseline' || cleaningBaselineBusy) return { text: '正在生成基线 · 只读不修改原始文件', tone: 'info' }
+  if (st.phase === 'validating') return { text: '正在校验门禁 · 请稍候', tone: 'warn' }
   if (st.running || cleaningBusy) return { text: '正在清洗 · 请稍候', tone: 'warn' }
+  if (cleaningValidation?.tone === 'fail') return { text: '参数无效 · 请先修正规则', tone: 'fail' }
   if (cleaningError || st.error) return { text: `清洗失败：${cleaningError || st.error}`, tone: 'fail' }
   if (cleanerIsDirty(st)) return { text: '有未确认修改 · 不会自动清洗', tone: 'warn' }
   if (st.lastRun) return { text: '已确认 · 结果已同步两侧', tone: 'ok' }
@@ -2369,6 +2643,17 @@ function cleanerConversation(st: CleaningStatePayload): ConversationScopeInfo {
   }
 }
 
+function fileRoleShort(file: ConversationDataFile): string {
+  const derived = file.derived || file.role === 'derived-output'
+  const batch = file.runId ? `批次 ${file.runId.slice(-6)}` : derived ? `批次 ${file.batch}` : '原始输入'
+  return `${file.roleLabel}${derived ? ` · ${batch}` : ''}`
+}
+
+function fileRelativeShort(file: ConversationDataFile): string {
+  const rel = file.relativePath || basenameOf(file.path)
+  return rel.length > 64 ? `…${rel.slice(-63)}` : rel
+}
+
 function conversationSignature(st: CleaningStatePayload): string {
   const conv = st.conversation
   if (!conv) return ''
@@ -2382,33 +2667,113 @@ function conversationSignature(st: CleaningStatePayload): string {
 function renderConversationItem(file: ConversationDataFile): string {
   const derived = file.derived === true || file.role === 'derived-output'
   const deletable = derived && file.deletable !== false
+  const busy = cleaningSourceBusy || cleaningBusy || cleaningState?.running === true
   const badges = [
     `<span class="cl-src-badge ${file.latest ? 'is-latest' : 'is-history'}">${file.latest ? '最新' : '历史'}</span>`,
     `<span class="cl-src-badge ${derived ? 'is-derived' : 'is-raw'}">${esc(file.roleLabel)}</span>`,
     file.selected ? '<span class="cl-src-badge is-selected">已选择</span>' : '',
+    !derived && file.baselineSaved ? `<span class="cl-src-badge is-baseline" title="此原始输入文件已独立保存基线${file.baselineCreatedAt ? ` · ${esc(cleanerFileTime(file.baselineCreatedAt))}` : ''}">基线已存</span>` : '',
   ].join('')
   const rows = file.rowCount !== null && file.rowCount !== undefined ? `${fmtInt(file.rowCount)} 行` : '行数待读取'
+  const batchTag = derived && file.runId ? `<span class="cl-src-batch" title="派生批次 ${esc(file.runId)}">批次 ${esc(file.runId.slice(-6))}</span>` : ''
   return `<div class="cl-src-row${file.selected ? ' is-active' : ''}${derived ? ' is-derived' : ' is-raw'}" data-source-row data-path="${esc(file.path)}" data-source-role="${esc(file.role)}" data-deletable="${deletable ? 'true' : 'false'}">
-      <button type="button" class="cl-src-item${file.selected ? ' is-active' : ''}${derived ? ' is-derived' : ''}" data-act="cleaning-source-select" data-path="${esc(file.path)}" data-source-role="${esc(file.role)}" aria-pressed="${file.selected ? 'true' : 'false'}" title="${esc(file.path)}">
+      <button type="button" class="cl-src-item${file.selected ? ' is-active' : ''}${derived ? ' is-derived' : ''}" data-act="cleaning-source-select" data-path="${esc(file.path)}" data-source-role="${esc(file.role)}" aria-pressed="${file.selected ? 'true' : 'false'}" title="${esc(file.path)}"${busy ? ' disabled' : ''}>
         <span class="cl-src-top"><span class="cl-src-name">${esc(file.name)}</span>${badges}</span>
-        <span class="cl-src-meta"><span>${esc(file.formatLabel)}</span><span>${rows}</span><span>${esc(cleanerFileTime(file.modifiedAt))}</span></span>
+        <span class="cl-src-meta"><span>${esc(file.formatLabel)}</span><span>${rows}</span><span>${esc(cleanerFileTime(file.modifiedAt))}</span>${batchTag}</span>
         <span class="cl-src-path">${esc(file.relativePath)} · ${esc(file.sourceLabel)}</span>
       </button>
       ${deletable
         ? `<span class="cl-src-tools">
-            <button type="button" class="cl-src-del" data-act="cleaning-derived-delete" data-path="${esc(file.path)}" title="删除该派生结果（删除前需确认；原始输入受保护）">删除</button>
+            <button type="button" class="cl-src-del" data-act="cleaning-derived-delete" data-path="${esc(file.path)}" title="删除该派生结果（删除前需确认；原始输入受保护）"${busy ? ' disabled' : ''}>删除</button>
           </span>`
         : '<span class="cl-src-tools"><span class="cl-src-protected" title="原始输入文件只读，无删除入口">原始输入 · 受保护</span></span>'}
     </div>`
 }
 
+function conversationFileMs(file: ConversationDataFile): number {
+  const value = Number(file.modifiedMs)
+  if (Number.isFinite(value) && value > 0) return value
+  return Date.parse(file.modifiedAt) || 0
+}
+
+function conversationBatchKey(file: ConversationDataFile): string {
+  const day = Number.isFinite(conversationFileMs(file)) && conversationFileMs(file) > 0
+    ? new Date(conversationFileMs(file)).toISOString().slice(0, 10)
+    : 'unknown'
+  return file.runId ? `run:${file.runId}` : `batch:${file.batch}:${day}`
+}
+
+/** 0.3.26: filter/search/sort/collapse grouping for the current-conversation list (raw inputs never disappear silently). */
+function renderConversationRows(conversation: ConversationScopeInfo): string {
+  const allRaw = (conversation.files ?? []).filter((file) => !(file.derived || file.role === 'derived-output'))
+  const allDerived = (conversation.files ?? []).filter((file) => file.derived || file.role === 'derived-output')
+  const query = sourceSearch.trim().toLowerCase()
+  const matches = (file: ConversationDataFile): boolean => {
+    if (sourceFilter === 'raw' && (file.derived || file.role === 'derived-output')) return false
+    if (sourceFilter === 'derived' && !(file.derived || file.role === 'derived-output')) return false
+    if (!query) return true
+    const hay = [file.name, file.relativePath, file.batch, file.formatLabel, file.sourceLabel, file.runId ?? '', file.latest ? '最新' : '历史', file.roleLabel].join(' ').toLowerCase()
+    return hay.includes(query)
+  }
+  const files = [...(conversation.files ?? [])].filter(matches).sort((a, b) => {
+    if (sourceSort === 'name') return a.name.localeCompare(b.name, 'zh-Hans-CN') || a.path.localeCompare(b.path)
+    if (sourceSort === 'rows') return (Number(b.rowCount) || 0) - (Number(a.rowCount) || 0) || conversationFileMs(b) - conversationFileMs(a)
+    return (conversationFileMs(b) - conversationFileMs(a)) || a.path.localeCompare(b.path)
+  })
+  if (files.length === 0) {
+    return `<div class="cl-empty-inline cl-data-empty" data-role="cleaner-filter-empty">没有符合当前筛选/搜索的对话数据。<button type="button" class="cl-link-btn" data-act="source-filter-reset">清除筛选</button></div>`
+  }
+  const forceExpanded = query !== '' || sourceFilter !== 'all'
+  const batchInfo = new Map<string, { label: string; count: number }>()
+  for (const batch of conversation.batches ?? []) {
+    batchInfo.set(batch.id, { label: batch.label, count: batch.count })
+  }
+  // Keep per-batch counts accurate even against older server payloads without `batches`.
+  for (const file of allDerived) {
+    const key = conversationBatchKey(file)
+    const prev = batchInfo.get(key)
+    if (prev) prev.count = allDerived.filter((item) => conversationBatchKey(item) === key).length
+    else batchInfo.set(key, { label: `批次 ${file.runId ? file.runId.slice(-6) : file.batch} · ${cleanerFileTime(file.modifiedAt).slice(0, 10)}`, count: allDerived.filter((item) => conversationBatchKey(item) === key).length })
+  }
+  const parts: string[] = []
+  let lastBatchKey: string | null = null
+  let rawHeaderShown = false
+  const rawCollapsed = collapsedSourceGroups.has('group:raw')
+  for (const file of files) {
+    const derived = file.derived || file.role === 'derived-output'
+    if (!derived) {
+      if (!rawHeaderShown) {
+        rawHeaderShown = true
+        if (allDerived.length > 0) {
+          parts.push(`<button type="button" class="cl-group-head is-raw${rawCollapsed ? ' is-collapsed' : ''}" data-act="source-group-toggle" data-group-id="group:raw" aria-expanded="${!rawCollapsed}">
+            <span class="cl-group-chev">${rawCollapsed ? ICONS.chevronLeft : ICONS.chevron}</span><b>原始输入</b><em>${fmtInt(allRaw.length)} 个 · 只读受保护</em>
+          </button>`)
+        }
+      }
+      // 0.3.26 fix: collapsed groups must hide EVERY row in the group, not only the first one.
+      if (rawCollapsed && !forceExpanded) continue
+      parts.push(renderConversationItem(file))
+      continue
+    }
+    const key = conversationBatchKey(file)
+    const groupId = `batch:${key}`
+    const collapsed = collapsedSourceGroups.has(groupId)
+    if (key !== lastBatchKey) {
+      lastBatchKey = key
+      const info = batchInfo.get(key) ?? { label: `批次 ${file.runId ? file.runId.slice(-6) : file.batch}`, count: 1 }
+      parts.push(`<button type="button" class="cl-group-head is-derived${collapsed ? ' is-collapsed' : ''}" data-act="source-group-toggle" data-group-id="${esc(groupId)}" aria-expanded="${!collapsed}" title="点击折叠/展开该派生批次；可单删/批量删，原始输入不受影响">
+        <span class="cl-group-chev">${collapsed ? ICONS.chevronLeft : ICONS.chevron}</span><b>派生批次</b><em>${esc(info.label)} · ${fmtInt(info.count)} 个</em>
+      </button>`)
+    }
+    if (collapsed && !forceExpanded) continue
+    parts.push(renderConversationItem(file))
+  }
+  return `<div class="cl-history cl-conversation-list" data-role="cleaner-conversation-history">${parts.join('')}</div>`
+}
+
 /** 0.3.23: one unified, time-sorted current-conversation data list (no latest/history split). */
 function renderConversationList(conversation: ConversationScopeInfo): string {
-  const files = [...(conversation.files ?? [])].sort((a, b) => {
-    const am = Number.isFinite(Number(a.modifiedMs)) ? Number(a.modifiedMs) : Date.parse(a.modifiedAt) || 0
-    const bm = Number.isFinite(Number(b.modifiedMs)) ? Number(b.modifiedMs) : Date.parse(b.modifiedAt) || 0
-    return (bm - am) || a.path.localeCompare(b.path)
-  })
+  const files = [...(conversation.files ?? [])]
   const rawCount = files.filter((file) => !file.derived && file.role !== 'derived-output').length
   const derivedFiles = files.filter((file) => file.derived || file.role === 'derived-output')
   const derivedCount = derivedFiles.length
@@ -2416,18 +2781,37 @@ function renderConversationList(conversation: ConversationScopeInfo): string {
     return `<div class="cl-empty-inline cl-data-empty" data-role="cleaner-history-empty">当前对话暂无产出的 CSV / JSONL / Parquet 文件；未使用内置示例 sample_raw.csv（30 行 demo）顶替。请先在当前对话生成或保存数据。</div>`
   }
   const activeChecked = derivedFiles.filter((file) => derivedChecked.has(file.path)).length
-  const allChecked = derivedCount > 0 && activeChecked === derivedCount
+  const selectAllChecked = derivedCount > 0 && activeChecked === derivedCount
+  const filterChips = (['all', 'raw', 'derived'] as const).map((value) => `<button type="button" class="cl-filter-chip${sourceFilter === value ? ' on' : ''}" data-act="source-filter" data-value="${value}" aria-pressed="${sourceFilter === value}">${value === 'all' ? '全部' : value === 'raw' ? '原始' : '派生'}</button>`).join('')
   return `<div class="cl-data-list" data-role="cleaner-conversation-list">
     <div class="cl-data-toolbar" data-role="derived-toolbar">
       <span class="cl-hint" data-role="conversation-summary">当前对话数据 ${fmtInt(files.length)} 个（原始 ${rawCount} / 派生 ${derivedCount}）· 按时间倒序 · 默认最新原始输入</span>
+      <div class="cl-data-controls" data-role="source-controls">
+        <div class="cl-src-search-wrap"><input class="cl-input cl-src-search" type="search" data-role="source-search" placeholder="搜索文件名 / 批次 / 路径…" value="${esc(sourceSearch)}" autocomplete="off" aria-label="搜索当前对话数据"></div>
+        <div class="cl-filter-chips" role="group" aria-label="按来源筛选">${filterChips}</div>
+        <select class="cl-select cl-src-sort" data-role="source-sort" aria-label="排序当前对话数据">
+          <option value="time"${sourceSort === 'time' ? ' selected' : ''}>按时间</option>
+          <option value="name"${sourceSort === 'name' ? ' selected' : ''}>按文件名</option>
+          <option value="rows"${sourceSort === 'rows' ? ' selected' : ''}>按行数</option>
+        </select>
+      </div>
       ${derivedCount > 0 ? `<div class="cl-batch-actions">
-        <label class="cl-select-all" title="勾选全部派生结果（绝不勾选原始输入）"><input type="checkbox" data-clean-field="derived-check-all"${allChecked ? ' checked' : ''} aria-label="全选派生结果"><span>全选派生</span></label>
+        <label class="cl-select-all" title="勾选全部派生结果（绝不勾选原始输入）"><input type="checkbox" data-clean-field="derived-check-all"${selectAllChecked ? ' checked' : ''} aria-label="全选派生结果"><span>全选派生</span></label>
         <button type="button" class="cl-mini cl-danger" data-act="cleaning-derived-delete-selected"${activeChecked > 0 ? '' : ' disabled'} data-role="delete-selected-btn">删除所选（${activeChecked}）</button>
+        <span class="cl-batch-feedback" data-role="batch-selection-feedback">${activeChecked > 0 ? `已选 ${activeChecked}/${derivedCount} 个派生结果` : '未选择派生结果'}</span>
       </div>` : ''}
     </div>
-    <div class="cl-history cl-conversation-list" data-role="cleaner-conversation-history">${files.map(renderConversationItem).join('')}</div>
-    ${derivedCount > 0 ? '<div class="cl-hint cl-delete-hint">派生结果（cleaned.csv 等）可单条删除，或用顶部「全选派生 → 删除所选」批量删除（删除前需二次确认）；原始输入文件只读且受保护，绝不会被删除或误选。</div>' : ''}
+    <div data-role="conversation-list-wrap">${renderConversationRows(conversation)}</div>
+    ${derivedCount > 0 ? '<div class="cl-hint cl-delete-hint">派生结果（cleaned.csv 等）可单条删除，或用顶部「全选派生 → 删除所选」批量删除（删除前二次确认）；原始输入文件只读且受保护，绝不会被删除或误选。</div>' : ''}
   </div>`
+}
+
+function rerenderConversationRowsOnly(): void {
+  if (!cleaningState) return
+  const conversation = cleanerConversation(cleaningState)
+  const wrap = root?.querySelector<HTMLElement>('[data-role="conversation-list-wrap"]')
+  if (wrap) wrap.innerHTML = renderConversationRows(conversation)
+  syncDerivedToolbar()
 }
 
 function renderCleaner(): void {
@@ -2437,7 +2821,9 @@ function renderCleaner(): void {
   if (!st) {
     const msg = cleaningError || '正在读取同源清洗规则…'
     host.innerHTML = `<div class="cl-head"><div class="cl-title"><span class="cl-ico">✦</span><div><b>数据清洗规则面板</b><span class="cl-sub">只读审计 · 确认后才清洗</span></div></div></div>
-      <div class="cl-loading">${esc(msg)}</div>`
+      <div class="cl-loading${cleaningError ? ' is-error' : ''}" data-role="cleaner-loading">${cleaningError
+        ? `<b>清洗规则服务暂不可用</b><span>${esc(cleaningError)}</span><button type="button" class="cl-mini" data-act="cleaner-retry">重新读取</button>`
+        : `<span class="cl-spinner" aria-hidden="true"></span><span>${esc(msg)}</span>`}</div>`
     cleaningLastRenderKey = `empty:${msg}`
     return
   }
@@ -2448,7 +2834,14 @@ function renderCleaner(): void {
   const canDelete = Boolean(selectedPreset && !selectedPreset.builtin)
   const status = cleanerStatus(st)
   const dirty = cleanerIsDirty(st)
-  const disabled = cleaningBusy || st.running || !st.input.exists || cols.length === 0
+  // 0.3.26 fix: the preset preview badge must track edits against the selected preset, not against the last run/defaults.
+  const presetDirty = selectedPreset ? !sameCleaningRules(draft, selectedPreset.rules) : !sameCleaningRules(draft, st.defaults)
+  const disabled = cleaningBusy || st.running || !st.input.exists || cols.length === 0 || cleaningValidation?.tone === 'fail'
+  const busyPhase = st.phase ?? null
+  const confirmLabel = cleaningBusy || st.running
+    ? (busyPhase === 'baseline' ? '正在生成基线…' : busyPhase === 'validating' ? '正在校验门禁…' : busyPhase === 'cancelling' || st.cancelling ? '正在取消…' : '正在清洗…')
+    : '确认并清洗'
+  const baselineSuggestion = st.baselineSuggestion ?? null
   const sourceInfo: AnyRec = rec(st.source)
   const sourceBound = Boolean(sourceInfo.bound)
   const sourceBad = !st.input.exists || cols.length === 0
@@ -2512,7 +2905,7 @@ function renderCleaner(): void {
       </section>
 
       <section class="cl-sec">
-        <div class="cl-label">规则预置 <span class="cl-hint">内置默认与对话调用同源</span></div>
+        <div class="cl-label">规则预置 <span class="cl-hint">内置默认与对话调用同源 · 切换仅预览</span></div>
         <div class="cl-preset-row">
           <select class="cl-select" data-clean-field="preset" aria-label="选择清洗规则预置">
             ${st.draftPresetId === null ? '<option value="" selected disabled>自定义（未保存）</option>' : ''}
@@ -2523,6 +2916,16 @@ function renderCleaner(): void {
         <div class="cl-save-row">
           <input class="cl-input" data-role="cleaner-name" type="text" maxlength="40" placeholder="命名并保存当前规则…" value="${esc(cleaningName)}" aria-label="清洗规则名称">
           <button type="button" class="cl-mini cl-save" data-act="cleaning-save" ${cleaningBusy ? 'disabled' : ''}>保存规则</button>
+        </div>
+        <div class="cl-preset-tools" data-role="cleaner-preset-tools">
+          <button type="button" class="cl-mini" data-act="preset-rename-open" ${canDelete && !cleaningBusy ? '' : 'disabled'} title="重命名当前已保存规则（不改变规则内容）">重命名</button>
+          <button type="button" class="cl-mini" data-act="preset-export-open" title="导出已保存规则为 JSON">导出预设</button>
+          <button type="button" class="cl-mini" data-act="preset-import-open" title="从 JSON 导入规则预设">导入预设</button>
+        </div>
+        <div class="cl-preset-preview${presetDirty ? ' is-dirty' : ''}" data-role="cleaner-preset-preview">
+          <span class="cl-preview-tag">${selectedPreset ? `${esc(selectedPreset.name)}${selectedPreset.builtin ? ' · 内置' : ' · 已保存'}` : '自定义规则'}</span>
+          <span class="cl-preview-rule">${esc(cleaningRuleSummary(draft))}</span>
+          ${presetDirty ? '<em class="cl-dirty-badge" data-role="cleaner-dirty-badge">未保存修改</em>' : '<em class="cl-saved-badge">未改动</em>'}
         </div>
       </section>
 
@@ -2537,33 +2940,50 @@ function renderCleaner(): void {
           <select class="cl-select" data-clean-field="fillStrategy">${fillOptions}</select>
         </label>
         <label class="cl-field" data-fill-group="constant"${draft.fillStrategy === 'constant' ? '' : ' hidden'}>
-          <span>常数填充值</span>
+          <span>常数填充值 <em class="cl-field-note">数值，可负小数</em></span>
           <input class="cl-input" type="number" step="any" data-clean-field="fillValue" value="${esc(draft.fillValue)}">
         </label>
         <label class="cl-field">
           <span>异常值处理方法</span>
           <select class="cl-select" data-clean-field="outlierMethod">${outlierOptions}</select>
         </label>
-        <label class="cl-field cl-param" data-param-group="iqr"${paramHidden('iqr')}>
-          <span>IQR 系数 k</span>
-          <input class="cl-input" type="number" step="0.1" min="0.1" data-clean-field="iqrK" value="${esc(draft.iqrK)}">
-        </label>
-        <label class="cl-field cl-param" data-param-group="mad"${paramHidden('mad')}>
-          <span>MAD 系数 k</span>
-          <input class="cl-input" type="number" step="0.1" min="0.1" data-clean-field="madK" value="${esc(draft.madK)}">
-        </label>
-        <label class="cl-field cl-param" data-param-group="zscore"${paramHidden('zscore')}>
-          <span>Z-score 系数 k</span>
-          <input class="cl-input" type="number" step="0.1" min="0.1" data-clean-field="zscoreK" value="${esc(draft.zscoreK)}">
-        </label>
-        <div class="cl-field cl-percentile" data-param-group="percentile"${paramHidden('percentile')}>
-          <span>分位数范围 (%)</span>
-          <div class="cl-pair">
-            <input class="cl-input" type="number" step="0.5" min="0" max="100" data-clean-field="percentileLow" value="${esc(draft.percentileLow)}" aria-label="低分位">
-            <i>–</i>
-            <input class="cl-input" type="number" step="0.5" min="0" max="100" data-clean-field="percentileHigh" value="${esc(draft.percentileHigh)}" aria-label="高分位">
+        <div class="cl-field cl-param" data-param-group="iqr"${paramHidden('iqr')}>
+          <span>IQR 系数 k <em class="cl-field-note">0.1 – 10 · 默认 1.5 · 越小越严格</em></span>
+          <div class="cl-slider-row">
+            <input class="cl-range" type="range" min="0.1" max="10" step="0.05" value="${esc(draft.iqrK)}" data-clean-range="iqrK" aria-label="IQR 系数滑杆">
+            <input class="cl-input cl-num" type="number" step="0.1" min="0.1" max="10" data-clean-field="iqrK" value="${esc(draft.iqrK)}">
           </div>
         </div>
+        <div class="cl-field cl-param" data-param-group="mad"${paramHidden('mad')}>
+          <span>MAD 系数 k <em class="cl-field-note">0.1 – 10 · 默认 3 · 越小越严格</em></span>
+          <div class="cl-slider-row">
+            <input class="cl-range" type="range" min="0.1" max="10" step="0.05" value="${esc(draft.madK)}" data-clean-range="madK" aria-label="MAD 系数滑杆">
+            <input class="cl-input cl-num" type="number" step="0.1" min="0.1" max="10" data-clean-field="madK" value="${esc(draft.madK)}">
+          </div>
+        </div>
+        <div class="cl-field cl-param" data-param-group="zscore"${paramHidden('zscore')}>
+          <span>Z-score 系数 k <em class="cl-field-note">0.1 – 10 · 默认 3 · 越小越严格</em></span>
+          <div class="cl-slider-row">
+            <input class="cl-range" type="range" min="0.1" max="10" step="0.05" value="${esc(draft.zscoreK)}" data-clean-range="zscoreK" aria-label="Z-score 系数滑杆">
+            <input class="cl-input cl-num" type="number" step="0.1" min="0.1" max="10" data-clean-field="zscoreK" value="${esc(draft.zscoreK)}">
+          </div>
+        </div>
+        <div class="cl-field cl-percentile" data-param-group="percentile"${paramHidden('percentile')}>
+          <span>分位数范围 (%) <em class="cl-field-note">0 ≤ 低分位 &lt; 高分位 ≤ 100</em></span>
+          <div class="cl-percentile-rows">
+            <div class="cl-slider-row">
+              <span class="cl-range-label">低</span>
+              <input class="cl-range" type="range" min="0" max="100" step="0.5" value="${esc(draft.percentileLow)}" data-clean-range="percentileLow" aria-label="低分位滑杆">
+              <input class="cl-input cl-num" type="number" step="0.5" min="0" max="100" data-clean-field="percentileLow" value="${esc(draft.percentileLow)}" aria-label="低分位">
+            </div>
+            <div class="cl-slider-row">
+              <span class="cl-range-label">高</span>
+              <input class="cl-range" type="range" min="0" max="100" step="0.5" value="${esc(draft.percentileHigh)}" data-clean-range="percentileHigh" aria-label="高分位滑杆">
+              <input class="cl-input cl-num" type="number" step="0.5" min="0" max="100" data-clean-field="percentileHigh" value="${esc(draft.percentileHigh)}" aria-label="高分位">
+            </div>
+          </div>
+        </div>
+        <div class="cl-validation${cleaningValidation?.tone === 'fail' ? ' is-error' : ''}" data-role="cleaner-validation"${cleaningValidation ? '' : ' hidden'} role="status">${cleaningValidation ? esc(cleaningValidation.text) : ''}</div>
       </section>
 
       <section class="cl-sec cl-run">
@@ -2582,13 +3002,18 @@ function renderCleaner(): void {
           <div class="cl-baseline-msg">${esc(baselineTitle)}</div>
           <div class="cl-baseline-row">
             <button type="button" class="cl-mini cl-save" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="为当前绑定数据生成只读 baseline contract（写入插件派生目录，不修改原始文件，不自动清洗）">${cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'}</button>
+            ${!baselineReady && baselineSuggestion?.afterFirstRun ? `<button type="button" class="cl-mini cl-save cl-recheck" data-act="baseline-save-recheck" ${baselineBusy ? 'disabled' : ''} title="保存当前输入基线后，按上次已确认规则重新校验门禁（不修改原始文件）">保存基线并复验</button>` : ''}
+            ${st.lastRunNeedsRecheck ? `<button type="button" class="cl-mini cl-save cl-recheck" data-act="baseline-recheck" ${baselineBusy ? 'disabled' : ''} title="按已保存的当前输入基线重新确认清洗，得到 PASS/FAIL（不修改原始文件）">应用基线重新校验</button>` : ''}
             <span class="cl-hint">${st.input.exists ? '只读生成 · 不修改原始文件 · 不自动清洗' : '当前对话暂无数据，无法保存基线'}</span>
           </div>
+          ${baselineSuggestion?.needed ? `<div class="cl-baseline-suggest" data-role="baseline-suggestion">${esc(baselineSuggestion.message)}</div>` : ''}
         </div>
       </section>
+      ${cleaningOutcome ? `<div class="cl-outcome is-${cleaningOutcome.tone}" data-role="cleaning-outcome" role="status">${esc(cleaningOutcome.text)}</div>` : ''}
       <div class="cl-actions">
-        <button type="button" class="cl-btn ghost" data-act="cleaning-reset" ${cleaningBusy ? 'disabled' : ''}>恢复默认</button>
-        <button type="button" class="cl-btn primary" data-act="cleaning-confirm" ${disabled ? 'disabled' : ''} title="只有点击确认后才触发 Python Core 1.0.4 清洗并刷新两侧面板">${cleaningBusy || st.running ? '正在清洗…' : '确认并清洗'}</button>
+        <button type="button" class="cl-btn ghost" data-act="cleaning-reset" ${cleaningBusy ? 'disabled' : ''} title="恢复内置默认规则（仅预览，确认清洗前不会执行）">恢复默认</button>
+        <button type="button" class="cl-btn primary${cleaningBusy || st.running ? ' is-busy' : ''}" data-act="cleaning-confirm" ${disabled ? 'disabled' : ''} title="只有点击确认后才触发 Python Core 1.0.4 清洗并刷新两侧面板">${cleaningBusy || st.running ? `<span class="cl-spinner cl-spinner-sm" aria-hidden="true"></span>${esc(confirmLabel)}` : esc(confirmLabel)}</button>
+        ${cleaningBusy || st.running ? `<button type="button" class="cl-btn danger" data-act="cleaning-cancel" ${st.cancelling || busyPhase === 'cancelling' ? 'disabled' : ''} title="取消正在执行的清洗，不会生成派生结果">${st.cancelling || busyPhase === 'cancelling' ? '正在取消…' : '取消清洗'}</button>` : ''}
       </div>
       <div class="cl-note">不点「确认」不会自动清洗；原始文件与配置只读不改；结果写入独立派生目录并留痕可追溯。Python 核心 1.0.4。</div>
     </div>`
@@ -2608,7 +3033,8 @@ function cleaningRenderKey(st: CleaningStatePayload): string {
     inputKey: `${st.input.name}|${st.input.path}|${st.input.sha256 ?? ''}|${st.rowCount}|${st.columns?.join(',') ?? ''}`,
     sourceKey: `${st.source?.kind ?? ''}|${st.source?.mode ?? ''}|${st.source?.bound ?? false}|${String(st.source?.role ?? '')}|${String(st.source?.derived ?? false)}|${st.sourceHint ?? ''}`,
     conversationKey: conversationSignature(st),
-    baselineKey: `${st.baseline?.status ?? ''}|${st.baseline?.applicable ?? false}|${st.baseline?.managed ?? false}|${st.baseline?.path ?? ''}|${st.baseline?.createdAt ?? ''}|${st.baseline?.message ?? ''}`,
+    baselineKey: `${st.baseline?.status ?? ''}|${st.baseline?.applicable ?? false}|${st.baseline?.managed ?? false}|${st.baseline?.path ?? ''}|${st.baseline?.createdAt ?? ''}|${st.baseline?.message ?? ''}|${st.lastRunNeedsRecheck ?? false}|${st.baselineSuggestion?.message ?? ''}`,
+    phase: `${st.phase ?? ''}|${st.cancelling ?? false}|${cleaningValidation?.text ?? ''}|${cleaningOutcome?.text ?? ''}`,
     presetClient: st.draftClientId,
   })
 }
@@ -2627,14 +3053,42 @@ function updateCleanerMeta(): void {
   if (sync) sync.textContent = cleanerIsDirty(st) ? '未确认 · 结果未刷新' : '两侧面板规则同步'
   const confirm = host.querySelector<HTMLButtonElement>('[data-act="cleaning-confirm"]')
   if (confirm) {
-    confirm.disabled = cleaningBusy || st.running || !st.input.exists || st.availableColumns.length === 0
-    confirm.textContent = cleaningBusy || st.running ? '正在清洗…' : '确认并清洗'
+    confirm.disabled = cleaningBusy || st.running || !st.input.exists || st.availableColumns.length === 0 || cleaningValidation?.tone === 'fail'
+    const phase = st.phase ?? null
+    const label = cleaningBusy || st.running
+      ? (phase === 'baseline' ? '正在生成基线…' : phase === 'validating' ? '正在校验门禁…' : phase === 'cancelling' || st.cancelling ? '正在取消…' : '正在清洗…')
+      : '确认并清洗'
+    confirm.classList.toggle('is-busy', cleaningBusy || st.running)
+    confirm.innerHTML = cleaningBusy || st.running ? `<span class="cl-spinner cl-spinner-sm" aria-hidden="true"></span>${esc(label)}` : esc(label)
   }
   const baselineBusy = cleaningBaselineBusy || cleaningBusy || st.running
   host.querySelectorAll<HTMLButtonElement>('[data-act="baseline-rebuild"]').forEach((button) => {
     button.disabled = baselineBusy || !st.baselineCanRebuild
     button.textContent = cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'
   })
+  host.querySelectorAll<HTMLButtonElement>('[data-act="baseline-recheck"], [data-act="baseline-save-recheck"]').forEach((button) => {
+    button.disabled = baselineBusy
+  })
+  // 0.3.26: live preset preview + dirty badge follow every draft edit.
+  const preview = host.querySelector<HTMLElement>('[data-role="cleaner-preset-preview"]')
+  if (preview) {
+    const dirty = cleanerIsDirty(st)
+    preview.classList.toggle('is-dirty', dirty)
+    const rule = preview.querySelector<HTMLElement>('.cl-preview-rule')
+    if (rule) rule.textContent = cleaningRuleSummary(st.draft)
+    const badge = preview.querySelector<HTMLElement>('.cl-dirty-badge, .cl-saved-badge')
+    if (badge) {
+      badge.className = dirty ? 'cl-dirty-badge' : 'cl-saved-badge'
+      badge.setAttribute('data-role', dirty ? 'cleaner-dirty-badge' : 'cleaner-saved-badge')
+      badge.textContent = dirty ? '未保存修改' : '未改动'
+    }
+  }
+  const val = host.querySelector<HTMLElement>('[data-role="cleaner-validation"]')
+  if (val) {
+    val.hidden = !cleaningValidation
+    val.classList.toggle('is-error', cleaningValidation?.tone === 'fail')
+    val.textContent = cleaningValidation?.text ?? ''
+  }
 }
 
 function syncCleanerParamVisibility(): void {
@@ -2676,6 +3130,10 @@ function applyCleaningState(next: CleaningStatePayload | null, options: { force?
     || next.baseline?.path !== prev.baseline?.path
     || next.baseline?.createdAt !== prev.baseline?.createdAt
     || next.baselineCanRebuild !== prev.baselineCanRebuild
+    || next.phase !== prev.phase
+    || next.cancelling !== prev.cancelling
+    || next.lastRunNeedsRecheck !== prev.lastRunNeedsRecheck
+    || JSON.stringify(next.baselineSuggestion ?? null) !== JSON.stringify(prev.baselineSuggestion ?? null)
     || next.presets.length !== prev.presets.length
     || JSON.stringify(next.presets) !== JSON.stringify(prev.presets)
     || JSON.stringify(next.defaults) !== JSON.stringify(prev.defaults)
@@ -2760,19 +3218,38 @@ function syncDerivedToolbar(): void {
     button.disabled = active === 0 || derivedDeleteDialog.busy
     button.textContent = `删除所选（${active}）`
   }
+  const feedback = host.querySelector<HTMLElement>('[data-role="batch-selection-feedback"]')
+  if (feedback) feedback.textContent = active > 0 ? `已选 ${active}/${derived.length} 个派生结果` : '未选择派生结果'
 }
 
 function renderDerivedDeleteDialog(): void {
   const host = root?.querySelector<HTMLElement>('[data-region="modal"]')
   if (!host) return
   const dialog = derivedDeleteDialog
-  if (!dialog.open) { host.innerHTML = ''; return }
-  const items = dialog.paths.map((path, index) => `<li><b>${esc(dialog.names[index] ?? basenameOf(path))}</b><span>${esc(path)}</span></li>`).join('')
+  if (!dialog.open) {
+    if (!presetDialog.mode && !sourceSwitchDialog.open) host.innerHTML = ''
+    return
+  }
+  const allFiles = cleaningState?.conversation?.files ?? []
+  const targetFiles = dialog.paths.map((path) => allFiles.find((file) => file.path === path)).filter((file): file is ConversationDataFile => Boolean(file))
+  const totalRows = targetFiles.reduce((sum, file) => sum + (Number(file.rowCount) || 0), 0)
+  const totalBytes = targetFiles.reduce((sum, file) => sum + (Number(file.bytes) || 0), 0)
+  const batchCount = new Set(targetFiles.map((file) => file.runId || file.batch)).size
+  const includesSelected = targetFiles.some((file) => file.selected)
+  const includesLatestDerived = targetFiles.some((file) => file.latest)
+  const items = dialog.paths.map((path, index) => {
+    const meta = targetFiles.find((file) => file.path === path)
+    const detail = meta ? `${meta.rowCount === null || meta.rowCount === undefined ? '行数未知' : `${fmtInt(meta.rowCount)} 行`} · ${fmtBytes(meta.bytes)} · ${fileRoleShort(meta)} · ${fileRelativeShort(meta)}` : path
+    return `<li><b>${esc(dialog.names[index] ?? basenameOf(path))}</b><span>${esc(detail)}</span></li>`
+  }).join('')
   host.innerHTML = `<div class="modal-backdrop" data-role="derived-delete-backdrop">
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="sd-del-title" data-role="derived-delete-dialog">
       <div class="modal-head"><b id="sd-del-title">确认删除派生结果</b><span class="modal-badge">仅派生输出 · 删除前确认</span></div>
       <div class="modal-body">
         <div class="modal-warn">将删除以下 <b>${fmtInt(dialog.paths.length)}</b> 个派生结果（已清洗输出，删除后不可恢复）：</div>
+        <div class="modal-scope" data-role="delete-impact-scope">
+          <b>影响范围：</b>${fmtInt(targetFiles.length)} 个派生文件 · ${fmtInt(batchCount)} 个批次 · 共 ${fmtInt(totalRows)} 行 · ${fmtBytes(totalBytes)}${includesSelected ? ' · 当前审计选中的派生结果将被移除并回退到最新原始输入' : ''}${includesLatestDerived ? ' · 包含最新派生结果' : ''}；对应清洗历史会同步标记/清理，不影响原始输入。
+        </div>
         <ul class="modal-list">${items}</ul>
         <div class="modal-protect"><b>原始输入文件受保护：</b>原始 CSV / JSONL / Parquet 只读且不会出现在删除范围；删除只刷新列表与只读审计，不会自动执行清洗，也不会修改原始文件。</div>
         ${dialog.error ? `<div class="modal-error" data-role="delete-dialog-error">${esc(dialog.error)}</div>` : ''}
@@ -2931,6 +3408,199 @@ function resetCleaningDefaults(): void {
   scheduleCleaningDraft(cleaningState.defaults, 'builtin-default')
   renderCleaner()
   updateCleanerMeta()
+  toast('已恢复内置默认规则（仅预览，未自动清洗）', 'info')
+}
+
+// --- 0.3.26 preset manage / source-switch dialogs ---------------------------
+
+function currentSavedPreset(): { id: string; name: string; builtin?: boolean } | null {
+  if (!cleaningState) return null
+  const preset = cleaningState.presets.find((item) => item.id === cleaningState?.draftPresetId)
+  return preset && !preset.builtin ? preset : null
+}
+
+function renderPresetDialog(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="modal"]')
+  if (!host) return
+  if (!presetDialog.mode) {
+    if (!derivedDeleteDialog.open && !sourceSwitchDialog.open) host.innerHTML = ''
+    return
+  }
+  const mode = presetDialog.mode
+  const title = mode === 'rename' ? '重命名规则预设' : mode === 'export' ? '导出规则预设' : '导入规则预设'
+  const badge = mode === 'rename' ? '仅改名称 · 不改规则' : mode === 'export' ? 'JSON · 可迁移复用' : 'JSON · 合并同名预设'
+  let body = ''
+  let actions = ''
+  if (mode === 'rename') {
+    body = `<div class="modal-body">
+      <label class="cl-field"><span>预设名称</span><input class="cl-input" data-role="preset-dialog-input" type="text" maxlength="40" value="${esc(presetDialog.value)}" placeholder="输入新的规则名称…" autocomplete="off"></label>
+      <div class="hint-line">重命名只改显示名称，不改规则内容，也不会触发清洗。</div>
+      ${presetDialog.error ? `<div class="modal-error">${esc(presetDialog.error)}</div>` : ''}
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="cl-btn ghost" data-act="preset-dialog-cancel" ${presetDialog.busy ? 'disabled' : ''}>取消</button>
+      <button type="button" class="cl-btn primary" data-act="preset-dialog-confirm" ${presetDialog.busy ? 'disabled' : ''}>${presetDialog.busy ? '正在保存…' : '保存新名称'}</button>
+    </div>`
+  } else if (mode === 'export') {
+    body = `<div class="modal-body">
+      <div class="hint-line">已保存的自定义规则预设（内置默认规则无需导出）。可复制 JSON 或下载文件，在另一台设备/对话中导入。</div>
+      <textarea class="modal-textarea" data-role="preset-dialog-input" readonly rows="12" spellcheck="false">${esc(presetDialog.value)}</textarea>
+      ${presetDialog.error ? `<div class="modal-error">${esc(presetDialog.error)}</div>` : ''}
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="cl-btn ghost" data-act="preset-dialog-cancel">关闭</button>
+      <button type="button" class="cl-btn ghost" data-act="preset-dialog-copy">复制 JSON</button>
+      <button type="button" class="cl-btn primary" data-act="preset-dialog-download">下载 JSON</button>
+    </div>`
+  } else {
+    body = `<div class="modal-body">
+      <div class="hint-line">粘贴导出的预设 JSON，或选择 .json 文件。合并时同名自定义预设会被更新，内置默认规则不会被覆盖。</div>
+      <input type="file" accept=".json,application/json" data-role="preset-import-file" aria-label="选择规则预设 JSON 文件">
+      <textarea class="modal-textarea" data-role="preset-dialog-input" rows="10" spellcheck="false" placeholder='{"schema":"scidata-cleaning-presets-export/v1","presets":[{"name":"…","rules":{…}}]}'>${esc(presetDialog.value)}</textarea>
+      ${presetDialog.error ? `<div class="modal-error">${esc(presetDialog.error)}</div>` : ''}
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="cl-btn ghost" data-act="preset-dialog-cancel" ${presetDialog.busy ? 'disabled' : ''}>取消</button>
+      <button type="button" class="cl-btn primary" data-act="preset-dialog-confirm" ${presetDialog.busy ? 'disabled' : ''}>${presetDialog.busy ? '正在导入…' : '导入预设'}</button>
+    </div>`
+  }
+  host.innerHTML = `<div class="modal-backdrop" data-role="preset-dialog-backdrop">
+    <div class="modal-card is-wide" role="dialog" aria-modal="true" aria-label="${esc(title)}" data-role="preset-dialog" data-mode="${esc(mode)}">
+      <div class="modal-head"><b>${esc(title)}</b><span class="modal-badge is-neutral">${esc(badge)}</span></div>
+      ${body}
+    </div>
+  </div>`
+}
+
+function closePresetDialog(): void {
+  if (presetDialog.busy) return
+  presetDialog = { mode: null, title: '', value: '', error: null, busy: false }
+  renderPresetDialog()
+}
+
+async function openPresetDialog(mode: 'rename' | 'export' | 'import'): Promise<void> {
+  if (!cleaningState) return
+  if (mode === 'rename') {
+    const preset = currentSavedPreset()
+    if (!preset) { toast('内置默认规则不可重命名；请先保存自定义规则', 'warn'); return }
+    presetDialog = { mode, title: '重命名规则预设', value: preset.name, error: null, busy: false }
+    renderPresetDialog()
+    root?.querySelector<HTMLInputElement>('[data-role="preset-dialog-input"]')?.focus()
+    return
+  }
+  if (mode === 'export') {
+    presetDialog = { mode, title: '导出规则预设', value: '正在生成…', error: null, busy: false }
+    renderPresetDialog()
+    try {
+      const response = await fetch('/api/cleaning/presets/export', { cache: 'no-store' })
+      const payload = await response.json()
+      if (presetDialog.mode !== 'export') return
+      presetDialog = { ...presetDialog, value: JSON.stringify(payload, null, 2) }
+    } catch {
+      const fallback = { schema: 'scidata-cleaning-presets-export/v1', exportedAt: new Date().toISOString(), presets: cleaningState.presets.filter((p) => !p.builtin) }
+      presetDialog = { ...presetDialog, value: JSON.stringify(fallback, null, 2), error: '使用本地快照导出（服务暂不可用）' }
+    }
+    renderPresetDialog()
+    return
+  }
+  presetDialog = { mode, title: '导入规则预设', value: '', error: null, busy: false }
+  renderPresetDialog()
+}
+
+async function confirmPresetDialog(): Promise<void> {
+  if (!presetDialog.mode || presetDialog.busy) return
+  if (presetDialog.mode === 'rename') {
+    const preset = currentSavedPreset()
+    if (!preset) { closePresetDialog(); return }
+    const name = presetDialog.value.trim()
+    if (!name) { presetDialog = { ...presetDialog, error: '请输入新的规则名称' }; renderPresetDialog(); return }
+    presetDialog = { ...presetDialog, busy: true, error: null }
+    renderPresetDialog()
+    const result = await postCleaning('/api/cleaning/presets/rename', { presetId: preset.id, name, clientId: CLEANER_CLIENT_ID })
+    if (result.ok && result.data?.ok) {
+      presetDialog = { mode: null, title: '', value: '', error: null, busy: false }
+      renderPresetDialog()
+      applyCleaningState(result.data as unknown as CleaningStatePayload, { force: true })
+      flash(`已重命名为「${name}」· 规则内容未变、未自动清洗`)
+    } else {
+      presetDialog = { ...presetDialog, busy: false, error: String(result.data?.error ?? `重命名失败 (${result.status})`) }
+      renderPresetDialog()
+    }
+    return
+  }
+  if (presetDialog.mode === 'import') {
+    let payload: unknown
+    try { payload = JSON.parse(presetDialog.value) } catch { presetDialog = { ...presetDialog, error: 'JSON 格式不正确：请粘贴合法 JSON 或选择导出文件' }; renderPresetDialog(); return }
+    presetDialog = { ...presetDialog, busy: true, error: null }
+    renderPresetDialog()
+    const result = await postCleaning('/api/cleaning/presets/import', { payload, clientId: CLEANER_CLIENT_ID })
+    if (result.ok && result.data?.ok) {
+      presetDialog = { mode: null, title: '', value: '', error: null, busy: false }
+      renderPresetDialog()
+      if (result.data.state) applyCleaningState(result.data.state as unknown as CleaningStatePayload, { force: true })
+      flash(`预设导入完成 · 新增 ${fmtInt(result.data.imported)} · 更新 ${fmtInt(result.data.updated)}${num(result.data.skipped) > 0 ? ` · 跳过 ${fmtInt(result.data.skipped)}` : ''}`)
+    } else {
+      presetDialog = { ...presetDialog, busy: false, error: String(result.data?.error ?? `导入失败 (${result.status})`) }
+      renderPresetDialog()
+    }
+  }
+}
+
+function downloadPresetExport(): void {
+  const blob = new Blob([presetDialog.value], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `scidata-cleaning-presets-${new Date().toISOString().slice(0, 10)}.json`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+  toast('已下载规则预设 JSON', 'ok')
+}
+
+async function copyPresetExport(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(presetDialog.value)
+    toast('已复制规则预设 JSON', 'ok')
+  } catch {
+    const area = root?.querySelector<HTMLTextAreaElement>('[data-role="preset-dialog-input"]')
+    area?.select()
+    try { document.execCommand('copy'); toast('已复制规则预设 JSON', 'ok') } catch { toast('复制失败，请手动全选复制', 'warn') }
+  }
+}
+
+function renderSourceSwitchDialog(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="modal"]')
+  if (!host) return
+  if (!sourceSwitchDialog.open) {
+    if (!derivedDeleteDialog.open && !presetDialog.mode) host.innerHTML = ''
+    return
+  }
+  host.innerHTML = `<div class="modal-backdrop" data-role="source-switch-backdrop">
+    <div class="modal-card is-warn" role="dialog" aria-modal="true" aria-label="切换数据源" data-role="source-switch-dialog">
+      <div class="modal-head"><b>当前规则存在未保存或未确认修改</b><span class="modal-badge is-neutral">切换前确认</span></div>
+      <div class="modal-body">
+        <div class="modal-warn">切换到「${esc(sourceSwitchDialog.name || '所选数据')}」会重新读取该文件的列画像与规则草稿，当前未保存/未确认的规则修改将被替换（已保存预设仍保留在预设列表中）。</div>
+        <div class="modal-protect"><b>只读与不清洗保证：</b>切换只更新只读审计与可用列识别，不会自动执行清洗，也不会修改任何原始文件。</div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="cl-btn ghost" data-act="source-switch-cancel" ${sourceSwitchDialog.busy ? 'disabled' : ''}>保留当前修改，取消切换</button>
+        <button type="button" class="cl-btn primary" data-act="source-switch-confirm" ${sourceSwitchDialog.busy ? 'disabled' : ''}>放弃修改并切换</button>
+      </div>
+    </div>
+  </div>`
+}
+
+function closeSourceSwitchDialog(): void {
+  if (sourceSwitchDialog.busy) return
+  sourceSwitchDialog = { open: false, path: '', latest: false, name: '', busy: false }
+  renderSourceSwitchDialog()
+}
+
+async function performSourceSelect(path: string, latest: boolean): Promise<void> {
+  if (latest) await bindCleaningSource('latest')
+  else await selectCleaningHistoryFile(path)
 }
 
 async function bindCleaningSource(kind: 'latest' | 'history' | 'path' | 'default', selectedPath?: string): Promise<void> {
@@ -2953,6 +3623,8 @@ async function bindCleaningSource(kind: 'latest' | 'history' | 'path' | 'default
   }
   cleaningSourceBusy = true
   cleaningError = null
+  cleaningValidation = null
+  cleaningOutcome = null
   renderCleaner()
   const result = await postCleaning('/api/cleaning/source', body)
   cleaningSourceBusy = false
@@ -2982,16 +3654,23 @@ async function selectCleaningHistoryFile(path: string): Promise<void> {
   await bindCleaningSource('history', path)
 }
 
-async function confirmCleaning(): Promise<void> {
+async function confirmCleaning(overrideRules?: CleaningRules, overridePresetId?: string | null): Promise<void> {
   if (!cleaningState || cleaningBusy || cleaningState.running) return
-  await flushCleaningDraft()
-  const draft = cleaningState.draft
+  if (!overrideRules && cleaningValidation?.tone === 'fail') {
+    toast('规则参数无效：请先修正标红字段再确认清洗', 'fail')
+    return
+  }
+  if (!overrideRules) await flushCleaningDraft()
+  if (!cleaningState) return
+  const draft = overrideRules ?? cleaningState.draft
+  const presetId = overridePresetId !== undefined ? overridePresetId : cleaningState.draftPresetId
   cleaningBusy = true
   cleaningError = null
+  cleaningOutcome = null
   renderCleaner()
   const result = await postCleaning('/api/cleaning/confirm', {
     rules: draft,
-    presetId: cleaningState.draftPresetId,
+    presetId,
     clientId: CLEANER_CLIENT_ID,
   })
   cleaningBusy = false
@@ -3002,24 +3681,54 @@ async function confirmCleaning(): Promise<void> {
     const run = rec(result.data.run)
     const r = rec(run.results)
     const gates = rec(r.gates)
-    flash(`已确认清洗 · 保留 ${fmtInt(r.rowsOut)} 行 · 填充 ${fmtInt(r.filled)} · 截断 ${fmtInt(r.clipped)} · 门禁 ${String(gates.overall ?? '—')}`)
+    const overall = String(gates.overall ?? '—')
+    const summary = `保留 ${fmtInt(r.rowsOut)} 行 · 填充 ${fmtInt(r.filled)} · 截断 ${fmtInt(r.clipped)} · 门禁 ${overall}`
+    cleaningOutcome = { tone: overall.toUpperCase() === 'PASS' ? 'ok' : 'info', text: `清洗完成 · ${summary}${overall.toUpperCase() === 'PASS' || overall.toUpperCase() === 'FAIL' ? '' : ' · 可保存当前基线后重新校验'}`, at: Date.now() }
+    flash(`已确认清洗 · ${summary}`)
     renderCleaner()
+    if (cleaningState?.lastRunNeedsRecheck || cleaningState?.baselineSuggestion?.afterFirstRun) {
+      toast('门禁尚未按当前数据基线判定：可点击「保存基线并复验」完成闭环', 'warn')
+    }
   } else {
-    cleaningError = String(result.data?.error ?? `清洗失败 (${result.status})`)
+    const code = String(result.data?.code ?? '')
+    const message = String(result.data?.error ?? `清洗失败 (${result.status})`)
+    if (code === 'CLEANING_CANCELLED' || message.includes('已取消清洗')) {
+      cleaningError = null
+      cleaningOutcome = { tone: 'info', text: '已取消清洗 · 未生成派生结果，原始文件未改动', at: Date.now() }
+      if (result.data?.state) applyCleaningState(result.data.state as unknown as CleaningStatePayload, { force: true })
+      renderCleaner()
+      toast('已取消清洗 · 原始文件未改动', 'info')
+      return
+    }
+    cleaningError = message
+    cleaningOutcome = { tone: 'fail', text: `清洗失败：${message}`, at: Date.now() }
     if (result.data?.state) cleaningState = result.data.state as unknown as CleaningStatePayload
     renderCleaner()
   }
 }
 
-async function rebuildBaseline(): Promise<void> {
+async function cancelCleaning(): Promise<void> {
+  if (!cleaningState || (!cleaningBusy && !cleaningState.running)) return
+  cleaningOutcome = null
+  cleaningState = { ...cleaningState, phase: 'cancelling', cancelling: true }
+  renderCleaner()
+  toast('正在取消清洗：等待 Python 子进程结束…', 'warn')
+  const result = await postCleaning('/api/cleaning/cancel', { clientId: CLEANER_CLIENT_ID })
+  if (result.ok && result.data?.state) applyCleaningState(result.data.state as unknown as CleaningStatePayload, { force: true })
+  else if (!result.ok) toast('取消失败：请稍后重试', 'fail')
+}
+
+async function rebuildBaseline(recheck = false): Promise<void> {
   if (cleaningBaselineBusy || cleaningBusy || !cleaningState || cleaningState.running) return
   if (!cleaningState.baselineCanRebuild) {
     cleaningError = '当前没有可读取的数据输入，无法保存基线'
     renderCleaner()
     return
   }
+  const runToRecheck = recheck ? cleaningState.lastRun : null
   cleaningBaselineBusy = true
   cleaningError = null
+  cleaningOutcome = null
   renderCleaner()
   void renderCards()
   const result = await postCleaning('/api/cleaning/baseline', { clientId: CLEANER_CLIENT_ID })
@@ -3030,7 +3739,15 @@ async function rebuildBaseline(): Promise<void> {
     const baseline = rec(result.data.baseline)
     await fetchSnapshot()
     renderCleaner()
-    flash(`已保存当前数据基线 · ${String(baseline.source ?? 'contract.yaml')} · ${fmtInt(baseline.rows)} 行 · 重新确认清洗后按 PASS/FAIL 判定（未自动清洗）`)
+    flash(`已保存当前数据基线 · ${String(baseline.source ?? 'contract.yaml')} · ${fmtInt(baseline.rows)} 行${runToRecheck ? ' · 正在复验门禁…' : ' · 重新确认清洗后按 PASS/FAIL 判定（未自动清洗）'}`)
+    if (runToRecheck) {
+      // 0.3.26: explicit one-click closure — save this input's own baseline, then
+      // re-run the last confirmed rules so gates can yield PASS/FAIL immediately.
+      await confirmCleaning(runToRecheck.rules, runToRecheck.presetId ?? null)
+    } else if (cleaningState?.lastRunNeedsRecheck) {
+      cleaningOutcome = { tone: 'info', text: '基线已保存 · 点击「应用基线重新校验」重新确认当前规则，即可得到 PASS/FAIL（不修改原始文件）', at: Date.now() }
+      renderCleaner()
+    }
   } else {
     cleaningError = String(result.data?.error ?? `保存基线失败 (${result.status})`)
     if (result.data?.state) cleaningState = result.data.state as unknown as CleaningStatePayload
@@ -3039,9 +3756,36 @@ async function rebuildBaseline(): Promise<void> {
   }
 }
 
+async function recheckBaselineGate(): Promise<void> {
+  if (!cleaningState || cleaningBusy || cleaningState.running) return
+  const run = cleaningState.lastRun
+  if (run) await confirmCleaning(run.rules, run.presetId ?? null)
+  else await confirmCleaning()
+}
+
+function requestSourceSelection(path: string, latest: boolean): void {
+  if (!cleaningState || cleaningSourceBusy || cleaningBusy || cleaningState.running) return
+  if (cleaningValidation?.tone === 'fail') {
+    toast('规则参数无效：请先修正标红字段再切换数据源', 'fail')
+    return
+  }
+  const picked = path ? (cleaningState.conversation?.files ?? []).find((file) => file.path === path) : null
+  if (cleanerIsDirty(cleaningState)) {
+    sourceSwitchDialog = { open: true, path, latest, name: picked?.name ?? (latest ? '最新原始输入' : basenameOf(path)), busy: false }
+    renderSourceSwitchDialog()
+    return
+  }
+  void performSourceSelect(path, latest)
+}
+
 function onCleaningChange(event: Event): void {
   const target = event.target as HTMLInputElement | HTMLSelectElement | null
   if (!target || !cleaningState) return
+  if (target.dataset.role === 'source-sort') {
+    sourceSort = target.value === 'name' || target.value === 'rows' ? target.value : 'time'
+    rerenderConversationRowsOnly()
+    return
+  }
   const field = target.dataset.cleanField
   if (!field) return
   if (field === 'derived-check-all') {
@@ -3085,19 +3829,62 @@ function onCleaningChange(event: Event): void {
     }
     const key = map[field]
     if (!key) return
+    if (target.value.trim() === '' || !Number.isFinite(value)) {
+      setCleaningValidation('fail', `${field} 需要填写有效数值（当前为空或不是数字）`, target)
+      return
+    }
     ;(candidate as AnyRec)[key] = value
     const parsed = parseCleaningRules(candidate, { availableColumns: st.availableColumns })
     if (!parsed.ok || !parsed.rules) {
-      cleaningError = parsed.error ?? '参数无效'
-      target.value = String(draft[key])
-      updateCleanerMeta()
+      const message = (field === 'percentileLow' || field === 'percentileHigh') && value >= 0 && value <= 100
+        ? `分位数范围无效：低分位 (${num(candidate.percentileLow)}) 必须小于高分位 (${num(candidate.percentileHigh)})，且都在 0–100 之间`
+        : (parsed.error ?? '参数无效')
+      setCleaningValidation('fail', message, target)
       return
     }
     draft = parsed.rules
+    setCleaningValidation(null, '', target)
+    const range = root?.querySelector<HTMLInputElement>(`[data-clean-range="${field}"]`)
+    if (range && Number.isFinite(value)) range.value = String(value)
   }
   cleaningError = null
   scheduleCleaningDraft(draft, null)
   syncCleanerParamVisibility()
+}
+
+/** 0.3.26: inline real-time rule validation (bad value never reaches the server or confirm). */
+function setCleaningValidation(tone: 'info' | 'warn' | 'fail' | null, text: string, target?: HTMLElement | null): void {
+  cleaningValidation = tone && text ? { tone, text } : null
+  const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
+  if (target) {
+    target.classList.toggle('is-invalid', tone === 'fail')
+    if (tone === 'fail') target.setAttribute('aria-invalid', 'true')
+    else target.removeAttribute('aria-invalid')
+  }
+  const hint = host?.querySelector<HTMLElement>('[data-role="cleaner-validation"]')
+  if (hint) {
+    hint.hidden = !cleaningValidation
+    hint.classList.toggle('is-error', tone === 'fail')
+    hint.textContent = text
+  }
+  if (!tone) {
+    host?.querySelectorAll<HTMLElement>('.is-invalid').forEach((node) => {
+      node.classList.remove('is-invalid')
+      node.removeAttribute('aria-invalid')
+    })
+  }
+  updateCleanerMeta()
+}
+
+function handleRangeInput(target: HTMLInputElement): void {
+  const field = target.dataset.cleanRange
+  if (!field || !cleaningState) return
+  const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
+  const numberInput = host?.querySelector<HTMLInputElement>(`[data-clean-field="${field}"]`)
+  if (!numberInput) return
+  numberInput.value = target.value
+  const event = new Event('change', { bubbles: true })
+  numberInput.dispatchEvent(event)
 }
 
 function renderAll(): void {
@@ -3287,16 +4074,40 @@ function toggleTheme(): void {
   document.documentElement.setAttribute('data-theme', state.theme)
   savePrefs()
   sendToHost({ type: 'theme', theme: state.theme })
+  toast(`已切换${state.theme === 'light' ? '浅色' : '深色'}主题`, 'info')
+}
+
+/** 0.3.26: O(active) DOM class linkage instead of rebuilding all charts on every hover/pin. */
+function syncLinkedHighlight(): void {
+  if (!root) return
+  const activeIds = new Set<string>()
+  if (state.pinnedId) activeIds.add(state.pinnedId)
+  if (state.hoverId) activeIds.add(state.hoverId)
+  root.querySelectorAll<HTMLElement>('[data-item-id]').forEach((node) => {
+    const id = node.dataset.itemId ?? ''
+    const active = activeIds.has(id)
+    const pinned = id === state.pinnedId && state.pinnedId !== null
+    node.classList.toggle('is-active', active)
+    node.classList.toggle('is-pinned', pinned)
+    if (node.classList.contains('it')) node.setAttribute('aria-selected', String(pinned))
+  })
+  root.querySelectorAll<HTMLElement>('.it').forEach((row, index) => {
+    row.classList.toggle('is-active', index === state.activeIndex)
+  })
+  root.querySelectorAll<HTMLElement>('.card[data-card]').forEach((card) => {
+    card.classList.toggle('is-linked', Boolean(card.querySelector('[data-item-id].is-active')))
+  })
 }
 
 function pinItem(id: string): void {
   state.pinnedId = state.pinnedId === id ? null : id
   savePrefs()
   syncActiveToPinned()
-  renderKpis()
-  renderCards()
+  // 0.3.26: pin/unpin only toggles linkage classes + list/detail (charts are not rebuilt).
+  syncLinkedHighlight()
   renderList()
   renderDetail()
+  if (state.pinnedId) toast('已固定到逐项详情 · Esc 取消', 'info')
 }
 
 function setFilter(filter: ItemType | 'all'): void {
@@ -3308,6 +4119,8 @@ function setFilter(filter: ItemType | 'all'): void {
   renderInspectorHead()
   renderInspectorTools()
   renderList()
+  syncLinkedHighlight()
+  toast(`已筛选：${TYPE_LABEL[filter].zh}`, 'info')
 }
 
 function setSort(sort: 'type' | 'name' | 'status'): void {
@@ -3317,6 +4130,7 @@ function setSort(sort: 'type' | 'name' | 'status'): void {
   savePrefs()
   renderInspectorTools()
   renderList()
+  syncLinkedHighlight()
 }
 
 function moveActive(delta: number): void {
@@ -3328,6 +4142,7 @@ function moveActive(delta: number): void {
     if (index === state.activeIndex) row.scrollIntoView({ block: 'nearest' })
   })
   state.hoverId = visibleCache[state.activeIndex]?.id ?? null
+  syncLinkedHighlight()
   renderDetail()
 }
 
@@ -3343,8 +4158,15 @@ function pinActive(): void {
 function onClick(event: Event): void {
   const target = event.target as HTMLElement | null
   if (!target) return
-  // 0.3.23: clicking the backdrop of the derived-result delete confirmation cancels it.
-  if (target.classList?.contains('modal-backdrop')) { closeDerivedDeleteDialog(); return }
+  // 0.3.26: clicking any modal backdrop closes that dialog (busy dialogs stay locked).
+  if (target.classList?.contains('modal-backdrop')) {
+    if (derivedDeleteDialog.open) closeDerivedDeleteDialog()
+    else if (presetDialog.mode) closePresetDialog()
+    else if (sourceSwitchDialog.open) closeSourceSwitchDialog()
+    return
+  }
+  // chart drag suppresses the synthetic click that follows pointerup.
+  if (chartDragged) { chartDragged = false; return }
   if (state.dockOpen && !target.closest('.dock-wrap')) {
     state.dockOpen = false
     renderTitlebar()
@@ -3353,6 +4175,65 @@ function onClick(event: Event): void {
   const node = target.closest<HTMLElement>('[data-act]')
   if (!node) return
   const act = node.dataset.act
+  if (act === 'chart-act') {
+    const chartId = node.dataset.chartId ?? ''
+    const chartAct = node.dataset.chartAct ?? ''
+    if (!chartId) return
+    if (chartAct === 'zoom-in') applyChartZoom(chartId, (chartZoom[chartId] ?? 1) + 0.25)
+    else if (chartAct === 'zoom-out') applyChartZoom(chartId, (chartZoom[chartId] ?? 1) - 0.25)
+    else if (chartAct === 'zoom-reset') applyChartZoom(chartId, 1)
+    else if (chartAct === 'export-png') exportChartPng(chartId)
+    else if (chartAct === 'export-csv') exportChartCsv(chartId)
+    return
+  }
+  if (act === 'cleaner-retry') { cleaningError = null; renderCleaner(); void fetchCleaningState(true); return }
+  if (act === 'preset-rename-open') { void openPresetDialog('rename'); return }
+  if (act === 'preset-export-open') { void openPresetDialog('export'); return }
+  if (act === 'preset-import-open') { void openPresetDialog('import'); return }
+  if (act === 'preset-dialog-cancel') { closePresetDialog(); return }
+  if (act === 'preset-dialog-confirm') { void confirmPresetDialog(); return }
+  if (act === 'preset-dialog-copy') { void copyPresetExport(); return }
+  if (act === 'preset-dialog-download') { downloadPresetExport(); return }
+  if (act === 'source-switch-cancel') { closeSourceSwitchDialog(); return }
+  if (act === 'source-switch-confirm') {
+    const pending = { ...sourceSwitchDialog }
+    sourceSwitchDialog = { open: false, path: '', latest: false, name: '', busy: false }
+    renderSourceSwitchDialog()
+    void performSourceSelect(pending.path, pending.latest)
+    return
+  }
+  if (act === 'source-filter') {
+    const value = String(node.dataset.value ?? 'all')
+    sourceFilter = value === 'raw' || value === 'derived' ? value : 'all'
+    root?.querySelectorAll<HTMLElement>('[data-act="source-filter"]').forEach((chip) => {
+      const on = chip.dataset.value === sourceFilter
+      chip.classList.toggle('on', on)
+      chip.setAttribute('aria-pressed', String(on))
+    })
+    rerenderConversationRowsOnly()
+    return
+  }
+  if (act === 'source-filter-reset') {
+    sourceFilter = 'all'
+    sourceSearch = ''
+    const search = root?.querySelector<HTMLInputElement>('[data-role="source-search"]')
+    if (search) search.value = ''
+    root?.querySelectorAll<HTMLElement>('[data-act="source-filter"]').forEach((chip) => {
+      const on = chip.dataset.value === 'all'
+      chip.classList.toggle('on', on)
+      chip.setAttribute('aria-pressed', String(on))
+    })
+    rerenderConversationRowsOnly()
+    return
+  }
+  if (act === 'source-group-toggle') {
+    const groupId = node.dataset.groupId ?? ''
+    if (!groupId) return
+    if (collapsedSourceGroups.has(groupId)) collapsedSourceGroups.delete(groupId)
+    else collapsedSourceGroups.add(groupId)
+    rerenderConversationRowsOnly()
+    return
+  }
   if (act === 'refresh') { void manualRefresh(); return }
   if (act === 'theme') { toggleTheme(); return }
   if (act === 'pin') {
@@ -3387,7 +4268,10 @@ function onClick(event: Event): void {
   if (act === 'cleaning-delete') { void deleteCleaningPreset(); return }
   if (act === 'cleaning-reset') { resetCleaningDefaults(); return }
   if (act === 'cleaning-confirm') { void confirmCleaning(); return }
-  if (act === 'baseline-rebuild') { void rebuildBaseline(); return }
+  if (act === 'cleaning-cancel') { void cancelCleaning(); return }
+  if (act === 'baseline-rebuild') { void rebuildBaseline(false); return }
+  if (act === 'baseline-recheck') { void recheckBaselineGate(); return }
+  if (act === 'baseline-save-recheck') { void rebuildBaseline(true); return }
   if (act === 'cleaning-source-path') { void bindCleaningSource('path'); return }
   if (act === 'cleaning-source-default') { void bindCleaningSource('latest'); return }
   if (act === 'cleaning-source-select') {
@@ -3396,8 +4280,7 @@ function onClick(event: Event): void {
       // 0.3.23: clicking the item marked 最新 returns to follow-latest instead
       // of pinning an explicit historical selection.
       const picked = (cleaningState?.conversation?.files ?? []).find((file) => file.path === path)
-      if (picked?.latest) void bindCleaningSource('latest')
-      else void selectCleaningHistoryFile(path)
+      requestSourceSelection(path, Boolean(picked?.latest))
     }
     return
   }
@@ -3415,7 +4298,7 @@ function onClick(event: Event): void {
   if (act === 'insp-toggle') { toggleInspector(); return }
   if (act === 'filter') { setFilter(String(node.dataset.value ?? 'all') as ItemType | 'all'); return }
   if (act === 'sort') { setSort(String(node.dataset.value ?? 'type') as 'type' | 'name' | 'status'); return }
-  if (act === 'unpin') { state.pinnedId = null; state.hoverId = null; savePrefs(); renderKpis(); renderCards(); renderList(); renderDetail(); return }
+  if (act === 'unpin') { state.pinnedId = null; state.hoverId = null; savePrefs(); syncLinkedHighlight(); renderList(); renderDetail(); return }
   if (act === 'item') {
     const id = node.dataset.itemId ?? ''
     if (id && itemsCache.some((i) => i.id === id)) pinItem(id)
@@ -3428,6 +4311,7 @@ function onPointerOver(event: Event): void {
   const id = node?.dataset.itemId ?? null
   if (id === state.hoverId) return
   state.hoverId = id
+  syncLinkedHighlight()
   renderDetail()
 }
 
@@ -3439,8 +4323,46 @@ function onPointerOut(event: Event): void {
   if (related && node.contains(related)) return
   if (state.hoverId !== null) {
     state.hoverId = null
+    syncLinkedHighlight()
     renderDetail()
   }
+}
+
+// 0.3.26: drag-to-pan zoomed charts (pointer capture on the chart viewport).
+let chartPan: { viewport: HTMLElement; startX: number; startY: number; left: number; top: number; moved: boolean } | null = null
+
+function onPointerDown(event: PointerEvent): void {
+  const target = event.target as HTMLElement | null
+  const viewport = target?.closest<HTMLElement>('[data-chart-viewport]')
+  if (!viewport || event.button !== 0) return
+  const id = viewport.dataset.chartViewport ?? ''
+  const zoomed = (chartZoom[id] ?? 1) > 1 || viewport.scrollWidth > viewport.clientWidth + 2
+  if (!zoomed) return
+  chartPan = { viewport, startX: event.clientX, startY: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop, moved: false }
+  viewport.classList.add('is-panning')
+}
+
+function onPointerMove(event: PointerEvent): void {
+  if (!chartPan) return
+  const dx = event.clientX - chartPan.startX
+  const dy = event.clientY - chartPan.startY
+  if (!chartPan.moved && Math.abs(dx) + Math.abs(dy) > 3) {
+    chartPan.moved = true
+    chartDragged = true
+  }
+  if (chartPan.moved) {
+    chartPan.viewport.scrollLeft = chartPan.left - dx
+    chartPan.viewport.scrollTop = chartPan.top - dy
+    event.preventDefault()
+  }
+}
+
+function onPointerUp(): void {
+  if (!chartPan) return
+  chartPan.viewport.classList.remove('is-panning')
+  const moved = chartPan.moved
+  chartPan = null
+  if (moved) window.setTimeout(() => { chartDragged = false }, 60)
 }
 
 function onInput(event: Event): void {
@@ -3454,6 +4376,23 @@ function onInput(event: Event): void {
     cleaningSourcePath = target.value
     return
   }
+  if (target.dataset.role === 'source-search') {
+    sourceSearch = target.value
+    rerenderConversationRowsOnly()
+    return
+  }
+  if (target.dataset.cleanRange) {
+    handleRangeInput(target)
+    return
+  }
+  if (target.dataset.role === 'preset-dialog-input') {
+    presetDialog.value = target.value
+    if (presetDialog.error) {
+      presetDialog.error = null
+      renderPresetDialog()
+    }
+    return
+  }
   if (target.dataset.role !== 'search') return
   state.query = target.value
   state.activeIndex = 0
@@ -3465,11 +4404,41 @@ function onInput(event: Event): void {
 
 function onChange(event: Event): void {
   const target = event.target as HTMLElement | null
-  if (!target || typeof target.closest !== 'function' || !target.closest('[data-region="cleaner"]')) return
+  if (!target) return
+  if (target.dataset?.role === 'preset-import-file') {
+    const input = target as HTMLInputElement
+    const file = input.files?.[0]
+    if (!file) return
+    void file.text().then((text) => {
+      presetDialog.value = text
+      presetDialog.error = null
+      renderPresetDialog()
+      toast(`已读取 ${file.name} · 点击「导入预设」确认`, 'info')
+    }).catch(() => {
+      presetDialog.error = `无法读取文件：${file.name}`
+      renderPresetDialog()
+    })
+    return
+  }
+  if (typeof target.closest !== 'function' || !target.closest('[data-region="cleaner"]')) return
   onCleaningChange(event)
 }
 
 function onKeyDown(event: KeyboardEvent): void {
+  if (presetDialog.mode) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closePresetDialog()
+    }
+    return
+  }
+  if (sourceSwitchDialog.open) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      closeSourceSwitchDialog()
+    }
+    return
+  }
   if (derivedDeleteDialog.open) {
     if (event.key === 'Escape') {
       event.preventDefault()
@@ -3496,8 +4465,7 @@ function onKeyDown(event: KeyboardEvent): void {
       state.pinnedId = null
       state.hoverId = null
       savePrefs()
-      renderKpis()
-      renderCards()
+      syncLinkedHighlight()
       renderList()
       renderDetail()
       return
@@ -3554,6 +4522,7 @@ function shellHtml(): string {
     </div>
     <footer class="statusbar" data-region="statusbar"></footer>
     <div class="modal-root" data-region="modal"></div>
+    <div class="toast-root" data-region="toast" aria-live="polite"></div>
   </div>`
 }
 
@@ -3580,6 +4549,10 @@ export function bootFloatingApp(container?: HTMLElement): void {
   document.addEventListener('input', onInput)
   document.addEventListener('change', onChange)
   document.addEventListener('keydown', onKeyDown)
+  root.addEventListener('pointerdown', (event) => onPointerDown(event as PointerEvent))
+  document.addEventListener('pointermove', (event) => onPointerMove(event as PointerEvent))
+  document.addEventListener('pointerup', onPointerUp)
+  document.addEventListener('pointercancel', onPointerUp)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       closeEvents()

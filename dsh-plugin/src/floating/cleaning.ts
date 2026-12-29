@@ -65,6 +65,8 @@ export type PythonRunnerImpl = (command: {
   readonly cwd: string
   readonly env: NodeJS.ProcessEnv
   readonly timeoutMs: number
+  /** 0.3.26: optional abort signal so a running confirm can be cancelled from the panel. */
+  readonly signal?: AbortSignal
 }) => Promise<{ exitCode: number; stdout: string; stderr: string }>
 
 export interface CleaningRunResults {
@@ -171,6 +173,18 @@ export interface ConversationDataFile {
   readonly runId: string | null
   /** 0.3.23: only derived outputs may be deleted via the panel; raw inputs are always protected. */
   readonly deletable: boolean
+  /** 0.3.26: true when this exact raw input path has a saved managed baseline. */
+  readonly baselineSaved?: boolean
+  readonly baselineCreatedAt?: string | null
+}
+
+export interface ConversationDerivedBatch {
+  readonly id: string
+  readonly label: string
+  readonly count: number
+  readonly bytes: number
+  readonly latestAt: string
+  readonly files: ConversationDataFile[]
 }
 
 export interface ConversationDataGroup {
@@ -195,6 +209,8 @@ export interface ConversationScopeInfo {
   readonly rawCount: number
   readonly derivedCount: number
   readonly groups: ConversationDataGroup[]
+  /** 0.3.26: derived outputs folded into batch/time groups (raw inputs stay protected). */
+  readonly batches?: ConversationDerivedBatch[]
   readonly files: ConversationDataFile[]
 }
 
@@ -232,6 +248,10 @@ export interface CleaningStatePayload {
   readonly draftClientId: string | null
   readonly draftUpdatedAt: string | null
   readonly running: boolean
+  /** 0.3.26: live phase while an explicit confirm is running (cleaning / validating / cancelling). */
+  readonly phase?: string | null
+  /** 0.3.26: true once a running confirm has been asked to cancel. */
+  readonly cancelling?: boolean
   readonly error: string | null
   readonly lastRun: CleaningRunRecord | null
   readonly history: CleaningRunRecord[]
@@ -241,6 +261,15 @@ export interface CleaningStatePayload {
   readonly baselineCreatedAt: string | null
   readonly baselineInputSha256: string | null
   readonly baselineCanRebuild: boolean
+  /** 0.3.26: one-click baseline closure hint (save baseline and/or re-check after a cross-dataset run). */
+  readonly baselineSuggestion?: {
+    readonly needed: boolean
+    readonly afterFirstRun: boolean
+    readonly label: string
+    readonly message: string
+  } | null
+  /** 0.3.26: last confirmed run exists for this input but was gated before a baseline was saved. */
+  readonly lastRunNeedsRecheck?: boolean
 }
 
 export class CleaningError extends Error {
@@ -674,8 +703,13 @@ function defaultRunPython(command: {
   cwd: string
   env: NodeJS.ProcessEnv
   timeoutMs: number
+  signal?: AbortSignal
 }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   return new Promise((resolvePromise, reject) => {
+    if (command.signal?.aborted) {
+      reject(new Error('CLEANING_CANCELLED'))
+      return
+    }
     let child
     try {
       child = spawn(command.python, [...command.args], {
@@ -691,18 +725,25 @@ function defaultRunPython(command: {
     let stdout = ''
     let stderr = ''
     let settled = false
+    const onAbort = (): void => {
+      try { child.kill() } catch { /* already gone */ }
+      fail(new Error('CLEANING_CANCELLED'))
+    }
     const finish = (result: { exitCode: number; stdout: string; stderr: string }): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      command.signal?.removeEventListener('abort', onAbort)
       resolvePromise(result)
     }
     const fail = (error: Error): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      command.signal?.removeEventListener('abort', onAbort)
       reject(error)
     }
+    command.signal?.addEventListener('abort', onAbort, { once: true })
     const timer = setTimeout(() => {
       try { child.kill() } catch { /* already gone */ }
       fail(new Error(`Python 清洗超时（${Math.round(command.timeoutMs / 1000)}s）`))
@@ -846,6 +887,9 @@ export class CleaningManager {
   private lastRun: CleaningRunRecord | null = null
   private lastRunLive: JsonObject | null = null
   private running = false
+  private phase: string | null = null
+  private runAbort: AbortController | null = null
+  private cancelRequested = false
   private lastError: string | null = null
   private resolvedPython: string | null = null
 
@@ -1707,6 +1751,7 @@ export class CleaningManager {
       const batch = dir === '.' || dir === '' ? '本对话工作区根目录' : dir
       const latest = Boolean(latestRawPath && sameResolvedPath(rec.path, latestRawPath))
       const derived = rec.role === 'derived-output'
+      const baselineRec = derived ? null : this.findBaselineRecord(rec.path)
       return {
         path: rec.path,
         name: rec.name,
@@ -1728,6 +1773,8 @@ export class CleaningManager {
         runId: rec.runId ?? null,
         // 0.3.23: derived results are explicitly deletable; raw inputs are protected.
         deletable: derived,
+        baselineSaved: Boolean(baselineRec),
+        baselineCreatedAt: baselineRec?.createdAt ?? null,
       }
     }
     const files = [...(ledger?.files ?? [])]
@@ -1738,6 +1785,36 @@ export class CleaningManager {
     const groups: ConversationDataGroup[] = []
     if (rawFiles.length > 0) groups.push({ id: 'raw', label: '原始输入', count: rawFiles.length, files: rawFiles })
     if (derivedFiles.length > 0) groups.push({ id: 'derived', label: '派生结果（已清洗）', count: derivedFiles.length, files: derivedFiles })
+    // 0.3.26: group derived outputs by cleaning run / batch directory + day so a
+    // long session with many confirmed runs stays easy to fold and manage.
+    const batchMap = new Map<string, ConversationDataFile[]>()
+    for (const file of derivedFiles) {
+      const day = Number.isFinite(file.modifiedMs) ? new Date(file.modifiedMs).toISOString().slice(0, 10) : 'unknown'
+      const key = file.runId ? `run:${file.runId}` : `batch:${file.batch}:${day}`
+      const list = batchMap.get(key) ?? []
+      list.push(file)
+      batchMap.set(key, list)
+    }
+    const batches: ConversationDerivedBatch[] = [...batchMap.entries()]
+      .map(([id, batchFiles]) => {
+        const sorted = [...batchFiles].sort((a, b) => (b.modifiedMs - a.modifiedMs) || a.path.localeCompare(b.path))
+        const first = sorted[0]!
+        const latestMs = Math.max(...sorted.map((file) => file.modifiedMs))
+        const run = first.runId ? this.history.find((item) => item.id === first.runId) ?? null : null
+        const day = Number.isFinite(latestMs) ? new Date(latestMs).toISOString().slice(0, 10) : '时间未知'
+        const label = run
+          ? `批次 ${run.id.slice(-6)} · ${day} · ${run.presetName ?? '规则'} `
+          : `批次 ${first.batch} · ${day}`
+        return {
+          id,
+          label: label.trim(),
+          count: sorted.length,
+          bytes: sorted.reduce((sum, file) => sum + (Number(file.bytes) || 0), 0),
+          latestAt: first.modifiedAt,
+          files: sorted,
+        }
+      })
+      .sort((a, b) => b.files[0]!.modifiedMs - a.files[0]!.modifiedMs)
     const bound = Boolean(this.sessionId && ledger)
     const note = !bound
       ? '未连接当前对话上下文'
@@ -1759,6 +1836,7 @@ export class CleaningManager {
       rawCount: rawFiles.length,
       derivedCount: derivedFiles.length,
       groups,
+      batches,
       files,
     }
   }
@@ -1993,6 +2071,31 @@ export class CleaningManager {
       run !== null && (!run.sessionId || !this.sessionId || run.sessionId === this.sessionId)
     const visibleHistory = this.history.filter((run) => sessionRunVisible(run))
     const visibleLastRun = sessionRunVisible(this.lastRun) ? this.lastRun : null
+    const lastRunOnDataset = Boolean(visibleLastRun && this.lastRunMatchesDataset())
+    const baselineReady = this.baselineInfo.applicable === true
+    const lastOverall = String(visibleLastRun?.results?.gates?.overall ?? '').toUpperCase()
+    const lastRunNeedsRecheck = Boolean(
+      lastRunOnDataset
+      && baselineReady
+      && lastOverall !== ''
+      && lastOverall !== 'PASS'
+      && lastOverall !== 'FAIL',
+    )
+    const baselineSuggestion = baselineReady
+      ? null
+      : lastRunOnDataset
+        ? {
+            needed: true,
+            afterFirstRun: true,
+            label: '保存当前基线并复验',
+            message: `首次确认清洗已完成（保留 ${visibleLastRun?.results.rowsOut ?? 0} 行），但当前输入还没有匹配基线，门禁暂为 ${String(this.baselineInfo.status === 'stale' ? 'STALE_BASELINE' : this.baselineInfo.status === 'missing' ? 'NO_BASELINE' : 'CROSS_DATASET')}；保存当前数据基线并复验即可得到 PASS/FAIL，不会修改原始文件。`,
+          }
+        : {
+            needed: true,
+            afterFirstRun: false,
+            label: '保存当前数据基线',
+            message: this.baselineInfo.message,
+          }
     return {
       ok: true,
       schema: CLEANING_STATE_SCHEMA,
@@ -2027,6 +2130,8 @@ export class CleaningManager {
       draftClientId: this.draftClientId,
       draftUpdatedAt: this.draftUpdatedAt,
       running: this.running,
+      phase: this.cancelRequested ? 'cancelling' : this.phase,
+      cancelling: this.cancelRequested,
       error: this.lastError,
       lastRun: visibleLastRun,
       history: visibleHistory,
@@ -2035,6 +2140,8 @@ export class CleaningManager {
       baselineCreatedAt: this.baselineInfo.createdAt ?? null,
       baselineInputSha256: this.baselineInfo.inputSha256 ?? null,
       baselineCanRebuild: Boolean(this.dataset.input.exists && !this.dataset.readError),
+      baselineSuggestion,
+      lastRunNeedsRecheck,
     }
   }
 
@@ -2184,6 +2291,10 @@ export class CleaningManager {
     const beforeBytes = await fileBytes(inputPath)
     if (!beforeSha) throw new CleaningError(409, 'INPUT_UNREADABLE', `无法读取输入文件：${inputPath}`)
     this.running = true
+    this.phase = 'baseline'
+    this.cancelRequested = false
+    const runAbort = new AbortController()
+    this.runAbort = runAbort
     this.lastError = null
     try {
       const safeStem = basename(inputPath).replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 40) || 'dataset'
@@ -2213,7 +2324,11 @@ export class CleaningManager {
         cwd: this.pythonCwd(),
         env,
         timeoutMs: this.timeoutMs,
+        signal: runAbort.signal,
       })
+      if (this.cancelRequested || runAbort.signal.aborted) {
+        throw new CleaningError(409, 'CLEANING_CANCELLED', '已取消基线生成：未保存基线，原始文件未改动')
+      }
       if (profileResult.exitCode !== 0) {
         const detail = profileResult.stderr.trim() || profileResult.stdout.trim() || `exit ${profileResult.exitCode}`
         throw new CleaningError(500, 'BASELINE_PROFILE_FAILED', `Python profile 生成基线失败：${detail.slice(0, 500)}`)
@@ -2271,10 +2386,21 @@ export class CleaningManager {
         && item.inputSha256 === beforeSha
       this.baselines = [record, ...this.baselines.filter((item) => !sameDataset(item))].slice(0, MAX_BASELINES)
       this.running = false
+      this.phase = null
+      this.runAbort = null
+      this.cancelRequested = false
       await this.persist()
       const baseline = await this.refreshBaselineInfo()
       return { state: this.getState(), baseline, record }
     } catch (error) {
+      const cancelled = this.cancelRequested || (error instanceof Error && error.message.includes('CLEANING_CANCELLED'))
+      this.cancelRequested = false
+      this.cancelRequested = false
+      if (cancelled) {
+        this.lastError = null
+        try { await this.persist() } catch { /* best effort */ }
+        throw new CleaningError(409, 'CLEANING_CANCELLED', '已取消基线生成：未保存基线，原始文件未改动')
+      }
       const message = error instanceof Error ? error.message : String(error)
       this.lastError = message.slice(0, 500)
       try { await this.persist() } catch { /* best effort */ }
@@ -2282,6 +2408,9 @@ export class CleaningManager {
       throw new CleaningError(500, 'BASELINE_REBUILD_FAILED', this.lastError)
     } finally {
       this.running = false
+      this.phase = null
+      this.runAbort = null
+      this.cancelRequested = false
     }
   }
 
@@ -2538,6 +2667,81 @@ export class CleaningManager {
     return this.getState()
   }
 
+  /** 0.3.26: rename a saved preset without changing its rules or triggering cleaning. */
+  async renamePreset(presetId: unknown, rawName: unknown): Promise<CleaningStatePayload> {
+    const id = typeof presetId === 'string' ? presetId.trim() : ''
+    const preset = this.presets.find((item) => item.id === id)
+    if (!preset) throw new CleaningError(404, 'PRESET_NOT_FOUND', '找不到所选清洗规则')
+    if (preset.builtin) throw new CleaningError(400, 'BUILTIN_PRESET', '内置默认规则不可重命名')
+    const name = normalizePresetName(rawName)
+    const clash = this.presets.find((item) => item.id !== id && item.name === name)
+    if (clash) throw new CleaningError(409, 'PRESET_NAME_CONFLICT', `已存在同名规则「${name}」，请换一个名称`)
+    const timestamp = this.now().toISOString()
+    this.presets = this.presets.map((item) => (item.id === id ? { ...item, name, updatedAt: timestamp } : item))
+    await this.persist()
+    return this.getState()
+  }
+
+  /** 0.3.26: export saved presets as a portable JSON document (built-in default stays implicit). */
+  exportPresets(): {
+    schema: 'scidata-cleaning-presets-export/v1'
+    exportedAt: string
+    pluginVersion: string
+    pythonCoreVersion: string
+    presets: CleaningPreset[]
+  } {
+    return {
+      schema: 'scidata-cleaning-presets-export/v1',
+      exportedAt: this.now().toISOString(),
+      pluginVersion: this.pluginVersion,
+      pythonCoreVersion: PYTHON_CORE_VERSION,
+      presets: this.presets.filter((preset) => !preset.builtin),
+    }
+  }
+
+  /** 0.3.26: import presets from a JSON document or array; merge by saved-preset name. */
+  async importPresets(input: unknown): Promise<{ state: CleaningStatePayload; imported: number; updated: number; skipped: number }> {
+    const container = typeof input === 'object' && input !== null && !Array.isArray(input) ? input as Record<string, unknown> : null
+    const rawList = Array.isArray(input)
+      ? input
+      : (container && Array.isArray(container.presets) ? container.presets : null)
+    if (!rawList) throw new CleaningError(400, 'INVALID_PRESET_FILE', '导入内容需为规则预设 JSON（包含 presets 数组）')
+    if (rawList.length === 0) throw new CleaningError(400, 'EMPTY_PRESET_FILE', '导入文件中没有可用的规则预设')
+    if (rawList.length > 50) throw new CleaningError(400, 'TOO_MANY_PRESETS', '一次最多导入 50 条规则预设')
+    const timestamp = this.now().toISOString()
+    let next = [...this.presets]
+    let imported = 0
+    let updated = 0
+    let skipped = 0
+    for (const entry of rawList) {
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) { skipped += 1; continue }
+      const item = entry as Record<string, unknown>
+      let name = ''
+      try { name = normalizePresetName(item.name) } catch { skipped += 1; continue }
+      if (name === this.builtinPreset().name) { skipped += 1; continue }
+      // Validate structurally across datasets: column compatibility is enforced when the preset is applied.
+      const parsed = parseCleaningRules(item.rules)
+      if (!parsed.ok || !parsed.rules) { skipped += 1; continue }
+      const validRules: CleaningRules = parsed.rules
+      const existing = next.find((preset) => !preset.builtin && preset.name === name)
+      if (existing) {
+        next = next.map((preset) => (preset.id === existing.id ? { ...preset, name, rules: validRules, updatedAt: timestamp } : preset))
+        updated += 1
+      } else {
+        const id = `preset-${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`
+        next = [...next, { id, name, builtin: false, rules: validRules, createdAt: timestamp, updatedAt: timestamp }]
+        imported += 1
+      }
+    }
+    if (imported === 0 && updated === 0) {
+      throw new CleaningError(400, 'NO_IMPORTABLE_PRESETS', '导入内容没有有效预设（需包含 name 与合法 rules；内置默认规则无需导入）')
+    }
+    this.presets = next
+    this.lastError = null
+    await this.persist()
+    return { state: this.getState(), imported, updated, skipped }
+  }
+
   private parseStoredBaseline(value: unknown): BaselineCompatibility | null {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
     const record = value as Record<string, unknown>
@@ -2727,6 +2931,13 @@ export class CleaningManager {
     )
   }
 
+  async cancelRun(): Promise<CleaningStatePayload> {
+    if (!this.running) throw new CleaningError(409, 'NOT_RUNNING', '当前没有正在执行的清洗任务')
+    this.cancelRequested = true
+    try { this.runAbort?.abort() } catch { /* already aborted */ }
+    return this.getState()
+  }
+
   async confirm(input: {
     rules?: unknown
     clientId?: string | null
@@ -2757,6 +2968,10 @@ export class CleaningManager {
     this.draftUpdatedAt = this.now().toISOString()
     this.lastError = null
     this.running = true
+    this.cancelRequested = false
+    this.phase = 'cleaning'
+    const runAbort = new AbortController()
+    this.runAbort = runAbort
     const startedAt = Date.now()
     const now = this.now()
     const runId = `clean-${now.toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${randomBytes(3).toString('hex')}`
@@ -2798,8 +3013,12 @@ export class CleaningManager {
         cwd: this.pythonCwd(),
         env,
         timeoutMs: this.timeoutMs,
+        signal: runAbort.signal,
       }
       const cleanResult = await this.runPythonImpl(cleanCommand)
+      if (this.cancelRequested || runAbort.signal.aborted) {
+        throw new CleaningError(409, 'CLEANING_CANCELLED', '已取消清洗：未生成派生结果，原始文件未改动')
+      }
       if (cleanResult.exitCode !== 0) {
         const detail = cleanResult.stderr.trim() || cleanResult.stdout.trim() || `exit ${cleanResult.exitCode}`
         throw new CleaningError(500, 'CLEANING_FAILED', `Python 清洗失败：${detail.slice(0, 500)}`)
@@ -2835,6 +3054,10 @@ export class CleaningManager {
         '--report', validationPath,
       ]
       if (baseline.applicable && contractPath) validationArgs.push('--baseline', contractPath)
+      this.phase = 'validating'
+      if (this.cancelRequested || runAbort.signal.aborted) {
+        throw new CleaningError(409, 'CLEANING_CANCELLED', '已取消清洗：未生成派生结果，原始文件未改动')
+      }
       try {
         const validationResult = await this.runPythonImpl({
           python,
@@ -2842,10 +3065,14 @@ export class CleaningManager {
           cwd: this.pythonCwd(),
           env,
           timeoutMs: this.timeoutMs,
+          signal: runAbort.signal,
         })
         validationExitCode = validationResult.exitCode
       } catch {
         validationExitCode = null
+      }
+      if (this.cancelRequested || runAbort.signal.aborted) {
+        throw new CleaningError(409, 'CLEANING_CANCELLED', '已取消清洗：未生成派生结果，原始文件未改动')
       }
 
       const afterSha = await sha256File(inputPath)
@@ -2997,6 +3224,9 @@ export class CleaningManager {
       this.lastRunLive = live
       this.history = [record, ...this.history.filter((item) => item.id !== record.id)].slice(0, MAX_HISTORY)
       this.running = false
+      this.phase = null
+      this.runAbort = null
+      this.cancelRequested = false
       // 0.3.22: the confirmed derived output joins this conversation's grouped
       // history immediately (never auto-bound as the latest raw input).
       await this.refreshAutoSource()
@@ -3004,6 +3234,17 @@ export class CleaningManager {
       return { state: this.getState(), live, run: record }
     } catch (error) {
       this.running = false
+      this.phase = null
+      this.runAbort = null
+      const cancelled = this.cancelRequested || (error instanceof Error && error.message.includes('CLEANING_CANCELLED'))
+      this.cancelRequested = false
+      if (cancelled) {
+        // 0.3.26: a cancelled confirm leaves no partial derived run behind.
+        try { await rm(runDir, { recursive: true, force: true }) } catch { /* best effort */ }
+        this.lastError = null
+        try { await this.persist() } catch { /* best effort */ }
+        throw new CleaningError(409, 'CLEANING_CANCELLED', '已取消清洗：未生成派生结果，原始文件未改动')
+      }
       const message = error instanceof Error ? error.message : String(error)
       this.lastError = message.slice(0, 500)
       try { await this.persist() } catch { /* best effort */ }

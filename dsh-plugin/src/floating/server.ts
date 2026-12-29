@@ -700,6 +700,30 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         sendJson(res, 200, state)
         return
       }
+      if (method === 'POST' && path === '/api/cleaning/presets/rename') {
+        const body = await readJsonObject(req)
+        const state = await cleaning.renamePreset(body.presetId, body.name)
+        announceCleaning('preset-renamed', { presetId: state.draftPresetId })
+        sendJson(res, 200, state)
+        return
+      }
+      if (method === 'GET' && path === '/api/cleaning/presets/export') {
+        sendJson(res, 200, { ok: true, ...cleaning.exportPresets() })
+        return
+      }
+      if (method === 'POST' && path === '/api/cleaning/presets/import') {
+        const body = await readJsonObject(req)
+        const result = await cleaning.importPresets(body.payload ?? body)
+        announceCleaning('preset-imported', { imported: result.imported, updated: result.updated })
+        sendJson(res, 200, { ok: true, ...result })
+        return
+      }
+      if (method === 'POST' && path === '/api/cleaning/cancel') {
+        const state = await cleaning.cancelRun()
+        announceCleaning('cancelling')
+        sendJson(res, 200, { ok: true, state })
+        return
+      }
       if (method === 'POST' && path === '/api/cleaning/source') {
         const body = await readJsonObject(req)
         const state = await cleaning.bindSource(
