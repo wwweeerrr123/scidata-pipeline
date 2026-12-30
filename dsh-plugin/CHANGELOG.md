@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.30 — 2026-12-30
+
+- **加入 8 段新壁纸视频并继续外置按需缓存**：保留旧 7 段（`dashboard-01..07.mp4`，72,215,143 B，Release `media-v1.0.0`），新增 8 段（`dashboard-08..15.mp4`，657,096,497 B，GitHub Release `media-v1.1.0`，8 个 mp4 + `media-manifest.json`）；总计 15 段、729,311,640 B。npm 主包仍 40 文件、0 个 `.mp4`、约 8.34 MB；新增 `scripts/media-clips.json` 锁文件，`build-media-manifest.mjs` 由 lock 生成并校验 15 段源文件字节/SHA-256；`floating/media-manifest.json` 更新为 version `1.1.0`、15 items；`media-client.js` 静态列表 `dashboard-01..15.mp4`，`client.js` 重新构建。
+- **观感与规则不变**：满幅 16:9、四边渐隐、播完随机瞬时切换（无转场）、可见性暂停、断网/缺失提示与重试兜底保持；壁纸/视频层继续与规则面板/数据审计/派生列表解耦；只读审计、确认后才清洗、原始文件只读、36 行 `raw.csv` 绑定、派生删除与确认、图表无缩放/无底拖线、滚动不回顶、Python 核心 1.0.4 全部未回退。
+- **版本与验证**：`package.json` / `src/version.ts` / 前端样式版本 / 浮窗 fallback 统一升至 **0.3.30**；`npm run check` 通过（TS **325/325**、10 文件），`npm run audit -- --check` **23/23**（含 `bench/media-expansion-0.3.30.json`）；真实隔离 DSH 0.4.0-rc.2 实测 15 段就绪、3 段新片运行时在线下载并 SHA 校验、`dashboard-12.mp4` 新片随机瞬切播放、重启后缓存命中 1,783 ms（最终 tarball 复测；前一次 1,596 ms）；`bench/dashboard-data-0.3.30.json` 继承 0.3.29 seed 仅更新 `pluginVersion`；真实截图与探针见 `tmp/uat-0330/`，发布回执见 `publish/release-0.3.30-receipt.md`。
+
 ## 0.3.29 — 2026-12-30
 
 - **插件介绍精简为 2～3 行**：`package.json.description`、`locale/zh.json`、`locale/en.json` 与社区条目 `description.zh/en` 统一改为核心定位短文案，中文保留「内嵌纯视频数据面板与悬浮审计窗、仅识别当前对话真实数据、单列表倒序展示、派生结果确认删除、原始输入只读保护」，英文等价精简；不再在简介中堆叠历史细节。

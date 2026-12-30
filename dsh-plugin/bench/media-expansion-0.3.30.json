@@ -1,0 +1,98 @@
+{
+  "schema": "scidata-wallpaper-media-expansion/v1",
+  "pluginVersion": "0.3.30",
+  "manifestVersion": "1.1.0",
+  "releaseTag": "media-v1.1.0",
+  "repository": "wwweeerrr123/scidata-pipeline",
+  "note": "New 8 user-provided 16:9 clips copied byte-identically into dashboard-08..15.mp4 and uploaded as GitHub Release media-v1.1.0 assets (not committed to git / not shipped inside the npm tarball). Runtime downloads, SHA-256 verifies and caches on demand.",
+  "clips": [
+    {
+      "name": "dashboard-08.mp4",
+      "sourceName": "1795411447818_apo8_prob4_apo8_prob4.mp4",
+      "bytes": 194010514,
+      "sha256": "56022dfa42d9ac51e785a775732e232d4c029a8a828313b70dede42307e561e8",
+      "releaseUrl": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.1.0/dashboard-08.mp4",
+      "browserWidth": 3850,
+      "browserHeight": 2160,
+      "durationSec": 11.146009,
+      "playbackVerifiedInChrome": true
+    },
+    {
+      "name": "dashboard-09.mp4",
+      "sourceName": "9月2日.mp4",
+      "bytes": 22979669,
+      "sha256": "0056cac80c343e4cd43458848674b6d847d6889a682975c866eac6de9867ad10",
+      "releaseUrl": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.1.0/dashboard-09.mp4",
+      "browserWidth": 2560,
+      "browserHeight": 1440,
+      "durationSec": 13.955011,
+      "playbackVerifiedInChrome": true
+    },
+    {
+      "name": "dashboard-10.mp4",
+      "sourceName": "c3932f2fd437bdd17a7989dd25564690_raw.mp4",
+      "bytes": 7012063,
+      "sha256": "e621d9998468e50d8904763c01b2052000f5b21b0c027920503527c08692fd53",
+      "releaseUrl": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.1.0/dashboard-10.mp4",
+      "browserWidth": 3840,
+      "browserHeight": 2160,
+      "durationSec": 5.056009,
+      "playbackVerifiedInChrome": true
+    },
+    {
+      "name": "dashboard-11.mp4",
+      "sourceName": "mmexport1794375174841.mp4",
+      "bytes": 43763141,
+      "sha256": "a791ed716b9b8786e72d035798a6b699242373d3c44c0997052aebff54912696",
+      "releaseUrl": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.1.0/dashboard-11.mp4",
+      "browserWidth": 1920,
+      "browserHeight": 1080,
+      "durationSec": 15.069002,
+      "playbackVerifiedInChrome": true
+    },
+    {
+      "name": "dashboard-12.mp4",
+      "sourceName": "大肥鱼花海_成品_4K120fps_无缝循环_32秒.mp4",
+      "bytes": 215995310,
+      "sha256": "0f47aafb1a5ad9b769d68ef029cfa296e85f18ad4549d41d1ed7c30033292843",
+      "releaseUrl": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.1.0/dashboard-12.mp4",
+      "browserWidth": 3840,
+      "browserHeight": 2160,
+      "durationSec": 32.308333,
+      "playbackVerifiedInChrome": true
+    },
+    {
+      "name": "dashboard-13.mp4",
+      "sourceName": "弗洛洛大肥鱼高清滤镜版本.mp4",
+      "bytes": 89498180,
+      "sha256": "948bfeeb99cd5537e5a43e719a2cbb50db0a007a7c79b7874cd37c99c64bc121",
+      "releaseUrl": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.1.0/dashboard-13.mp4",
+      "browserWidth": 3840,
+      "browserHeight": 2160,
+      "durationSec": 33.166667,
+      "playbackVerifiedInChrome": true
+    },
+    {
+      "name": "dashboard-14.mp4",
+      "sourceName": "漫天风雪4k.mp4",
+      "bytes": 66600761,
+      "sha256": "2ab51c351ad7cde2aac2156f5f3341fde775ec52006ac42b657b4b41452b69d1",
+      "releaseUrl": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.1.0/dashboard-14.mp4",
+      "browserWidth": 3840,
+      "browserHeight": 2160,
+      "durationSec": 18.552993,
+      "playbackVerifiedInChrome": true
+    },
+    {
+      "name": "dashboard-15.mp4",
+      "sourceName": "镜像版.mp4",
+      "bytes": 17236859,
+      "sha256": "43927a03d4c5c3fb0477b4841a3629f6c32e01da038ede5cc4ef5b93a2677535",
+      "releaseUrl": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.1.0/dashboard-15.mp4",
+      "browserWidth": 1920,
+      "browserHeight": 1080,
+      "durationSec": 18.552789,
+      "playbackVerifiedInChrome": true
+    }
+  ]
+}

@@ -55,20 +55,115 @@ afterAll(async () => {
 })
 
 describe('wallpaper media layer (0.3.28)', () => {
-  it('validates the packaged media manifest and keeps all 7 clips byte-identical', async () => {
+  it('validates the packaged media manifest and keeps all 15 clips pinned to release assets and SHA-256 hashes', async () => {
     const parsed = await loadMediaManifestFile(join(process.cwd(), 'floating', 'media-manifest.json'))
+    const lock = JSON.parse(await readFile(join(process.cwd(), 'scripts', 'media-clips.json'), 'utf8')) as {
+      manifestVersion: string
+      releaseTag: string
+      clips: Array<{ name: string; bytes: number; sha256: string; releaseTag: string; sourceName?: string; fallbackUrl?: string }>
+    }
     expect(parsed?.schema).toBe('scidata-wallpaper-media/v1')
-    expect(parsed?.items).toHaveLength(7)
-    expect(parsed?.totalBytes).toBe(72215143)
+    expect(parsed?.version).toBe('1.1.0')
+    expect(parsed?.releaseTag).toBe('media-v1.1.0')
+    expect(parsed?.items).toHaveLength(15)
+    expect(parsed?.totalBytes).toBe(729311640)
+    expect(parsed?.items.map((item) => item.name)).toEqual(
+      Array.from({ length: 15 }, (_, index) => `dashboard-${String(index + 1).padStart(2, '0')}.mp4`),
+    )
+    expect(lock.manifestVersion).toBe('1.1.0')
+    expect(lock.releaseTag).toBe('media-v1.1.0')
+    expect(lock.clips).toHaveLength(15)
+    expect(parsed?.items.reduce((sum, item) => sum + item.bytes, 0)).toBe(parsed?.totalBytes)
     for (const item of parsed?.items ?? []) {
-      const bytes = await readFile(join(process.cwd(), 'floating', 'media', item.name))
-      expect(bytes.length).toBe(item.bytes)
-      expect(sha256(bytes)).toBe(item.sha256)
-      expect(item.url).toContain('/releases/download/media-v1.0.0/' + item.name)
-      expect(item.fallbackUrls?.[0]).toContain('/media-v1.0.0/dsh-plugin/floating/media/' + item.name)
+      const pinned = lock.clips.find((clip) => clip.name === item.name)
+      expect(pinned, item.name).toBeTruthy()
+      expect(item.bytes).toBe(pinned?.bytes)
+      expect(item.sha256).toBe(pinned?.sha256)
+      const legacy = Number(item.name.slice(10, 12)) <= 7
+      if (legacy) {
+        expect(item.url).toContain('/releases/download/media-v1.0.0/' + item.name)
+        expect(item.fallbackUrls?.[0]).toContain('/media-v1.0.0/dsh-plugin/floating/media/' + item.name)
+      } else {
+        expect(item.url).toBe(`https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.1.0/${item.name}`)
+        expect(item.fallbackUrls).toBeUndefined()
+        expect(pinned?.sourceName).toBeTruthy()
+      }
+      // Legacy clips are committed in the checkout; new clips are release-only
+      // assets, but whenever a local staging copy is present it must also match.
+      const sourcePath = join(process.cwd(), 'floating', 'media', item.name)
+      if (legacy || existsSync(sourcePath)) {
+        const bytes = await readFile(sourcePath)
+        expect(bytes.length, item.name).toBe(item.bytes)
+        expect(sha256(bytes), item.name).toBe(item.sha256)
+      }
     }
     expect(normalizeMediaManifest({ schema: 'scidata-wallpaper-media/v1', version: 'x', items: [] })).toBeNull()
     expect(normalizeMediaManifest({ schema: 'scidata-wallpaper-media/v1', version: 'x', items: [{ name: '../evil.mp4' }] })).toBeNull()
+  })
+
+  it('0.3.30: upgrades a verified 7-clip cache to the 15-clip manifest without re-downloading legacy clips', async () => {
+    const cacheDir = await tempDir()
+    const legacyBodies = Array.from({ length: 7 }, (_, index) => Buffer.from(`legacy-clip-${index + 1}-content`))
+    const legacyAssets = legacyBodies.map((body, index) => asset(`dashboard-${String(index + 1).padStart(2, '0')}.mp4`, body, `https://example.test/v1/${index + 1}`))
+    const legacyManifest = manifest(legacyAssets)
+    const firstFetch = vi.fn(async (url: string) => {
+      const body = legacyBodies[Number(url.split('/').pop()) - 1]
+      return new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })
+    })
+    const legacyLayer = createMediaLayer({ cacheDir, manifest: legacyManifest, fetchImpl: firstFetch as unknown as typeof fetch, retryDelayMs: 1 })
+    expect((await legacyLayer.ensure()).readyCount).toBe(7)
+    expect(firstFetch).toHaveBeenCalledTimes(7)
+    await legacyLayer.close()
+
+    const newBodies = Array.from({ length: 8 }, (_, index) => Buffer.from(`new-release-clip-${index + 8}-content`))
+    const newAssets = newBodies.map((body, index) => {
+      const name = `dashboard-${String(index + 8).padStart(2, '0')}.mp4`
+      return asset(name, body, `https://example.test/v1.1/${name}`)
+    })
+    const allItems = [...legacyAssets, ...newAssets]
+    const upgradedManifest = normalizeMediaManifest({
+      schema: 'scidata-wallpaper-media/v1',
+      version: '1.1.0',
+      totalBytes: allItems.reduce((sum, item) => sum + item.bytes, 0),
+      items: allItems,
+    })!
+    const calls: string[] = []
+    const upgradeFetch = vi.fn(async (url: string) => {
+      calls.push(String(url))
+      const name = String(url).split('/').pop() ?? ''
+      const body = newBodies[Number(name.slice(10, 12)) - 8]
+      return new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })
+    })
+    const upgradedLayer = createMediaLayer({ cacheDir, manifest: upgradedManifest, fetchImpl: upgradeFetch as unknown as typeof fetch, retryDelayMs: 1 })
+    const status = await upgradedLayer.ensure()
+    expect(status.phase).toBe('ready')
+    expect(status.totalCount).toBe(15)
+    expect(status.readyCount).toBe(15)
+    expect(status.totalBytes).toBe(upgradedManifest.totalBytes)
+    expect(status.cacheHit).toBe(false)
+    expect(status.source).toBe('download')
+    expect(calls).toHaveLength(8)
+    expect(calls.every((url) => /\/dashboard-(0[8-9]|1[0-5])\.mp4$/.test(url))).toBe(true)
+    for (let index = 0; index < 7; index += 1) {
+      expect(await readFile(join(cacheDir, `dashboard-0${index + 1}.mp4`))).toEqual(legacyBodies[index])
+    }
+    for (let index = 0; index < 8; index += 1) {
+      expect(await readFile(join(cacheDir, `dashboard-${String(index + 8).padStart(2, '0')}.mp4`))).toEqual(newBodies[index])
+    }
+    const metadata = JSON.parse(await readFile(join(cacheDir, '.manifest.json'), 'utf8')) as { version: string; items: unknown[] }
+    expect(metadata.version).toBe('1.1.0')
+    expect(metadata.items).toHaveLength(15)
+    await upgradedLayer.close()
+
+    // Once upgraded, a fully cached 15-clip playlist loads offline with zero fetches.
+    const offlineFetch = vi.fn(async () => { throw new TypeError('fetch failed') })
+    const offlineLayer = createMediaLayer({ cacheDir, manifest: upgradedManifest, fetchImpl: offlineFetch as unknown as typeof fetch })
+    const offlineStatus = await offlineLayer.status()
+    expect(offlineStatus.phase).toBe('ready')
+    expect(offlineStatus.cacheHit).toBe(true)
+    expect(offlineStatus.readyCount).toBe(15)
+    expect(offlineFetch).not.toHaveBeenCalled()
+    await offlineLayer.close()
   })
 
   it('downloads with live progress, verifies SHA-256, then serves from local cache without network', async () => {
