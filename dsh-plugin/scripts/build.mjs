@@ -20,6 +20,14 @@ const pkg = JSON.parse(await readFile('package.json', 'utf8'))
 let dataPath = join('bench', `dashboard-data-${pkg.version}.json`)
 if (!existsSync(dataPath)) dataPath = join('bench', `dashboard-data-0.3.3.json`)
 const dashboardData = JSON.parse(await readFile(dataPath, 'utf8'))
+// 0.3.28: wallpaper clips are an out-of-package resource pack. The manifest
+// (URLs + byte sizes + SHA-256) is tiny and compiled into the host bundle so
+// runtime staging can always fall back to it when the source tree is absent.
+let mediaManifestPath = join('floating', 'media-manifest.json')
+if (!existsSync(mediaManifestPath)) mediaManifestPath = join('floating', 'media-manifest.empty.json')
+const mediaManifest = existsSync(mediaManifestPath)
+  ? JSON.parse(await readFile(mediaManifestPath, 'utf8'))
+  : null
 
 await rm('lib', { recursive: true, force: true })
 await build({
@@ -37,5 +45,6 @@ await build({
   define: {
     __SCIDATA_VERSION__: JSON.stringify(pkg.version),
     __SCIDATA_DASHBOARD_DATA__: JSON.stringify(dashboardData),
+    __SCIDATA_MEDIA_MANIFEST__: JSON.stringify(mediaManifest),
   },
 })

@@ -1,6 +1,6 @@
 {
   "name": "dsh-scidata-plugin",
-  "version": "0.3.27",
+  "version": "0.3.28",
   "description": "Read-only SciData-Pipeline DSH plugin: video-only embedded dashboard, floating audit window with confirm-gated cleaning rules, quality gates and live audit. Never edits data. Python 1.0.4.",
   "license": "MIT",
   "author": {
@@ -56,7 +56,9 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "floating",
+    "floating/media-manifest.json",
+    "floating/window",
+    "floating/sdk",
     "lib",
     "client.js",
     "cordis.patch.yml",
@@ -116,12 +118,12 @@
     "vitest": "5.1.2"
   },
   "scripts": {
-    "build": "node scripts/build.mjs && node scripts/build-floating.mjs",
+    "build": "node scripts/build-client.mjs && node scripts/build-media-manifest.mjs --check && node scripts/build.mjs && node scripts/build-floating.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.floating.json && tsc -p tsconfig.test.json",
     "test": "vitest run",
-    "check": "node --check client.js && tsc -p tsconfig.json && tsc -p tsconfig.floating.json && tsc -p tsconfig.test.json && node scripts/build.mjs && node scripts/build-floating.mjs && vitest run",
+    "check": "node scripts/build-client.mjs --check && node scripts/build-media-manifest.mjs --check && node --check client.js && tsc -p tsconfig.json && tsc -p tsconfig.floating.json && tsc -p tsconfig.test.json && node scripts/build.mjs && node scripts/build-floating.mjs && vitest run",
     "audit": "node scripts/audit.mjs --check",
-    "prepare": "node scripts/build.mjs && node scripts/build-floating.mjs",
+    "prepare": "node scripts/build-client.mjs && node scripts/build-media-manifest.mjs --check && node scripts/build.mjs && node scripts/build-floating.mjs",
     "prepublishOnly": "node --check client.js && tsc -p tsconfig.json && tsc -p tsconfig.floating.json && tsc -p tsconfig.test.json && vitest run"
   },
   "packageManager": "pnpm@11.28.5",

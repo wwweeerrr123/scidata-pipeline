@@ -1,0 +1,339 @@
+// Node environment: out-of-package wallpaper resource pack — cache/download/
+// verify/retry/offline behavior + detached loopback server integration.
+import { createHash } from 'node:crypto'
+import { createServer, type Server } from 'node:http'
+import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  createMediaLayer,
+  loadMediaManifestFile,
+  normalizeMediaManifest,
+  prepareMediaCache,
+  type MediaAsset,
+  type MediaManifest,
+} from '../src/floating/media/index.ts'
+import { createFloatingServer } from '../src/floating/server.ts'
+
+function sha256(data: Buffer | string): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+function asset(name: string, body: Buffer, url = `https://example.test/${name}`, fallbackUrls?: string[]): MediaAsset {
+  return { name, bytes: body.length, sha256: sha256(body), url, ...(fallbackUrls ? { fallbackUrls } : {}) }
+}
+
+function manifest(items: MediaAsset[]): MediaManifest {
+  return normalizeMediaManifest({
+    schema: 'scidata-wallpaper-media/v1',
+    version: '1.0.0',
+    totalBytes: items.reduce((sum, item) => sum + item.bytes, 0),
+    items,
+  })!
+}
+
+async function waitFor(check: () => Promise<boolean> | boolean, timeoutMs = 4000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await check()) return true
+    await new Promise((resolve) => setTimeout(resolve, 15))
+  }
+  return false
+}
+
+const tempDirs: string[] = []
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'scidata-media-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterAll(async () => {
+  for (const dir of tempDirs) await rm(dir, { recursive: true, force: true })
+})
+
+describe('wallpaper media layer (0.3.28)', () => {
+  it('validates the packaged media manifest and keeps all 7 clips byte-identical', async () => {
+    const parsed = await loadMediaManifestFile(join(process.cwd(), 'floating', 'media-manifest.json'))
+    expect(parsed?.schema).toBe('scidata-wallpaper-media/v1')
+    expect(parsed?.items).toHaveLength(7)
+    expect(parsed?.totalBytes).toBe(72215143)
+    for (const item of parsed?.items ?? []) {
+      const bytes = await readFile(join(process.cwd(), 'floating', 'media', item.name))
+      expect(bytes.length).toBe(item.bytes)
+      expect(sha256(bytes)).toBe(item.sha256)
+      expect(item.url).toContain('/releases/download/media-v1.0.0/' + item.name)
+      expect(item.fallbackUrls?.[0]).toContain('/media-v1.0.0/dsh-plugin/floating/media/' + item.name)
+    }
+    expect(normalizeMediaManifest({ schema: 'scidata-wallpaper-media/v1', version: 'x', items: [] })).toBeNull()
+    expect(normalizeMediaManifest({ schema: 'scidata-wallpaper-media/v1', version: 'x', items: [{ name: '../evil.mp4' }] })).toBeNull()
+  })
+
+  it('downloads with live progress, verifies SHA-256, then serves from local cache without network', async () => {
+    const cacheDir = await tempDir()
+    const one = Buffer.from('first-wallpaper-clip-content')
+    const two = Buffer.from('second-wallpaper-clip-content')
+    const m = manifest([asset('dashboard-01.mp4', one), asset('dashboard-02.mp4', two)])
+    let releaseSecondChunk: (() => void) | null = null
+    const fetchMock = vi.fn(async (url: string) => {
+      const body = url.endsWith('dashboard-02.mp4') ? two : one
+      if (url.endsWith('dashboard-02.mp4')) {
+        const chunkSize = Math.ceil(body.length / 2)
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(body.subarray(0, chunkSize))
+            releaseSecondChunk = () => {
+              controller.enqueue(body.subarray(chunkSize))
+              controller.close()
+            }
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'content-length': String(body.length) } })
+      }
+      return new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })
+    })
+    const layer = createMediaLayer({ cacheDir, manifest: m, fetchImpl: fetchMock as unknown as typeof fetch, retryDelayMs: 5 })
+    const pending = layer.ensure()
+    const sawProgress = await waitFor(async () => {
+      const st = await layer.status()
+      return st.phase === 'downloading' && st.percent > 0 && st.percent < 100 && st.readyCount === 1
+    })
+    expect(sawProgress).toBe(true)
+    const mid = await layer.status()
+    expect(mid.downloadedBytes).toBeGreaterThan(one.length)
+    expect(mid.downloadedBytes).toBeLessThan(one.length + two.length)
+    expect(typeof releaseSecondChunk).toBe('function')
+    releaseSecondChunk!()
+    const final = await pending
+    expect(final.phase).toBe('ready')
+    expect(final.ready).toBe(true)
+    expect(final.percent).toBe(100)
+    expect(final.readyCount).toBe(2)
+    expect(final.totalBytes).toBe(one.length + two.length)
+    expect(final.source).toBe('download')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(one)
+    expect(await readFile(join(cacheDir, 'dashboard-02.mp4'))).toEqual(two)
+    await layer.close()
+
+    const offlineFetch = vi.fn(async () => { throw new TypeError('fetch failed') })
+    const cached = createMediaLayer({ cacheDir, manifest: m, fetchImpl: offlineFetch as unknown as typeof fetch })
+    const status = await cached.status()
+    expect(status.phase).toBe('ready')
+    expect(status.cacheHit).toBe(true)
+    expect(status.source).toBe('cache')
+    expect(status.readyCount).toBe(2)
+    expect((await cached.list()).map((entry) => entry.name)).toEqual(['dashboard-01.mp4', 'dashboard-02.mp4'])
+    expect(await cached.resolve('dashboard-01.mp4')).not.toBeNull()
+    expect(await cached.resolve('../escape.mp4')).toBeNull()
+    expect(offlineFetch).not.toHaveBeenCalled()
+    expect((await cached.ensure()).phase).toBe('ready')
+    await cached.close()
+  })
+
+  it('rejects same-size corrupted cache, falls back to the mirror URL, and retries after offline', async () => {
+    const cacheDir = await tempDir()
+    const body = Buffer.from('good-clip-bytes-0123456789')
+    const m = manifest([asset('dashboard-01.mp4', body, 'https://primary.test/dashboard-01.mp4', ['https://mirror.test/dashboard-01.mp4'])])
+    // Seed a same-size corrupt file: init must hash it, reject it, and redownload.
+    await writeFile(join(cacheDir, 'dashboard-01.mp4'), Buffer.alloc(body.length, 0x78))
+    let offline = true
+    const fetchMock = vi.fn(async (url: string) => {
+      if (offline) throw new TypeError('fetch failed')
+      if (url.startsWith('https://primary.test/')) return new Response('missing', { status: 404 })
+      return new Response(body, { status: 200 })
+    })
+    const layer = createMediaLayer({ cacheDir, manifest: m, fetchImpl: fetchMock as unknown as typeof fetch, maxAttempts: 2, retryDelayMs: 5 })
+    const st = await layer.ensure()
+    expect(st.phase).toBe('offline')
+    expect(st.offline).toBe(true)
+    expect(st.errorCode).toBe('offline')
+    expect(st.retryable).toBe(true)
+    expect(st.ready).toBe(false)
+    expect(existsSync(join(cacheDir, 'dashboard-01.mp4'))).toBe(false)
+    // Retry succeeds through the fallback mirror and verifies the bytes.
+    offline = false
+    fetchMock.mockClear()
+    const retryStatus = await layer.retry()
+    expect(['checking', 'downloading']).toContain(retryStatus.phase)
+    const ready = await waitFor(async () => (await layer.status()).phase === 'ready')
+    expect(ready).toBe(true)
+    const after = await layer.status()
+    expect(after.ready).toBe(true)
+    expect(after.source).toBe('download')
+    expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('https://mirror.test/'))).toBe(true)
+    expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(body)
+    await layer.close()
+  })
+
+  it('reports integrity failure when the downloaded bytes do not match the manifest, then recovers on retry', async () => {
+    const cacheDir = await tempDir()
+    const body = Buffer.from('expected-exact-bytes')
+    const m = manifest([asset('dashboard-07.mp4', body)])
+    let serveWrong = true
+    const fetchMock = vi.fn(async () => new Response(serveWrong ? Buffer.alloc(body.length, 0x61) : body, { status: 200 }))
+    const layer = createMediaLayer({ cacheDir, manifest: m, fetchImpl: fetchMock as unknown as typeof fetch, maxAttempts: 2, retryDelayMs: 2 })
+    const failed = await layer.ensure()
+    expect(failed.phase).toBe('error')
+    expect(failed.errorCode).toBe('integrity-failed')
+    expect(failed.ready).toBe(false)
+    expect(existsSync(join(cacheDir, 'dashboard-07.mp4'))).toBe(false)
+    expect(existsSync(join(cacheDir, '.dashboard-07.mp4.partial'))).toBe(false)
+    serveWrong = false
+    await layer.retry()
+    expect(await waitFor(async () => (await layer.status()).phase === 'ready')).toBe(true)
+    expect(await readFile(join(cacheDir, 'dashboard-07.mp4'))).toEqual(body)
+    await layer.close()
+  })
+
+  it('prepareMediaCache keeps existing verified cache when the npm package no longer contains videos', async () => {
+    const cacheDir = await tempDir()
+    const pluginRoot = await tempDir()
+    const body = Buffer.from('cached-clip')
+    const m = manifest([asset('dashboard-01.mp4', body)])
+    await mkdir(join(pluginRoot, 'floating'), { recursive: true })
+    await writeFile(join(pluginRoot, 'floating', 'media-manifest.json'), JSON.stringify(m))
+    // No floating/media directory in the "package": existing cache must survive.
+    await writeFile(join(cacheDir, 'dashboard-01.mp4'), body)
+    const prepared = await prepareMediaCache({ cacheDir, pluginRoot, bundledManifest: m })
+    expect(prepared.count).toBe(1)
+    expect(prepared.imported).toBe(0)
+    expect(prepared.reused).toBe(1)
+    expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(body)
+    expect(JSON.parse(await readFile(join(cacheDir, '.manifest.json'), 'utf8')).schema).toBe('scidata-wallpaper-media/v1')
+  })
+})
+
+describe('floating server managed media cache (0.3.28)', () => {
+  let originServer: Server
+  let originUrl = ''
+  let body = Buffer.alloc(0)
+  const rangeRequests: string[] = []
+
+  beforeAll(async () => {
+    body = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz'.repeat(200))
+    originServer = createServer((req, res) => {
+      if (req.url === '/dashboard-01.mp4') {
+        const range = String(req.headers.range ?? '')
+        if (range) rangeRequests.push(range)
+        const match = /^bytes=(\d+)-$/.exec(range)
+        if (match) {
+          const start = Number(match[1])
+          if (start >= body.length) {
+            res.writeHead(416, { 'content-range': `bytes */${body.length}` })
+            res.end()
+            return
+          }
+          const part = body.subarray(start)
+          res.writeHead(206, { 'content-type': 'video/mp4', 'content-length': String(part.length), 'content-range': `bytes ${start}-${body.length - 1}/${body.length}` })
+          res.end(part)
+          return
+        }
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(body.length) })
+        res.end(body)
+        return
+      }
+      res.writeHead(404)
+      res.end('not found')
+    })
+    await new Promise<void>((resolve) => originServer.listen(0, '127.0.0.1', () => resolve()))
+    const address = originServer.address()
+    if (!address || typeof address === 'string') throw new Error('no origin port')
+    originUrl = `http://127.0.0.1:${address.port}`
+  })
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => originServer.close(() => resolve()))
+  })
+
+  it('auto-downloads on first /api/media, reports progress status, serves verified bytes, then hits cache', async () => {
+    const stateDir = await tempDir()
+    const cacheDir = join(stateDir, 'media')
+    const manifestPath = join(stateDir, 'staged-media-manifest.json')
+    const m = manifest([asset('dashboard-01.mp4', body, `${originUrl}/dashboard-01.mp4`)])
+    await writeFile(manifestPath, JSON.stringify(m))
+
+    const server = await createFloatingServer({ stateDir, embedded: undefined, assets: { js: '', css: '' }, version: '0.3.28', mediaDir: cacheDir, mediaManifest: manifestPath })
+    try {
+      const first = await (await fetch(`${server.url}api/media`)).json() as Record<string, any>
+      expect(first.ok).toBe(true)
+      expect(first.status.schema).toBe('scidata-wallpaper-status/v1')
+      expect(first.status.totalCount).toBe(1)
+      expect(first.status.totalBytes).toBe(body.length)
+      expect(['idle', 'checking', 'downloading', 'verifying', 'ready']).toContain(first.status.phase)
+      expect(first.media.every((item: { url: string }) => item.url !== '/media/dashboard-01.mp4' || first.status.ready)).toBe(true)
+      const ready = await waitFor(async () => {
+        const st = await (await fetch(`${server.url}api/media/status`)).json() as Record<string, any>
+        return st.phase === 'ready' && st.ready === true
+      }, 5000)
+      expect(ready).toBe(true)
+      const status = await (await fetch(`${server.url}api/media/status`)).json() as Record<string, any>
+      expect(status.readyCount).toBe(1)
+      expect(status.percent).toBe(100)
+      expect(status.source).toBe('download')
+      expect(status.downloadedBytes).toBe(body.length)
+      const playlist = await (await fetch(`${server.url}api/media`)).json() as Record<string, any>
+      expect(playlist.count).toBe(1)
+      expect(playlist.media[0].name).toBe('dashboard-01.mp4')
+      const video = await fetch(new URL(playlist.media[0].url, server.url))
+      expect(video.status).toBe(200)
+      expect(Buffer.from(await video.arrayBuffer())).toEqual(body)
+      const health = await (await fetch(`${server.url}api/health`)).json() as Record<string, any>
+      expect(health.mediaReady).toBe(true)
+      expect(health.mediaPhase).toBe('ready')
+      expect(health.mediaStatus.totalBytes).toBe(body.length)
+      // Unknown / path traversal names never resolve.
+      expect((await fetch(`${server.url}media/..%2Fsecret.mp4`)).status).toBe(404)
+    } finally {
+      await server.close()
+    }
+
+    // Second detached server with the same cache dir + unreachable manifest URL:
+    // verified cache plays immediately with zero network dependency.
+    const unreachable = manifest([asset('dashboard-01.mp4', body, 'http://127.0.0.1:9/dashboard-01.mp4')])
+    const path2 = join(stateDir, 'unreachable-manifest.json')
+    await writeFile(path2, JSON.stringify(unreachable))
+    const second = await createFloatingServer({ stateDir, embedded: undefined, assets: { js: '', css: '' }, version: '0.3.28', mediaDir: cacheDir, mediaManifest: path2 })
+    try {
+      const playlist = await (await fetch(`${second.url}api/media`)).json() as Record<string, any>
+      expect(playlist.status.phase).toBe('ready')
+      expect(playlist.status.cacheHit).toBe(true)
+      expect(playlist.count).toBe(1)
+      const cachedStatus = await (await fetch(`${second.url}api/media/status`)).json() as Record<string, any>
+      expect(cachedStatus.offline).toBe(false)
+      expect(cachedStatus.source).toBe('cache')
+    } finally {
+      await second.close()
+    }
+  })
+
+  it('offline manifest surfaces offline status + retry endpoint instead of failing the panel', async () => {
+    const stateDir = await tempDir()
+    const cacheDir = join(stateDir, 'media')
+    const manifestPath = join(stateDir, 'offline-manifest.json')
+    const m = manifest([asset('dashboard-02.mp4', Buffer.from('clip'), 'http://127.0.0.1:9/dashboard-02.mp4')])
+    await writeFile(manifestPath, JSON.stringify(m))
+    const server = await createFloatingServer({ stateDir, embedded: undefined, assets: { js: '', css: '' }, version: '0.3.28', mediaDir: cacheDir, mediaManifest: manifestPath })
+    try {
+      const first = await (await fetch(`${server.url}api/media`)).json() as Record<string, any>
+      expect(first.ok).toBe(true)
+      expect(first.count).toBe(0)
+      const offline = await waitFor(async () => {
+        const st = await (await fetch(`${server.url}api/media/status`)).json() as Record<string, any>
+        return st.phase === 'offline' && st.offline === true && st.retryable === true
+      }, 8000)
+      expect(offline).toBe(true)
+      const status = await (await fetch(`${server.url}api/media/status`)).json() as Record<string, any>
+      expect(status.errorCode).toBe('offline')
+      expect(typeof status.error).toBe('string')
+      expect(status.percent).toBe(0)
+      const retried = await (await fetch(`${server.url}api/media/retry`, { method: 'POST' })).json() as Record<string, any>
+      expect(retried.ok).toBe(true)
+      expect(['checking', 'downloading', 'offline']).toContain(retried.phase)
+    } finally {
+      await server.close()
+    }
+  })
+})

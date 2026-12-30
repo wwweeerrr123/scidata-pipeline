@@ -1,0 +1,48 @@
+{
+  "schema": "scidata-package-stats/v1",
+  "pluginVersion": "0.3.28",
+  "generatedAt": "2026-12-30T03:02:04Z",
+  "source": "local pre-release npm pack from branch feat/wallpaper-media-layer-0.3.28 (code + 324 tests + docs); registry verification follows publish",
+  "tarballBytes": 8340942,
+  "unpackedBytes": 10111279,
+  "files": 40,
+  "sha256": "FC9573240C01856F77FCB3D120C76D00DEF2E9955C2F71FCAF2633D29EFD242D",
+  "shasum": "0cad642a9a32454c9a508ebc414a895e9a09e87a",
+  "integrity": "sha512-fg0bh0LNZMeH4nMhym4YSuXXu6cMX7TEKKvT466sF1Nebn/DjkBacdzwY1zKApFg4a3wXAROfRHtF2iU6dQ4iA==",
+  "externalMedia": {
+    "releaseTag": "media-v1.0.0",
+    "repository": "wwweeerrr123/scidata-pipeline",
+    "assets": 7,
+    "totalBytes": 72215143,
+    "manifestBytes": 3203
+  },
+  "previous": {
+    "version": "0.3.27",
+    "tarballBytes": 80514905,
+    "unpackedBytes": 82243751,
+    "files": 46,
+    "serverBytes": 250395,
+    "appJsBytes": 173290,
+    "appCssBytes": 89301,
+    "indexBytes": 170896
+  },
+  "delta": {
+    "tarballBytes": -72173963,
+    "unpackedBytes": -72132472,
+    "tarballPercent": -89.64,
+    "unpackedPercent": -87.71,
+    "files": -6,
+    "serverDeltaBytes": 13745,
+    "appJsDeltaBytes": 902,
+    "appCssDeltaBytes": 0,
+    "indexDeltaBytes": 31693
+  },
+  "libFiles": {
+    "floating-server.js": 264140,
+    "floating-app.js": 174192,
+    "floating-app.css": 89301,
+    "index.js": 202589,
+    "client.js": 101665
+  },
+  "note": "npm tarball excludes dsh-plugin/floating/media/*.mp4; 7 clips (72,215,143 B) ship in GitHub Release media-v1.0.0 and are downloaded/cached on first open. Bench manifests are not part of npm files."
+}
