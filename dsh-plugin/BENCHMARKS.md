@@ -6,7 +6,7 @@
 
 ## 0. 0.3.29 真实验证（当前版本，2026-12-30）
 
-- **展示元数据精简（无功能/资源代码改动）**：`locale/zh.json` 简介为 3 句 95 字符（旧版 101 字符、夹带清洗规则/质量门禁等展开项）；`locale/en.json` 与 `package.json.description` 为 2 句 186 字符（旧版 188 字符的 3 句）；社区条目 `description.zh` 使用同一段 3 句核心介绍、`description.en` 与 npm 英文简介一致；README 顶部严格为 3 行简介 + 原有 6 张预览图，不再夹带冗长说明。6 张预览图、`screenshots.json`、7 段外置视频与 `floating/media-manifest.json` 均未改。
+- **展示元数据精简（无功能/资源代码改动）**：`locale/zh.json` 简介为 84 字符（旧版 101 字符、夹带清洗规则/质量门禁等展开项）；`locale/en.json` 与 `package.json.description` 为 178 字符（旧版 188 字符的 3 句）；社区条目 `description.zh` 使用同一段核心介绍、`description.en` 与 npm 英文简介一致；README 顶部严格为 3 行简介 + 原有 6 张预览图，不再夹带冗长说明。6 张预览图、`screenshots.json`、7 段外置视频与 `floating/media-manifest.json` 均未改。
 - **版本与兼容**：`package.json` / `src/version.ts` / 前端样式版本 / 悬浮窗 fallback 均为 **0.3.29**；Python 核心 1.0.4 未改；无新增依赖（仍仅 `yaml@2.9.1`）。
 - **验证与真实产物**：`npm run check` 通过（TS **324/324**、10 文件，`market.test.ts` 校验中英文简介与 README 3 行排版、核心口径、6 张原图顺序）；`npm run audit -- --check` **22/22**；`bench/dashboard-data-0.3.29.json` 继承 0.3.28 seed 仅更新 `pluginVersion`；发布后的真实 pack/registry 字节与哈希见 `bench/package-stats-0.3.29.json`，回执见 `publish/release-0.3.29-receipt.md`。
 

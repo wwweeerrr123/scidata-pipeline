@@ -32,10 +32,9 @@ describe('marketplace presentation (0.3.18)', () => {
     expect(description).toContain('Read-only SciData-Pipeline DSH plugin')
     expect(description).toContain('video-only embedded panel')
     expect(description).toContain('floating audit window')
-    expect(description).toContain('Current-chat data only')
+    expect(description).toContain('Only current-chat data')
     expect(description).toContain('newest-first list')
-    expect(description).toContain('confirm-delete derived results')
-    expect(description).toContain('read-only raw inputs')
+    expect(description).toContain('confirm-delete derived, read-only raw inputs')
     expect(en.meta.description).toBe(description)
 
     const zhText = zh.meta.description

@@ -19,7 +19,7 @@ SciData-Pipeline 的 DSH 只读审计插件，提供内嵌纯视频数据面板�
 ## 0.3.29：插件介绍精简为 2～3 行 + 预览图直排（当前版本，本地验证通过，待合并后发布 npm 0.3.29）
 
 - **版本顺延**：`package.json` / `src/version.ts` / 前端样式与悬浮窗 fallback / 运行时接口版本统一升至 **0.3.29**；`bench/dashboard-data-0.3.29.json` 继承 0.3.28 seed 仅更新 `pluginVersion`。
-- **插件介绍只保留 2～3 行核心文案**：中文简介统一为「SciData-Pipeline 的 DSH 只读审计插件，提供内嵌纯视频数据面板与悬浮审计窗。仅识别当前对话真实数据，支持单列表倒序展示及派生结果确认删除。原始输入只读保护，只审计不改数。」；英文简介等价精简为「Read-only SciData-Pipeline DSH plugin: video-only embedded panel + floating audit window. Current-chat data only; newest-first list, confirm-delete derived results, read-only raw inputs.」`README.md` 顶部仅保留 3 行精简介绍，下方直接接原有 6 张预览图，不再放冗长说明；`package.json.description`、`locale/zh.json`、`locale/en.json` 与社区条目 `description.zh/en` 同步更新。
+- **插件介绍只保留 2～3 行核心文案**：中文简介统一为「SciData-Pipeline 的 DSH 只读审计插件：内嵌纯视频数据面板+悬浮审计窗，仅识别当前对话真实数据，单列表倒序展示，派生结果确认删除、原始输入只读保护。」（84 字符，卡片 3 行内）；英文简介等价精简为「Read-only SciData-Pipeline DSH plugin: video-only embedded panel + floating audit window. Only current-chat data; newest-first list, confirm-delete derived, read-only raw inputs.」（178 字符）。`README.md` 顶部仅保留 3 行精简介绍，下方直接接原有 6 张预览图，不再放冗长说明；`package.json.description`、`locale/zh.json`、`locale/en.json` 与社区条目 `description.zh/en` 同步更新。
 - **保持不变**：只读审计、确认后才清洗、原始输入只读保护、36 行 `raw.csv` 自动绑定、派生单删/批量删与确认弹窗、内嵌纯视频/悬浮窗规则面板+审计详情、图表卡片无缩放控件与底部拖线、双面板同步、Python 核心 1.0.4 均未改动；原有 6 张预览图片、`screenshots.json` 与 7 段外置视频未改。
 - **验证**：`npm run check` 通过（TS **324/324**、10 文件；`market.test.ts` 断言中英文简介、README 3 行排版与核心口径）；`npm run audit -- --check` **22/22**；真实打包与社区条目同步记录见 `publish/release-0.3.29-receipt.md` 与 `bench/package-stats-0.3.29.json`。
 
