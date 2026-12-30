@@ -21,24 +21,36 @@ describe('marketplace presentation (0.3.18)', () => {
     const en = await readJson('locale/en.json') as { meta: { description: string } }
     const zh = await readJson('locale/zh.json') as { meta: { description: string } }
 
-    expect(pkg.version).toBe('0.3.28')
+    expect(pkg.version).toBe('0.3.29')
     expect(PLUGIN_VERSION).toBe(pkg.version)
     const description = String(pkg.description)
     expect(description).not.toContain('\n')
     expect(description.length).toBeGreaterThanOrEqual(120)
-    expect(description.length).toBeLessThanOrEqual(320)
+    expect(description.length).toBeLessThanOrEqual(260)
     expect(sentences(description).length).toBeLessThanOrEqual(3)
     expect(description).not.toMatch(/0\.3\.\d+|dashboard-loop|api\/media|onEnded|loop=false/i)
+    expect(description).toContain('Read-only SciData-Pipeline DSH plugin')
+    expect(description).toContain('video-only embedded panel')
+    expect(description).toContain('floating audit window')
+    expect(description).toContain('Current-chat data only')
+    expect(description).toContain('newest-first list')
+    expect(description).toContain('confirm-delete derived results')
+    expect(description).toContain('read-only raw inputs')
     expect(en.meta.description).toBe(description)
 
     const zhText = zh.meta.description
     expect(zhText).not.toContain('\n')
     expect(zhText.length).toBeGreaterThanOrEqual(60)
-    expect(zhText.length).toBeLessThanOrEqual(140)
+    expect(zhText.length).toBeLessThanOrEqual(120)
     expect(sentences(zhText).length).toBeLessThanOrEqual(3)
     expect(zhText).not.toMatch(/0\.3\.\d+|dashboard-loop|\/api\/media|onEnded/i)
-    expect(zhText).toContain('只读')
-    expect(zhText).toContain('1.0.4')
+    expect(zhText).toContain('只读审计插件')
+    expect(zhText).toContain('内嵌纯视频数据面板')
+    expect(zhText).toContain('悬浮审计窗')
+    expect(zhText).toContain('仅识别当前对话真实数据')
+    expect(zhText).toContain('单列表倒序展示')
+    expect(zhText).toContain('派生结果确认删除')
+    expect(zhText).toContain('原始输入只读保护')
   })
 
   it('declares a marketplace-valid curated screenshot set (1-6, existing PNG files, no duplicates)', async () => {
@@ -64,15 +76,23 @@ describe('marketplace presentation (0.3.18)', () => {
     ])
   })
 
-  it('puts the short intro first and the same six screenshots directly under it in README', async () => {
+  it('puts only the 2-3 line short intro first and the same six screenshots directly under it in README', async () => {
     const readme = (await readFile(join(PLUGIN_DIR, 'README.md'), 'utf8')).replace(/\r\n/gu, '\n')
-    const introMatch = /^# dsh-scidata-plugin\n\n([^\n]+)\n/u.exec(readme)
+    const introMatch = /^# dsh-scidata-plugin\n\n((?:[^\n]+\n){2,3})\n!\[/u.exec(readme)
     expect(introMatch).not.toBeNull()
-    const intro = introMatch?.[1] ?? ''
+    const introLines = (introMatch?.[1] ?? '').trimEnd().split('\n')
+    expect(introLines.length).toBeGreaterThanOrEqual(2)
+    expect(introLines.length).toBeLessThanOrEqual(3)
+    const intro = introLines.join('')
     expect(intro.length).toBeGreaterThanOrEqual(60)
-    expect(intro.length).toBeLessThanOrEqual(140)
-    expect(sentences(intro).length).toBeLessThanOrEqual(3)
+    expect(intro.length).toBeLessThanOrEqual(160)
     expect(intro).not.toMatch(/0\.3\.\d+/)
+    expect(intro).toContain('内嵌纯视频数据面板')
+    expect(intro).toContain('悬浮审计窗')
+    expect(intro).toContain('仅识别当前对话真实数据')
+    expect(intro).toContain('单列表倒序展示')
+    expect(intro).toContain('派生结果确认删除')
+    expect(intro).toContain('原始输入只读保护')
 
     const firstSection = readme.indexOf('\n## ')
     const firstImage = readme.indexOf('\n![')

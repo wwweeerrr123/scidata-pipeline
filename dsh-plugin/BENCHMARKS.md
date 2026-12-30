@@ -1,10 +1,16 @@
 # BENCHMARKS — dsh-scidata-plugin
 
-本文件记录 `dsh-scidata-plugin` 的真实评测，所有数字由仓库内脚本在本机执行生成，不对结果取整放大或手填。原始 JSON 与复现命令一并列出。当前版本 **0.3.28**，历史基线包括 `0.2.7` / `0.2.8` / `0.3.0` / `0.3.1` / `0.3.2` / `0.3.3` / `0.3.4` / `0.3.5` / `0.3.6` / `0.3.7` / `0.3.8` / `0.3.9` / `0.3.10` / `0.3.11` / `0.3.12` / `0.3.13` / `0.3.14` / `0.3.15` / `0.3.16` / `0.3.18` / `0.3.19` / `0.3.20` / `0.3.21` / `0.3.22` / `0.3.23` / `0.3.24` / `0.3.26` / `0.3.27`（原始数据保留在 `bench/`）。
+本文件记录 `dsh-scidata-plugin` 的真实评测，所有数字由仓库内脚本在本机执行生成，不对结果取整放大或手填。原始 JSON 与复现命令一并列出。当前版本 **0.3.29**，历史基线包括 `0.2.7` / `0.2.8` / `0.3.0` / `0.3.1` / `0.3.2` / `0.3.3` / `0.3.4` / `0.3.5` / `0.3.6` / `0.3.7` / `0.3.8` / `0.3.9` / `0.3.10` / `0.3.11` / `0.3.12` / `0.3.13` / `0.3.14` / `0.3.15` / `0.3.16` / `0.3.18` / `0.3.19` / `0.3.20` / `0.3.21` / `0.3.22` / `0.3.23` / `0.3.24` / `0.3.26` / `0.3.27` / `0.3.28`（原始数据保留在 `bench/`）。
 
 本机环境：Windows 11、Node.js `v22.23.2`、pnpm `11.28.5`、Python `3.12.14`、pandas `2.3.3`、numpy `2.3.5`、PyYAML `6.0.5`、DSH CLI `0.4.0-rc.1`（0.3.24–0.3.27 隔离实测）/ `0.3.0-rc.5`（0.3.3–0.3.23 UAT 基线）/ `0.3.0-rc.4`（≤0.3.2 历史基线）。
 
-## 0. 0.3.28 真实验证（当前版本，2026-12-30）
+## 0. 0.3.29 真实验证（当前版本，2026-12-30）
+
+- **展示元数据精简（无功能/资源代码改动）**：`locale/zh.json` 简介为 3 句 95 字符（旧版 101 字符、夹带清洗规则/质量门禁等展开项）；`locale/en.json` 与 `package.json.description` 为 2 句 186 字符（旧版 188 字符的 3 句）；社区条目 `description.zh` 使用同一段 3 句核心介绍、`description.en` 与 npm 英文简介一致；README 顶部严格为 3 行简介 + 原有 6 张预览图，不再夹带冗长说明。6 张预览图、`screenshots.json`、7 段外置视频与 `floating/media-manifest.json` 均未改。
+- **版本与兼容**：`package.json` / `src/version.ts` / 前端样式版本 / 悬浮窗 fallback 均为 **0.3.29**；Python 核心 1.0.4 未改；无新增依赖（仍仅 `yaml@2.9.1`）。
+- **验证与真实产物**：`npm run check` 通过（TS **324/324**、10 文件，`market.test.ts` 校验中英文简介与 README 3 行排版、核心口径、6 张原图顺序）；`npm run audit -- --check` **22/22**；`bench/dashboard-data-0.3.29.json` 继承 0.3.28 seed 仅更新 `pluginVersion`；发布后的真实 pack/registry 字节与哈希见 `bench/package-stats-0.3.29.json`，回执见 `publish/release-0.3.29-receipt.md`。
+
+## 0. 0.3.28 真实验证（历史版本，2026-12-30）
 
 - **视频外置按需缓存（观感不变）**：7 段 `dashboard-01..07.mp4`（72,215,143 B，逐段 SHA-256 与源文件一致）外置为独立资源包 GitHub Release `media-v1.0.0`（7 个 mp4 + manifest，另配同 tag raw 回退）；npm 主包排除 `floating/media`，实测 pack **80,514,905 → 约 8,341,000 B（-89.6%）**、unpacked **82,243,751 → 约 10,111,000 B（-87.7%）**、文件 **46 → 40**（精确字节与哈希见 `bench/package-stats-0.3.28.json`）。后端 `src/floating/media/` 与前端 `src/wallpaper/` 解耦，`host.ts` 仅 staging 3,203 B `media-manifest.json`，`prepareMediaCache` 不清理 `<stateDir>/media` 已有缓存。
 - **真实隔离 DSH 0.4.0-rc.1 冷缓存 UAT（`tmp/dsh-home-0328`，从 npm tarball 安装，Python 核心 1.0.4 未改）**：首次打开真实会话「数据面板」触发下载并显示进度卡片（`embedded-0328-cold-downloading.png` 25%、`embedded-0328-cold-progress.png`），真实从 `github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.0.0/dashboard-0N.mp4` 下载 72,215,143 B → `phase=ready 7/7`，7 个缓存文件 SHA-256 与源文件全部一致；再次打开缓存命中 `readyAtMs=5ms`、`phase=ready`、`videoState=playing`、`videoCount=7`、`shell=page 1153×652`、`video 1153×649`、`object-fit: contain`、`cleanerCount=0`、0 按钮、0 异常/控制台错误/失败请求，`ended` 随机瞬切 `dashboard-01.mp4 → dashboard-07.mp4`（`transition=0s`）；截图 `embedded-0328-cold-ready.png`、`embedded-0328-after-ended-switch.png`。原始 JSON 见 `tmp/uat-0328/shots/embedded-cold-0328.json`。

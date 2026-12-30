@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.29 — 2026-12-30
+
+- **插件介绍精简为 2～3 行**：`package.json.description`、`locale/zh.json`、`locale/en.json` 与社区条目 `description.zh/en` 统一改为核心定位短文案，中文保留「内嵌纯视频数据面板与悬浮审计窗、仅识别当前对话真实数据、单列表倒序展示、派生结果确认删除、原始输入只读保护」，英文等价精简；不再在简介中堆叠历史细节。
+- **README 排版精简**：`dsh-plugin/README.md` 顶部只放 3 行精简介绍，下面直接接原有 6 张预览图片（`screenshots.json` / `assets/screenshot-*.png` 未改），删除旧版冗长介绍段落；完整版本历史保留在下方章节。
+- **版本顺延**：`package.json` / `src/version.ts` / 前端样式版本 / 悬浮窗 fallback 统一升至 **0.3.29**；`bench/dashboard-data-0.3.29.json` 继承 0.3.28 seed 仅更新 `pluginVersion`。
+- **保持不变**：只读审计、确认后才清洗、原始文件只读、36 行 `raw.csv` 自动绑定、派生结果单删/批量删与删除确认、内嵌纯视频、悬浮窗规则面板 + 审计卡片/详情、图表卡片无缩放控件与底部拖线、双面板同步、Python 核心 1.0.4 均未回退。
+- **验证**：`npm run check` 通过（TS **324/324**、10 文件）；`npm run audit -- --check` **22/22**；发布后 registry 核验与回执见 `bench/package-stats-0.3.29.json`、`publish/release-0.3.29-receipt.md`。
+
 ## 0.3.28 — 2026-12-30
 
 - **视频外置与按需加载缓存（观感不变）**：7 段 `dashboard-01..07.mp4`（72,215,143 B）原样外置到独立 GitHub Release 资源包 `media-v1.0.0`（7 个 mp4 + `floating/media-manifest.json`，同 tag raw 回退），npm `files` 移除 `floating/media`，主包 tarball 约 **80.52 MB → 约 8.34 MB（-89.6%，46 → 40 文件）**。新增完全独立的后端媒体层 `src/floating/media/{contract,cache,index}.ts`：`createMediaLayer`/ManagedMediaLayer、顺序下载、HTTP Range `.partial` 续传、主/回退 URL 重试（默认 3 次；初始响应 30s / 空闲 60s）、逐文件与总进度、SHA-256 校验后原子落盘；缓存命中仍重算哈希。`host.ts` 只复制小 manifest 到 runtime 且从不清理 `<stateDir>/media` 缓存；`server.ts` 新增 `GET /api/media`（首次打开触发）、`GET /api/media/status`、`POST /api/media/retry`、`/media/<name>` 与 `/api/health.media*`，关闭时 `mediaLayer.close()`。前端壁纸层 `media-client.js` + `video-layer.js` 冷缓存显示下载/校验进度卡片，离线/失败显示「网络不可用 · 视频尚未缓存」+「重试下载」，ready 后切回原纯视频 DOM（`data-media-phase=ready`，0 按钮，原 7 段随机瞬时切换/满幅/羽化/`transition:0s` 完全一致）。
