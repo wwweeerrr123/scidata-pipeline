@@ -1625,7 +1625,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.27')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.28')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -2782,6 +2782,65 @@ function renderConversationList(conversation: ConversationScopeInfo): string {
   </div>`
 }
 
+// 0.3.28: scroll-position guard for live updates. SSE hello/cleaning events,
+// polling and forced state re-renders rebuild `[data-region="cleaner"]` (and
+// therefore its `.cl-body` scroll container). Capture every user scroll
+// position before replacing DOM and restore it synchronously afterwards, so
+// only an explicit data-source switch or the user scrolling back to the top
+// can move the left panel. No cleaning/audit logic changes here.
+interface ScrollMemoryEntry {
+  key: string
+  top: number
+  left: number
+}
+
+const SCROLL_MEMORY_TARGETS: ReadonlyArray<{ key: string; selector: string }> = [
+  { key: 'content', selector: '[data-role="scroll"]' },
+  { key: 'cleaner-body', selector: '.cl-body' },
+  { key: 'inspector-detail', selector: '.insp-detail' },
+  { key: 'inspector-list', selector: '.insp-list' },
+  { key: 'modal-card', selector: '.modal-card' },
+]
+
+function captureScrollMemory(): ScrollMemoryEntry[] {
+  if (!root) return []
+  const out: ScrollMemoryEntry[] = []
+  for (const target of SCROLL_MEMORY_TARGETS) {
+    const el = root.querySelector<HTMLElement>(target.selector)
+    if (!el) continue
+    const top = Number(el.scrollTop) || 0
+    const left = Number(el.scrollLeft) || 0
+    if (top !== 0 || left !== 0) out.push({ key: target.key, top, left })
+  }
+  return out
+}
+
+function restoreScrollMemory(entries: readonly ScrollMemoryEntry[]): void {
+  if (!root || entries.length === 0) return
+  for (const entry of entries) {
+    const target = SCROLL_MEMORY_TARGETS.find((item) => item.key === entry.key)
+    if (!target) continue
+    const el = root.querySelector<HTMLElement>(target.selector)
+    if (!el) continue
+    if (el.scrollTop !== entry.top) el.scrollTop = entry.top
+    if (el.scrollLeft !== entry.left) el.scrollLeft = entry.left
+  }
+}
+
+function replaceHtmlPreservingScroll(host: HTMLElement, html: string, options: { reset?: boolean } = {}): void {
+  const memory = options.reset ? [] : captureScrollMemory()
+  host.innerHTML = html
+  if (!options.reset) restoreScrollMemory(memory)
+}
+
+/** Called only after an explicit user data-source switch succeeds. */
+function scrollCleanerToTop(): void {
+  const body = root?.querySelector<HTMLElement>('[data-region="cleaner"] .cl-body')
+  if (body) body.scrollTop = 0
+  const content = root?.querySelector<HTMLElement>('[data-role="scroll"]')
+  if (content) content.scrollTop = 0
+}
+
 function rerenderConversationRowsOnly(): void {
   if (!cleaningState) return
   const conversation = cleanerConversation(cleaningState)
@@ -2796,10 +2855,10 @@ function renderCleaner(): void {
   const st = cleaningState
   if (!st) {
     const msg = cleaningError || '正在读取同源清洗规则…'
-    host.innerHTML = `<div class="cl-head"><div class="cl-title"><span class="cl-ico">✦</span><div><b>数据清洗规则面板</b><span class="cl-sub">只读审计 · 确认后才清洗</span></div></div></div>
+    replaceHtmlPreservingScroll(host, `<div class="cl-head"><div class="cl-title"><span class="cl-ico">✦</span><div><b>数据清洗规则面板</b><span class="cl-sub">只读审计 · 确认后才清洗</span></div></div></div>
       <div class="cl-loading${cleaningError ? ' is-error' : ''}" data-role="cleaner-loading">${cleaningError
         ? `<b>清洗规则服务暂不可用</b><span>${esc(cleaningError)}</span><button type="button" class="cl-mini" data-act="cleaner-retry">重新读取</button>`
-        : `<span class="cl-spinner" aria-hidden="true"></span><span>${esc(msg)}</span>`}</div>`
+        : `<span class="cl-spinner" aria-hidden="true"></span><span>${esc(msg)}</span>`}</div>`)
     cleaningLastRenderKey = `empty:${msg}`
     return
   }
@@ -2850,7 +2909,9 @@ function renderCleaner(): void {
   const fillOptions = FILL_STRATEGIES.map((strategy) => optionHtml(strategy, FILL_LABELS[strategy] ?? strategy, draft.fillStrategy === strategy)).join('')
   const outlierOptions = OUTLIER_METHODS.map((method) => optionHtml(method, OUTLIER_LABELS[method] ?? method, draft.outlierMethod === method)).join('')
   const paramHidden = (method: string): string => (draft.outlierMethod === method ? '' : ' hidden')
-  host.innerHTML = `
+  // 0.3.28: never reset the user's scroll position on SSE/polling/state
+  // re-renders; the helper only restores what was captured before the DOM swap.
+  replaceHtmlPreservingScroll(host, `
     <div class="cl-head">
       <div class="cl-title">
         <span class="cl-ico">✦</span>
@@ -2992,7 +3053,7 @@ function renderCleaner(): void {
         ${cleaningBusy || st.running ? `<button type="button" class="cl-btn danger" data-act="cleaning-cancel" ${st.cancelling || busyPhase === 'cancelling' ? 'disabled' : ''} title="取消正在执行的清洗，不会生成派生结果">${st.cancelling || busyPhase === 'cancelling' ? '正在取消…' : '取消清洗'}</button>` : ''}
       </div>
       <div class="cl-note">不点「确认」不会自动清洗；原始文件与配置只读不改；结果写入独立派生目录并留痕可追溯。Python 核心 1.0.4。</div>
-    </div>`
+    </div>`)
   cleaningLastRenderKey = cleaningRenderKey(st)
 }
 
@@ -3609,6 +3670,9 @@ async function bindCleaningSource(kind: 'latest' | 'history' | 'path' | 'default
     if (kind === 'path') cleaningSourcePath = ''
     const state = result.data as unknown as CleaningStatePayload
     applyCleaningState(state, { force: true })
+    // 0.3.28: explicit data-source switch is the only non-manual action that
+    // resets the left scroll area back to the top.
+    scrollCleanerToTop()
     // 0.3.22: switching range/file only refreshes read-only audit + charts;
     // never runs cleaning (confirm remains the only trigger).
     await fetchSnapshot()

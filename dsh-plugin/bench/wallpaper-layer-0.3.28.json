@@ -1,0 +1,900 @@
+{
+  "schema": "scidata-wallpaper-layer-uat/v1",
+  "pluginVersion": "0.3.28",
+  "generatedAt": "2026-12-30T03:03:35Z",
+  "note": "Raw evidence recorded from real isolated DSH 0.4.0-rc.1 UAT (tmp/dsh-home-0328), real Chrome resource-layer offline harness, and real floating loopback page; video bytes are unchanged and staged in GitHub Release media-v1.0.0 (excluded from npm tarball).",
+  "mediaManifest": {
+    "schema": "scidata-wallpaper-media/v1",
+    "version": "1.0.0",
+    "releaseTag": "media-v1.0.0",
+    "repository": "wwweeerrr123/scidata-pipeline",
+    "totalBytes": 72215143,
+    "clips": [
+      {
+        "name": "dashboard-01.mp4",
+        "bytes": 4421495,
+        "sha256": "02215a460173ed4831b8dd560acec91bf053245b5e88d5a5827f1f5a746616ff",
+        "manifestSha256": "02215a460173ed4831b8dd560acec91bf053245b5e88d5a5827f1f5a746616ff",
+        "match": true
+      },
+      {
+        "name": "dashboard-02.mp4",
+        "bytes": 28057621,
+        "sha256": "1b1f91a582079686d4577ab0652d438dbc0cd9b2ab459ee2689738267b33b203",
+        "manifestSha256": "1b1f91a582079686d4577ab0652d438dbc0cd9b2ab459ee2689738267b33b203",
+        "match": true
+      },
+      {
+        "name": "dashboard-03.mp4",
+        "bytes": 5358867,
+        "sha256": "99885d16861f219d98ca5d630f03a8dd434f5ef8c13abdcfbbdfb7456695a9ea",
+        "manifestSha256": "99885d16861f219d98ca5d630f03a8dd434f5ef8c13abdcfbbdfb7456695a9ea",
+        "match": true
+      },
+      {
+        "name": "dashboard-04.mp4",
+        "bytes": 3637358,
+        "sha256": "345045027e7f0ae748ea509f8f51e14d1b5fdea3b293c950677abcdd768c8f3b",
+        "manifestSha256": "345045027e7f0ae748ea509f8f51e14d1b5fdea3b293c950677abcdd768c8f3b",
+        "match": true
+      },
+      {
+        "name": "dashboard-05.mp4",
+        "bytes": 9775622,
+        "sha256": "cd979e52ddadd61ff7d42ed70773b1058c22f8ecbcba5948888b720a3f98ed09",
+        "manifestSha256": "cd979e52ddadd61ff7d42ed70773b1058c22f8ecbcba5948888b720a3f98ed09",
+        "match": true
+      },
+      {
+        "name": "dashboard-06.mp4",
+        "bytes": 7952567,
+        "sha256": "56afe0f66e7b7dbbe8b3a4f9e3aa4a8155de6f306151724dc44e2f6343df70d0",
+        "manifestSha256": "56afe0f66e7b7dbbe8b3a4f9e3aa4a8155de6f306151724dc44e2f6343df70d0",
+        "match": true
+      },
+      {
+        "name": "dashboard-07.mp4",
+        "bytes": 13011613,
+        "sha256": "ffd1564f777424d750fa1919a74966d86e26f94662c536674ffd000b823fb764",
+        "manifestSha256": "ffd1564f777424d750fa1919a74966d86e26f94662c536674ffd000b823fb764",
+        "match": true
+      }
+    ]
+  },
+  "embedded": {
+    "cacheHit": {
+      "startedAt": "2026-12-30T03:00:18.360Z",
+      "readyAtMs": 5,
+      "final": {
+        "phase": "ready",
+        "progress": "100",
+        "videoState": "playing",
+        "videoSrc": "ready",
+        "videoCount": "7",
+        "videoStatus": "视频已就绪",
+        "currentSrc": "http://127.0.0.1:64371/media/dashboard-01.mp4",
+        "objectFit": "contain",
+        "transition": "0s",
+        "shell": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "video": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        },
+        "cleanerCount": 0,
+        "buttons": [],
+        "provision": null,
+        "shellChildren": [
+          "dsh-sd-dashboard-main"
+        ],
+        "stored": null
+      },
+      "afterEnded": {
+        "before": "http://127.0.0.1:64371/media/dashboard-01.mp4",
+        "after": "http://127.0.0.1:64371/media/dashboard-07.mp4",
+        "changed": true,
+        "transition": "0s",
+        "videoState": "playing",
+        "videoCount": "7",
+        "phase": "ready",
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "video": {
+          "x": 280,
+          "y": 78,
+          "w": 1153,
+          "h": 649
+        }
+      },
+      "exceptions": [],
+      "consoleErrors": [],
+      "failedRequests": []
+    },
+    "coldDownload": {
+      "startedAt": "2026-12-30T02:48:02.593Z",
+      "firstProvisionAtMs": 7,
+      "firstProvision": {
+        "phase": "downloading",
+        "progress": "24",
+        "videoState": "loading",
+        "videoSrc": "none",
+        "videoCount": "0",
+        "videoStatus": "正在缓存视频 24%",
+        "currentSrc": "",
+        "objectFit": "",
+        "transition": "",
+        "shell": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 694
+        },
+        "video": null,
+        "cleanerCount": 0,
+        "buttons": [],
+        "provision": {
+          "phase": "downloading",
+          "text": "正在缓存壁纸视频 24%\ndashboard-02.mp4 · 16.7 MB / 68.9 MB · 1/7 个视频\n24% · 1/7"
+        },
+        "shellChildren": [
+          "dsh-sd-dashboard-main"
+        ],
+        "stored": null
+      },
+      "progressAtShot": {
+        "phase": "downloading",
+        "progress": "24",
+        "videoState": "loading",
+        "videoSrc": "none",
+        "videoCount": "0",
+        "videoStatus": "正在缓存视频 24%",
+        "currentSrc": "",
+        "objectFit": "",
+        "transition": "",
+        "shell": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 652
+        },
+        "page": {
+          "x": 280,
+          "y": 76,
+          "w": 1153,
+          "h": 694
+        },
+        "video": null,
+        "cleanerCount": 0,
+        "buttons": [],
+        "provision": {
+          "phase": "downloading",
+          "text": "正在缓存壁纸视频 24%\ndashboard-02.mp4 · 16.7 MB / 68.9 MB · 1/7 个视频\n24% · 1/7"
+        },
+        "shellChildren": [
+          "dsh-sd-dashboard-main"
+        ],
+        "stored": null
+      },
+      "finalPhase": "downloading",
+      "states": [
+        {
+          "key": "downloading:24:loading",
+          "phase": "downloading",
+          "progress": "24",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:26:loading",
+          "phase": "downloading",
+          "progress": "26",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:27:loading",
+          "phase": "downloading",
+          "progress": "27",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:28:loading",
+          "phase": "downloading",
+          "progress": "28",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:29:loading",
+          "phase": "downloading",
+          "progress": "29",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:30:loading",
+          "phase": "downloading",
+          "progress": "30",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:31:loading",
+          "phase": "downloading",
+          "progress": "31",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:32:loading",
+          "phase": "downloading",
+          "progress": "32",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:33:loading",
+          "phase": "downloading",
+          "progress": "33",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:34:loading",
+          "phase": "downloading",
+          "progress": "34",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:35:loading",
+          "phase": "downloading",
+          "progress": "35",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:36:loading",
+          "phase": "downloading",
+          "progress": "36",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:37:loading",
+          "phase": "downloading",
+          "progress": "37",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:38:loading",
+          "phase": "downloading",
+          "progress": "38",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:39:loading",
+          "phase": "downloading",
+          "progress": "39",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:40:loading",
+          "phase": "downloading",
+          "progress": "40",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:41:loading",
+          "phase": "downloading",
+          "progress": "41",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:42:loading",
+          "phase": "downloading",
+          "progress": "42",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:43:loading",
+          "phase": "downloading",
+          "progress": "43",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:44:loading",
+          "phase": "downloading",
+          "progress": "44",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:45:loading",
+          "phase": "downloading",
+          "progress": "45",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:46:loading",
+          "phase": "downloading",
+          "progress": "46",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:47:loading",
+          "phase": "downloading",
+          "progress": "47",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:48:loading",
+          "phase": "downloading",
+          "progress": "48",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:49:loading",
+          "phase": "downloading",
+          "progress": "49",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:50:loading",
+          "phase": "downloading",
+          "progress": "50",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:51:loading",
+          "phase": "downloading",
+          "progress": "51",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:52:loading",
+          "phase": "downloading",
+          "progress": "52",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:53:loading",
+          "phase": "downloading",
+          "progress": "53",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:54:loading",
+          "phase": "downloading",
+          "progress": "54",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:55:loading",
+          "phase": "downloading",
+          "progress": "55",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:56:loading",
+          "phase": "downloading",
+          "progress": "56",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:57:loading",
+          "phase": "downloading",
+          "progress": "57",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:58:loading",
+          "phase": "downloading",
+          "progress": "58",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:59:loading",
+          "phase": "downloading",
+          "progress": "59",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:60:loading",
+          "phase": "downloading",
+          "progress": "60",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:61:loading",
+          "phase": "downloading",
+          "progress": "61",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:62:loading",
+          "phase": "downloading",
+          "progress": "62",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:63:loading",
+          "phase": "downloading",
+          "progress": "63",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:64:loading",
+          "phase": "downloading",
+          "progress": "64",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:65:loading",
+          "phase": "downloading",
+          "progress": "65",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:66:loading",
+          "phase": "downloading",
+          "progress": "66",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:67:loading",
+          "phase": "downloading",
+          "progress": "67",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:68:loading",
+          "phase": "downloading",
+          "progress": "68",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:69:loading",
+          "phase": "downloading",
+          "progress": "69",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:70:loading",
+          "phase": "downloading",
+          "progress": "70",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:71:loading",
+          "phase": "downloading",
+          "progress": "71",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:72:loading",
+          "phase": "downloading",
+          "progress": "72",
+          "videoState": "loading",
+          "provision": ""
+        },
+        {
+          "key": "downloading:73:loading",
+          "phase": "downloading",
+          "progress": "73",
+          "videoState": "loading",
+          "provision": ""
+        }
+      ],
+      "exceptions": 0,
+      "consoleErrors": 0,
+      "failedRequests": 1
+    }
+  },
+  "offlineRetry": {
+    "startedAt": "2026-12-30T02:57:05.401Z",
+    "offlineOk": true,
+    "offline": {
+      "phase": "offline",
+      "progress": "0",
+      "videoState": "loading",
+      "videoSrc": "none",
+      "count": "0",
+      "status": "网络不可用 · 可重试",
+      "provisionText": "网络不可用 · 视频尚未缓存\n无法连接资源服务器（离线测试）\n重试下载",
+      "retryText": "重试下载",
+      "provisionButtons": 1,
+      "allButtons": 1,
+      "video": null,
+      "page": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 900
+      }
+    },
+    "retryClicked": true,
+    "downloading": {
+      "phase": "downloading",
+      "progress": "33",
+      "videoState": "loading",
+      "videoSrc": "none",
+      "count": "0",
+      "status": "正在缓存视频 33%",
+      "provisionText": "正在缓存壁纸视频 33%\ndashboard-02.mp4 · 22.9 MB / 68.9 MB · 1/7 个视频\n33% · 1/7",
+      "retryText": "",
+      "provisionButtons": 0,
+      "allButtons": 0,
+      "video": null,
+      "page": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 900
+      }
+    },
+    "readyOk": true,
+    "ready": {
+      "phase": "ready",
+      "progress": "100",
+      "videoState": "playing",
+      "videoSrc": "ready",
+      "count": "7",
+      "status": "视频已就绪",
+      "provisionText": "",
+      "retryText": "",
+      "provisionButtons": 0,
+      "allButtons": 0,
+      "video": {
+        "src": "http://127.0.0.1:58128/media/dashboard-01.mp4",
+        "fit": "contain",
+        "transition": "0s",
+        "w": 1440,
+        "h": 810
+      },
+      "page": {
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 900
+      }
+    },
+    "serverState": {
+      "state": {
+        "mode": "ready",
+        "clicks": 1
+      },
+      "events": [
+        "retry:1",
+        "became-ready"
+      ]
+    },
+    "exceptions": [],
+    "consoleErrors": []
+  },
+  "floatingScroll": {
+    "startedAt": "2026-12-30T02:52:03.114Z",
+    "base": "http://127.0.0.1:63958",
+    "version": "v0.3.28",
+    "ready": true,
+    "initial": {
+      "title": "SciData 数据面板 · 只读实时审计",
+      "cards": [
+        "cells",
+        "treemap",
+        "bubble",
+        "series",
+        "clean",
+        "columns",
+        "gates",
+        "timeline",
+        "perf",
+        "compare",
+        "audit",
+        "benchmark"
+      ],
+      "cardCount": 12,
+      "kpis": [
+        "保留行数 36 / 36 丢弃 0 · 保留率 100.0%",
+        "缺失填充 4 格 填充 4/4 格 · 缺失率 11.11%",
+        "异常截断 2 处 方法 IQR · 填充 median",
+        "质量门禁 PASS 3/3 Schema OK · 质量 OK · 漂移 OK",
+        "漂移校验 4/4 列 告警 0 · 失败 0 · max PSI 0.000",
+        "运行指纹 6187191123… SHA-256 · 核心 1.0.4"
+      ],
+      "cleanerTextHasRaw": true,
+      "cleanerTextHasDerived": true,
+      "bodyScroll": {
+        "scrollTop": 0,
+        "scrollHeight": 1763,
+        "clientHeight": 465
+      },
+      "videos": [],
+      "cleaningButtons": [
+        "全部",
+        "原始",
+        "派生",
+        "删除所选（0）",
+        "派生批次\n批次 f0afc9 · 2026-12-29 · 内置默认（与对话同源） · 1 个",
+        "cleaned.csv\n历史\n派生结果\nCSV\n36 行\n2026-12-29 16:22\n批次 f0afc9\ntmp/dsh-home-0326/scidata-floating/cleaning-runs/clean-20261229082228-f0afc9/cleaned.csv · 确认清洗派生",
+        "删除",
+        "派生批次\n批次 15d077 · 2026-12-29 · 内置默认（与对话同源） · 1 个",
+        "cleaned.csv\n历史\n派生结果\nCSV\n36 行\n2026-12-29 16:22\n批次 15d077\ntmp/dsh-home-0326/scidata-floating/cleaning-runs/clean-20261229082222-15d077/cleaned.csv · 确认清洗派生",
+        "删除",
+        "原始输入\n1 个 · 只读受保护",
+        "raw.csv\n最新\n原始输入\n已选择\n基线已存\nCSV\n36 行\n2026-12-27 12:57\nscidata-pipeline/out/sim-cleanup-20261227/raw.csv · 本对话工作区产出",
+        "派生批次\n批次 scidata-pipeline/out · 2026-12-22 · 3 个",
+        "drift_cleaned.csv\n历史\n派生结果\nCSV\n240 行\n2026-12-22 21:50\nscidata-pipeline/out/drift_cleaned.csv · 本对话工作区产出",
+        "删除",
+        "outlier_cleaned.csv\n历史\n派生结果\nCSV\n240 行\n2026-12-22 21:50\nscidata-pipeline/out/outlier_cleaned.csv · 本对话工作区产出",
+        "删除",
+        "missing_cleaned.csv\n历史\n派生结果\nCSV\n240 行\n2026-12-22 21:50\nscidata-pipeline/out/missing_cleaned.csv · 本对话工作区产出",
+        "删除",
+        "删除",
+        "保存规则",
+        "重命名",
+        "导出预设",
+        "导入预设"
+      ],
+      "overflowNodes": 0
+    },
+    "scrollBefore": {
+      "top": 0,
+      "left": 0,
+      "scrollHeight": 1763,
+      "clientHeight": 465,
+      "maxScroll": 1298,
+      "visible": "auto",
+      "rect": {
+        "x": 0,
+        "y": 93,
+        "w": 297,
+        "h": 465
+      },
+      "rows": [
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 f0afc9 tmp/dsh-home-0326/scidata-floating",
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 15d077 tmp/dsh-home-0326/scidata-floating",
+        "raw.csv 最新 原始输入 已选择 基线已存 CSV 36 行 2026-12-27 12:57 scidata-pipeline/out/sim-cleanup-202612",
+        "drift_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/drift_cleaned.cs",
+        "outlier_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/outlier_cleane",
+        "missing_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/missing_cleane"
+      ],
+      "bodyRef": {}
+    },
+    "targetScroll": 260,
+    "afterUserScroll": {
+      "top": 260,
+      "left": 0,
+      "scrollHeight": 1763,
+      "clientHeight": 465,
+      "maxScroll": 1298,
+      "visible": "auto",
+      "rect": {
+        "x": 0,
+        "y": 93,
+        "w": 297,
+        "h": 465
+      },
+      "rows": [
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 f0afc9 tmp/dsh-home-0326/scidata-floating",
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 15d077 tmp/dsh-home-0326/scidata-floating",
+        "raw.csv 最新 原始输入 已选择 基线已存 CSV 36 行 2026-12-27 12:57 scidata-pipeline/out/sim-cleanup-202612",
+        "drift_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/drift_cleaned.cs",
+        "outlier_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/outlier_cleane",
+        "missing_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/missing_cleane"
+      ],
+      "bodyRef": {}
+    },
+    "ssedraft": {
+      "status": 200,
+      "ok": true
+    },
+    "afterSseRefresh": {
+      "top": 260,
+      "sameNode": false,
+      "maxScroll": 1298,
+      "active": "BODY"
+    },
+    "afterPolling": {
+      "top": 260,
+      "left": 0,
+      "scrollHeight": 1763,
+      "clientHeight": 465,
+      "maxScroll": 1298,
+      "visible": "auto",
+      "rect": {
+        "x": 0,
+        "y": 93,
+        "w": 297,
+        "h": 465
+      },
+      "rows": [
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 f0afc9 tmp/dsh-home-0326/scidata-floating",
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 15d077 tmp/dsh-home-0326/scidata-floating",
+        "raw.csv 最新 原始输入 已选择 基线已存 CSV 36 行 2026-12-27 12:57 scidata-pipeline/out/sim-cleanup-202612",
+        "drift_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/drift_cleaned.cs",
+        "outlier_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/outlier_cleane",
+        "missing_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/missing_cleane"
+      ],
+      "bodyRef": {}
+    },
+    "refreshClicked": {
+      "found": true,
+      "text": "只读刷新 (r)"
+    },
+    "afterManualRefresh": {
+      "top": 260,
+      "left": 0,
+      "scrollHeight": 1763,
+      "clientHeight": 465,
+      "maxScroll": 1298,
+      "visible": "auto",
+      "rect": {
+        "x": 0,
+        "y": 93,
+        "w": 297,
+        "h": 465
+      },
+      "rows": [
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 f0afc9 tmp/dsh-home-0326/scidata-floating",
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 15d077 tmp/dsh-home-0326/scidata-floating",
+        "raw.csv 最新 原始输入 已选择 基线已存 CSV 36 行 2026-12-27 12:57 scidata-pipeline/out/sim-cleanup-202612",
+        "drift_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/drift_cleaned.cs",
+        "outlier_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/outlier_cleane",
+        "missing_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/missing_cleane"
+      ],
+      "bodyRef": {}
+    },
+    "sourceSwitch": {
+      "found": true,
+      "beforeTop": 260,
+      "text": "cleaned.csv历史派生结果 CSV36 行2026-12-29 16:22批次 f0afc9 tmp/dsh-home-0326/scidata-floating/cleaning-runs/"
+    },
+    "afterSourceSwitch": {
+      "top": 0,
+      "left": 0,
+      "scrollHeight": 1783,
+      "clientHeight": 386,
+      "maxScroll": 1397,
+      "visible": "auto",
+      "rect": {
+        "x": 0,
+        "y": 93,
+        "w": 297,
+        "h": 386
+      },
+      "rows": [
+        "cleaned.csv 历史 派生结果 已选择 CSV 36 行 2026-12-29 16:22 批次 f0afc9 tmp/dsh-home-0326/scidata-floa",
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 15d077 tmp/dsh-home-0326/scidata-floating",
+        "raw.csv 最新 原始输入 基线已存 CSV 36 行 2026-12-27 12:57 scidata-pipeline/out/sim-cleanup-20261227/r",
+        "drift_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/drift_cleaned.cs",
+        "outlier_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/outlier_cleane",
+        "missing_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/missing_cleane"
+      ],
+      "bodyRef": {}
+    },
+    "sourceSwitchBack": {
+      "found": true,
+      "text": "raw.csv最新原始输入基线已存 CSV36 行2026-12-27 12:57 scidata-pipeline/out/sim-cleanup-20261227/raw.csv · 本对话工作区"
+    },
+    "afterSourceSwitchBack": {
+      "top": 0,
+      "left": 0,
+      "scrollHeight": 1763,
+      "clientHeight": 465,
+      "maxScroll": 1298,
+      "visible": "auto",
+      "rect": {
+        "x": 0,
+        "y": 93,
+        "w": 297,
+        "h": 465
+      },
+      "rows": [
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 f0afc9 tmp/dsh-home-0326/scidata-floating",
+        "cleaned.csv 历史 派生结果 CSV 36 行 2026-12-29 16:22 批次 15d077 tmp/dsh-home-0326/scidata-floating",
+        "raw.csv 最新 原始输入 已选择 基线已存 CSV 36 行 2026-12-27 12:57 scidata-pipeline/out/sim-cleanup-202612",
+        "drift_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/drift_cleaned.cs",
+        "outlier_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/outlier_cleane",
+        "missing_cleaned.csv 历史 派生结果 CSV 240 行 2026-12-22 21:50 scidata-pipeline/out/missing_cleane"
+      ],
+      "bodyRef": {}
+    },
+    "final": {
+      "cards": [
+        "cells",
+        "treemap",
+        "bubble",
+        "series",
+        "clean",
+        "columns",
+        "gates",
+        "timeline",
+        "perf",
+        "compare",
+        "audit",
+        "benchmark"
+      ],
+      "cardCount": 12,
+      "kpis": [
+        "保留行数 36 / 36 丢弃 0 · 保留率 100.0%",
+        "缺失填充 4 格 填充 4/4 格 · 缺失率 11.11%",
+        "异常截断 2 处 方法 IQR · 填充 median",
+        "质量门禁 PASS 3/3 Schema OK · 质量 OK · 漂移 OK",
+        "漂移校验 4/4 列 告警 0 · 失败 0 · max PSI 0.000",
+        "运行指纹 6187191123… SHA-256 · 核心 1.0.4"
+      ],
+      "videos": [],
+      "chipVersion": "v0.3.28",
+      "sourceHasRaw": true,
+      "sourceHas36": true,
+      "sourceHasDerived": true,
+      "scroll": {
+        "top": 0,
+        "scrollHeight": 1763,
+        "clientHeight": 465
+      },
+      "chartZoomButtons": 0,
+      "inspectorRows": 0
+    },
+    "exceptions": [],
+    "consoleErrors": []
+  }
+}

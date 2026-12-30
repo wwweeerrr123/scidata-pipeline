@@ -229,11 +229,12 @@ describe('floating server (detached loopback)', () => {
   })
 
   it('parses CLI args and shuts down cleanly (server.json removed)', async () => {
-    const parsed = parseFloatingServerArgs(['--state-dir', 'C:\\x', '--audit-dir', 'a', '--project-root', 'p', '--port', '1234', '--seed', 's', '--assets-dir', 'd', '--media-dir', 'media', '--media', 'm.mp4'])
-    expect(parsed).toEqual({ stateDir: 'C:\\x', auditDir: 'a', projectRoot: 'p', port: 1234, seedFile: 's', assetsDir: 'd', mediaDir: 'media', mediaFile: 'm.mp4', pythonPath: null })
+    const parsed = parseFloatingServerArgs(['--state-dir', 'C:\\x', '--audit-dir', 'a', '--project-root', 'p', '--port', '1234', '--seed', 's', '--assets-dir', 'd', '--media-dir', 'media', '--media-manifest', 'manifest.json', '--media', 'm.mp4'])
+    expect(parsed).toEqual({ stateDir: 'C:\\x', auditDir: 'a', projectRoot: 'p', port: 1234, seedFile: 's', assetsDir: 'd', mediaDir: 'media', mediaManifest: 'manifest.json', mediaFile: 'm.mp4', pythonPath: null })
     expect(parseFloatingServerArgs(['--port', 'oops']).port).toBe(0)
     expect(parseFloatingServerArgs(['--port', 'oops']).mediaFile).toBeNull()
     expect(parseFloatingServerArgs(['--port', 'oops']).mediaDir).toBeNull()
+    expect(parseFloatingServerArgs(['--port', 'oops']).mediaManifest).toBeNull()
     const dir3 = await mkdtemp(join(tmpdir(), 'scidata-floating-close-'))
     const s = await createFloatingServer({ stateDir: dir3, embedded: realData, assets: { js: '', css: '' }, version: '0.3.4' })
     expect(existsSync(join(dir3, 'server.json'))).toBe(true)
@@ -630,7 +631,7 @@ describe('floating host helpers', () => {
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.27')
+      expect(snapshot.pluginVersion).toBe('0.3.28')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)
@@ -1667,6 +1668,48 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(cleanerAfter.querySelector('.cl-src-del')).toBeNull()
     expect(cleanerAfter.querySelector('[data-role="conversation-summary"]')?.textContent).toContain('当前对话数据 2 个（原始 2 / 派生 0）')
     expect(cleanState.conversation.files.map((file: any) => file.path).sort()).toEqual([rawMain.path, rawOld.path].sort())
+  })
+
+  it('0.3.28: SSE hello/cleaning refreshes keep the left cleaner scroll position; only an explicit source switch resets to top', async () => {
+    const proto = HTMLElement.prototype
+    const originalDescriptor = Object.getOwnPropertyDescriptor(proto, 'scrollTop')
+    const scrollBacking = new WeakMap<Element, number>()
+    Object.defineProperty(proto, 'scrollTop', {
+      configurable: true,
+      get(this: Element) { return scrollBacking.get(this) ?? 0 },
+      set(this: Element, value: number) { scrollBacking.set(this, Number.isFinite(Number(value)) ? Number(value) : 0) },
+    })
+    try {
+      const before = container.querySelector<HTMLElement>('#sd-cleaner .cl-body')!
+      expect(before).not.toBeNull()
+      before.scrollTop = 240
+      const es = FakeEventSource.instances[FakeEventSource.instances.length - 1]!
+      // SSE hello forces a full cleaner re-render (renderCleaner) via fetchCleaningState(true).
+      es.emit('hello')
+      await new Promise((resolve) => setTimeout(resolve, 90))
+      const afterHello = container.querySelector<HTMLElement>('#sd-cleaner .cl-body')!
+      expect(afterHello).not.toBe(before)
+      expect(afterHello.scrollTop).toBe(240)
+      // A pushed cleaning event (SSE status update / partial refresh) must not pull the list back to top either.
+      es.emit('cleaning', { action: 'state-changed', revision: 55 })
+      await new Promise((resolve) => setTimeout(resolve, 90))
+      expect(container.querySelector<HTMLElement>('#sd-cleaner .cl-body')!.scrollTop).toBe(240)
+      // Explicit user data-source switch is allowed to reset the cleaner scroll to top.
+      const rawRow = container.querySelector<HTMLButtonElement>('#sd-cleaner [data-act="cleaning-source-select"]')!
+      expect(rawRow).not.toBeNull()
+      rawRow.click()
+      await new Promise((resolve) => setTimeout(resolve, 90))
+      expect(container.querySelector<HTMLElement>('#sd-cleaner .cl-body')!.scrollTop).toBe(0)
+      // After manual scrolling again, subsequent live refreshes keep the new position.
+      const scrolledAgain = container.querySelector<HTMLElement>('#sd-cleaner .cl-body')!
+      scrolledAgain.scrollTop = 175
+      es.emit('hello')
+      await new Promise((resolve) => setTimeout(resolve, 90))
+      expect(container.querySelector<HTMLElement>('#sd-cleaner .cl-body')!.scrollTop).toBe(175)
+    } finally {
+      if (originalDescriptor) Object.defineProperty(proto, 'scrollTop', originalDescriptor)
+      else delete (proto as unknown as { scrollTop?: unknown }).scrollTop
+    }
   })
 })
 

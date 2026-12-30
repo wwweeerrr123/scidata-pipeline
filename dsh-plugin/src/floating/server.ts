@@ -14,6 +14,7 @@ import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CleaningError, CleaningManager, type PythonRunnerImpl } from './cleaning.ts'
+import { createMediaLayer, loadMediaManifestFile, type MediaEntry, type MediaLayer } from './media/index.ts'
 import { renderFloatingHtml } from './template.ts'
 import {
   FLOATING_WINDOW_TITLE,
@@ -48,9 +49,11 @@ export interface FloatingServerOptions {
   readonly seedFile?: string | null
   readonly assets?: FloatingAssets
   readonly assetsDir?: string
-  /** Bundled video directory for the DSH 「数据面板」 tab (0.3.14 playlist): `<plugin>/floating/media`. */
+  /** Local video cache directory (`<stateDir>/media`), outside the plugin package. */
   readonly mediaDir?: string | null
-  /** Legacy single-file option (kept for back-compat/tests); prefer `mediaDir`. */
+  /** 0.3.28: staged wallpaper media manifest (out-of-package resource pack); enables download/verify cache mode. */
+  readonly mediaManifest?: string | null
+  /** Legacy single-file option (kept for back-compat/tests); prefer `mediaDir` + `mediaManifest`. */
   readonly mediaFile?: string | null
   readonly version?: string
   readonly host?: string
@@ -324,78 +327,30 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
 
   const sseClients = new Set<ServerResponse>()
   const activeMediaStreams = new Set<ReadStream>()
-  const legacyMediaFile = options.mediaFile ?? null
-  const mediaDir = options.mediaDir ?? (legacyMediaFile ? dirname(legacyMediaFile) : null)
+  const mediaLayer: MediaLayer = createMediaLayer({
+    cacheDir: options.mediaDir ?? (options.mediaFile ? dirname(options.mediaFile) : null),
+    manifest: options.mediaManifest ? await loadMediaManifestFile(options.mediaManifest) : null,
+    mediaFile: options.mediaFile ?? null,
+  })
+  const mediaDir = mediaLayer.cacheDir
   const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/
 
-  interface MediaEntry {
-    readonly name: string
-    readonly path: string
-    readonly bytes: number
-  }
-
-  async function statMediaFile(path: string): Promise<MediaEntry | null> {
-    try {
-      const info = await stat(path)
-      if (!info.isFile() || info.size <= 0) return null
-      return { name: basename(path), path, bytes: Number(info.size) }
-    } catch {
-      return null
-    }
-  }
-
-  /** List the bundled playlist videos in lexical filename order (read-only). */
-  async function listMediaFiles(): Promise<MediaEntry[]> {
-    if (!mediaDir) return []
-    try {
-      const entries = await readdir(mediaDir, { withFileTypes: true })
-      const names = entries
-        .filter((entry) => entry.isFile() && MEDIA_NAME_RE.test(entry.name))
-        .map((entry) => entry.name)
-        .sort()
-      const out: MediaEntry[] = []
-      for (const name of names) {
-        const item = await statMediaFile(join(mediaDir, name))
-        if (item) out.push(item)
-      }
-      return out
-    } catch {
-      return []
-    }
-  }
-
-  /** Playlist for `/api/media`; a legacy single-file option still reports that one file. */
+  /** Playlist for `/api/media`; managed mode exposes only cached + SHA-256 verified clips. */
   async function listMediaForApi(): Promise<MediaEntry[]> {
-    const list = await listMediaFiles()
-    if (list.length > 0) return list
-    if (legacyMediaFile) {
-      const single = await statMediaFile(legacyMediaFile)
-      if (single) return [single]
-    }
-    return []
+    return await mediaLayer.list()
   }
 
   /**
-   * Resolve `/media/<name>.mp4` against the actual bundled file whitelist. The
-   * legacy `/media/dashboard.mp4` alias points at the first bundled video (or
-   * the explicit legacy mediaFile when one was configured).
+   * Resolve `/media/<name>.mp4` against the actual verified file whitelist. The
+   * legacy `/media/dashboard.mp4` alias points at the first available video.
    */
   async function resolveMediaRequest(requested: string): Promise<MediaEntry | null> {
     if (!MEDIA_NAME_RE.test(requested)) return null
-    if (legacyMediaFile && basename(legacyMediaFile) === requested) {
-      const single = await statMediaFile(legacyMediaFile)
-      if (single) return single
-    }
     if (requested === 'dashboard.mp4') {
-      if (legacyMediaFile) {
-        const single = await statMediaFile(legacyMediaFile)
-        if (single) return single
-      }
-      const list = await listMediaFiles()
-      return list[0] ?? null
+      const list = await mediaLayer.list()
+      return list[0] ?? (await mediaLayer.resolve(requested))
     }
-    const list = await listMediaFiles()
-    return list.find((entry) => entry.name === requested) ?? null
+    return await mediaLayer.resolve(requested)
   }
 
   /**
@@ -604,6 +559,13 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         return
       }
       if (method === 'GET' && path === '/api/media') {
+        // 0.3.28: opening the data panel triggers the first download; cached
+        // verified clips return immediately. A later open retries offline/error.
+        let status = await mediaLayer.status()
+        if (!status.ready && status.phase !== 'downloading' && status.phase !== 'checking' && status.phase !== 'verifying') {
+          mediaLayer.start()
+          status = await mediaLayer.status()
+        }
         const list = await listMediaForApi()
         sendJson(res, 200, {
           ok: true,
@@ -614,7 +576,28 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
             url: `/media/${encodeURIComponent(item.name)}`,
             bytes: item.bytes,
           })),
+          status: { ok: true, ...status },
         }, {
+          'access-control-allow-origin': '*',
+          'cross-origin-resource-policy': 'cross-origin',
+        })
+        return
+      }
+      if (method === 'GET' && path === '/api/media/status') {
+        let status = await mediaLayer.status()
+        if (!status.ready && status.phase === 'idle') {
+          mediaLayer.start()
+          status = await mediaLayer.status()
+        }
+        sendJson(res, 200, { ok: true, ...status }, {
+          'access-control-allow-origin': '*',
+          'cross-origin-resource-policy': 'cross-origin',
+        })
+        return
+      }
+      if (method === 'POST' && path === '/api/media/retry') {
+        const status = await mediaLayer.retry()
+        sendJson(res, 200, { ok: true, ...status }, {
           'access-control-allow-origin': '*',
           'cross-origin-resource-policy': 'cross-origin',
         })
@@ -634,6 +617,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       if (method === 'GET' && path === '/app.css') { sendText(res, 200, 'text/css; charset=utf-8', assets.css); return }
       if (method === 'GET' && path === '/api/health') {
         const mediaList = await listMediaForApi()
+        const mediaStatus = await mediaLayer.status()
         sendJson(res, 200, {
           ok: true,
           pid: process.pid,
@@ -648,6 +632,9 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           mediaDir: mediaDir ?? null,
           mediaAvailable: mediaList.length > 0,
           mediaCount: mediaList.length,
+          mediaReady: mediaStatus.ready,
+          mediaPhase: mediaStatus.phase,
+          mediaStatus,
           cleaningRevision,
           cleaningAvailable: true,
           cleaningDefaultsConfig: cleaning.getState().defaultsConfig,
@@ -936,6 +923,9 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         try { stream.destroy() } catch { /* already closed */ }
       }
       activeMediaStreams.clear()
+      // 0.3.28: cancel any in-flight media download and close its partial file
+      // handle before exiting, so shutdown never leaves temp locks behind.
+      await mediaLayer.close().catch(() => {})
       await new Promise<void>((resolve) => {
         let finished = false
         const finish = (): void => {
@@ -972,12 +962,13 @@ interface CliArgs {
   seedFile: string | null
   assetsDir: string | null
   mediaDir: string | null
+  mediaManifest: string | null
   mediaFile: string | null
   pythonPath: string | null
 }
 
 export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
-  const out: CliArgs = { stateDir: null, auditDir: null, projectRoot: null, port: 0, seedFile: null, assetsDir: null, mediaDir: null, mediaFile: null, pythonPath: null }
+  const out: CliArgs = { stateDir: null, auditDir: null, projectRoot: null, port: 0, seedFile: null, assetsDir: null, mediaDir: null, mediaManifest: null, mediaFile: null, pythonPath: null }
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]
     const next = (): string | null => (i + 1 < argv.length ? argv[i + 1] ?? null : null)
@@ -991,6 +982,7 @@ export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
     else if (flag === '--seed') { out.seedFile = next(); i += 1 }
     else if (flag === '--assets-dir') { out.assetsDir = next(); i += 1 }
     else if (flag === '--media-dir') { out.mediaDir = next(); i += 1 }
+    else if (flag === '--media-manifest') { out.mediaManifest = next(); i += 1 }
     else if (flag === '--media') { out.mediaFile = next(); i += 1 }
     else if (flag === '--python') { out.pythonPath = next(); i += 1 }
   }
@@ -1014,6 +1006,7 @@ export async function runFloatingServerMain(argv: readonly string[]): Promise<Fl
     seedFile: parsed.seedFile,
     assetsDir: parsed.assetsDir ?? undefined,
     mediaDir: parsed.mediaDir,
+    mediaManifest: parsed.mediaManifest,
     mediaFile: parsed.mediaFile,
     port: parsed.port,
     pythonPath: parsed.pythonPath,

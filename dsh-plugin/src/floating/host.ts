@@ -27,6 +27,7 @@ import {
 
 declare const __SCIDATA_DASHBOARD_DATA__: unknown
 declare const __SCIDATA_VERSION__: unknown
+declare const __SCIDATA_MEDIA_MANIFEST__: unknown
 
 const SEP = process.platform === 'win32' ? '\\' : '/'
 const SERVER_SCRIPT = 'floating-server.js'
@@ -36,10 +37,11 @@ const SEED_FILE = 'snapshot.json'
 const WINDOW_STATE_FILE = 'window-state.json'
 const SHOW_REQUEST_FILE = 'show.request'
 const SOURCE_MEDIA_DIR = joinPath('floating', 'media')
+const SOURCE_MEDIA_MANIFEST = joinPath('floating', 'media-manifest.json')
 const RUNTIME_DIR_NAME = 'runtime'
 const STAGED_MEDIA_DIR_NAME = 'media'
 const RUNTIME_MANIFEST_FILE = 'runtime.json'
-const MEDIA_MANIFEST_FILE = '.manifest.json'
+const RUNTIME_MEDIA_MANIFEST_FILE = 'media-manifest.json'
 const WINDOW_EXE = 'SciDataFloatingWindow.exe'
 const SOURCE_WINDOW_DIR = joinPath('floating', 'window')
 const SOURCE_SDK_DIR = joinPath('floating', 'sdk')
@@ -155,6 +157,12 @@ function builtinVersion(): string {
   return typeof __SCIDATA_VERSION__ === 'string' ? __SCIDATA_VERSION__ : '0.0.0'
 }
 
+function builtinMediaManifest(): unknown {
+  return typeof __SCIDATA_MEDIA_MANIFEST__ === 'object' && __SCIDATA_MEDIA_MANIFEST__ !== null
+    ? __SCIDATA_MEDIA_MANIFEST__
+    : null
+}
+
 async function defaultSpawn(command: string, args: readonly string[], options: Record<string, unknown>): Promise<ChildProcess> {
   const { spawn } = await import('node:child_process')
   return spawn(command, [...args], options)
@@ -227,7 +235,9 @@ export interface FloatingPaths {
   readonly sourceServerScript: string
   readonly sourceAssetsDir: string
   readonly sourceMediaDir: string
+  readonly sourceMediaManifest: string
   readonly mediaDir: string
+  readonly runtimeMediaManifest: string
   readonly sourceWindowSource: string
   readonly sourceWindowManifest: string
   readonly sourceWindowSdk: string
@@ -260,7 +270,9 @@ export function floatingPaths(options: Pick<FloatingHostOptions, 'env' | 'plugin
     sourceServerScript: joinPath(pluginRoot, 'lib', SERVER_SCRIPT),
     sourceAssetsDir: joinPath(pluginRoot, 'lib'),
     sourceMediaDir: joinPath(pluginRoot, SOURCE_MEDIA_DIR),
+    sourceMediaManifest: joinPath(pluginRoot, SOURCE_MEDIA_MANIFEST),
     mediaDir: joinPath(stateDir, STAGED_MEDIA_DIR_NAME),
+    runtimeMediaManifest: joinPath(runtimeDir, RUNTIME_MEDIA_MANIFEST_FILE),
     sourceWindowSource: joinPath(pluginRoot, SOURCE_WINDOW_DIR, WINDOW_SOURCE_NAME),
     sourceWindowManifest: joinPath(pluginRoot, SOURCE_WINDOW_DIR, WINDOW_MANIFEST_NAME),
     sourceWindowSdk: joinPath(pluginRoot, SOURCE_SDK_DIR),
@@ -378,18 +390,6 @@ async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   }
 }
 
-async function sha256File(path: string): Promise<string> {
-  const { createHash } = await import('node:crypto')
-  const { createReadStream } = await import('node:fs')
-  return await new Promise<string>((resolveHash, rejectHash) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk) => hash.update(chunk))
-    stream.on('error', rejectHash)
-    stream.on('end', () => resolveHash(hash.digest('hex')))
-  })
-}
-
 /** Copy a small runtime file byte-for-byte when it differs (idempotent across opens). */
 async function syncRuntimeFile(source: string, dest: string): Promise<boolean> {
   const { copyFile, mkdir, readFile, rename, rm, stat } = await import('node:fs/promises')
@@ -421,12 +421,6 @@ async function syncRuntimeFile(source: string, dest: string): Promise<boolean> {
   return true
 }
 
-interface MediaManifest {
-  schema?: string
-  version?: string
-  items?: Record<string, { bytes?: number; sha256?: string }>
-}
-
 interface StagedMediaSummary {
   count: number
   bytes: number
@@ -435,82 +429,40 @@ interface StagedMediaSummary {
   items: Array<{ name: string; bytes: number; sha256: string }>
 }
 
-const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/
-
 /**
- * Stage the read-only video playlist into `<stateDir>/media` once (content
- * hash cached) so the detached loopback server never opens files inside the
- * installed plugin directory. This is the key 0.3.25 fix for Windows pnpm
- * `EPERM rename ... -> dsh-scidata-plugin` while an old floating runtime is alive.
+ * 0.3.28: the 7 wallpaper clips are an out-of-package resource pack. Staging
+ * only copies the tiny manifest into the detached runtime directory and
+ * imports any legacy/dev clips that happen to exist locally. Existing cache
+ * entries in `<stateDir>/media` are never deleted when the npm package no
+ * longer ships the videos; the detached media layer downloads + verifies the
+ * clips on first use.
  */
 async function stageFloatingMedia(paths: FloatingPaths): Promise<StagedMediaSummary> {
-  const { copyFile, mkdir, readdir, rename, rm, stat } = await import('node:fs/promises')
-  await mkdir(paths.mediaDir, { recursive: true })
-  let sourceEntries: Array<{ name: string; isFile(): boolean }> = []
-  try {
-    sourceEntries = await readdir(paths.sourceMediaDir, { withFileTypes: true })
-  } catch { /* no bundled media — server starts with an empty playlist */ }
-  const names = sourceEntries
-    .filter((entry) => entry.isFile() && MEDIA_NAME_RE.test(entry.name))
-    .map((entry) => entry.name)
-    .sort()
-  const manifestPath = joinPath(paths.mediaDir, MEDIA_MANIFEST_FILE)
-  const previous = await readJsonFile<MediaManifest>(manifestPath)
-  const items: Array<{ name: string; bytes: number; sha256: string }> = []
-  let copied = 0
-  let reused = 0
-  let totalBytes = 0
-  for (const name of names) {
-    const source = joinPath(paths.sourceMediaDir, name)
-    const info = await stat(source)
-    if (!info.isFile() || info.size <= 0) continue
-    const sha256 = await sha256File(source)
-    const dest = joinPath(paths.mediaDir, name)
-    let canReuse = false
-    const prior = previous?.items?.[name]
-    try {
-      const destInfo = await stat(dest)
-      if (destInfo.isFile() && destInfo.size === info.size) {
-        if (prior && prior.sha256 === sha256 && prior.bytes === info.size) canReuse = true
-        else if ((await sha256File(dest)) === sha256) canReuse = true
-      }
-    } catch { /* missing or unreadable cache entry */ }
-    if (canReuse) {
-      reused += 1
-    } else {
-      const temp = joinPath(paths.mediaDir, `.${name}.${process.pid}.${Date.now()}.tmp`)
-      await copyFile(source, temp)
-      try {
-        await rename(temp, dest)
-      } catch (error) {
-        await rm(dest, { force: true }).catch(() => {})
-        try {
-          await rename(temp, dest)
-        } catch (retryError) {
-          await rm(temp, { force: true }).catch(() => {})
-          throw retryError ?? error
-        }
-      }
-      copied += 1
-    }
-    totalBytes += info.size
-    items.push({ name, bytes: info.size, sha256 })
+  const { mkdir, writeFile } = await import('node:fs/promises')
+  const { prepareMediaCache } = await import('./media/cache.ts')
+  await mkdir(paths.runtimeDir, { recursive: true })
+  const prepared = await prepareMediaCache({
+    cacheDir: paths.mediaDir,
+    pluginRoot: paths.pluginRoot,
+    bundledManifest: builtinMediaManifest() as never,
+    sourceManifestPath: paths.sourceMediaManifest,
+    legacySourceDir: paths.sourceMediaDir,
+  })
+  const manifestText = JSON.stringify(prepared.manifest, null, 2)
+  const temp = `${paths.runtimeMediaManifest}.${process.pid}.${Date.now()}.tmp`
+  await writeFile(temp, manifestText, 'utf8')
+  const { rename, rm } = await import('node:fs/promises')
+  await rename(temp, paths.runtimeMediaManifest).catch(async () => {
+    await rm(paths.runtimeMediaManifest, { force: true }).catch(() => {})
+    await rename(temp, paths.runtimeMediaManifest)
+  })
+  return {
+    count: prepared.count,
+    bytes: prepared.totalBytes,
+    copied: prepared.imported,
+    reused: prepared.reused,
+    items: prepared.items,
   }
-  const keep = new Set(names)
-  try {
-    for (const entry of await readdir(paths.mediaDir, { withFileTypes: true })) {
-      if (entry.isFile() && MEDIA_NAME_RE.test(entry.name) && !keep.has(entry.name)) {
-        await rm(joinPath(paths.mediaDir, entry.name), { force: true }).catch(() => {})
-      }
-    }
-  } catch { /* best-effort cleanup of removed clips */ }
-  const manifest: MediaManifest = {
-    schema: 'scidata-floating-media/v1',
-    version: paths.version,
-    items: Object.fromEntries(items.map((item) => [item.name, { bytes: item.bytes, sha256: item.sha256 }])),
-  }
-  await writeJsonAtomic(manifestPath, manifest)
-  return { count: items.length, bytes: totalBytes, copied, reused, items }
 }
 
 interface StagedRuntimeScaffold {
@@ -741,6 +693,7 @@ export async function ensureFloatingServer(
     '--port', '0',
     '--assets-dir', runtimePaths.assetsDir,
     '--media-dir', runtimePaths.mediaDir,
+    '--media-manifest', runtimePaths.runtimeMediaManifest,
   ]
   if (ctx.pythonPath) args.push('--python', ctx.pythonPath)
   if (ctx.workspaceDir) args.push('--workspace-dir', ctx.workspaceDir)

@@ -1,0 +1,72 @@
+{
+  "schema": "scidata-wallpaper-media/v1",
+  "version": "1.0.0",
+  "releaseTag": "media-v1.0.0",
+  "repository": "wwweeerrr123/scidata-pipeline",
+  "totalBytes": 72215143,
+  "items": [
+    {
+      "name": "dashboard-01.mp4",
+      "bytes": 4421495,
+      "sha256": "02215a460173ed4831b8dd560acec91bf053245b5e88d5a5827f1f5a746616ff",
+      "url": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.0.0/dashboard-01.mp4",
+      "fallbackUrls": [
+        "https://raw.githubusercontent.com/wwweeerrr123/scidata-pipeline/media-v1.0.0/dsh-plugin/floating/media/dashboard-01.mp4"
+      ]
+    },
+    {
+      "name": "dashboard-02.mp4",
+      "bytes": 28057621,
+      "sha256": "1b1f91a582079686d4577ab0652d438dbc0cd9b2ab459ee2689738267b33b203",
+      "url": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.0.0/dashboard-02.mp4",
+      "fallbackUrls": [
+        "https://raw.githubusercontent.com/wwweeerrr123/scidata-pipeline/media-v1.0.0/dsh-plugin/floating/media/dashboard-02.mp4"
+      ]
+    },
+    {
+      "name": "dashboard-03.mp4",
+      "bytes": 5358867,
+      "sha256": "99885d16861f219d98ca5d630f03a8dd434f5ef8c13abdcfbbdfb7456695a9ea",
+      "url": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.0.0/dashboard-03.mp4",
+      "fallbackUrls": [
+        "https://raw.githubusercontent.com/wwweeerrr123/scidata-pipeline/media-v1.0.0/dsh-plugin/floating/media/dashboard-03.mp4"
+      ]
+    },
+    {
+      "name": "dashboard-04.mp4",
+      "bytes": 3637358,
+      "sha256": "345045027e7f0ae748ea509f8f51e14d1b5fdea3b293c950677abcdd768c8f3b",
+      "url": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.0.0/dashboard-04.mp4",
+      "fallbackUrls": [
+        "https://raw.githubusercontent.com/wwweeerrr123/scidata-pipeline/media-v1.0.0/dsh-plugin/floating/media/dashboard-04.mp4"
+      ]
+    },
+    {
+      "name": "dashboard-05.mp4",
+      "bytes": 9775622,
+      "sha256": "cd979e52ddadd61ff7d42ed70773b1058c22f8ecbcba5948888b720a3f98ed09",
+      "url": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.0.0/dashboard-05.mp4",
+      "fallbackUrls": [
+        "https://raw.githubusercontent.com/wwweeerrr123/scidata-pipeline/media-v1.0.0/dsh-plugin/floating/media/dashboard-05.mp4"
+      ]
+    },
+    {
+      "name": "dashboard-06.mp4",
+      "bytes": 7952567,
+      "sha256": "56afe0f66e7b7dbbe8b3a4f9e3aa4a8155de6f306151724dc44e2f6343df70d0",
+      "url": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.0.0/dashboard-06.mp4",
+      "fallbackUrls": [
+        "https://raw.githubusercontent.com/wwweeerrr123/scidata-pipeline/media-v1.0.0/dsh-plugin/floating/media/dashboard-06.mp4"
+      ]
+    },
+    {
+      "name": "dashboard-07.mp4",
+      "bytes": 13011613,
+      "sha256": "ffd1564f777424d750fa1919a74966d86e26f94662c536674ffd000b823fb764",
+      "url": "https://github.com/wwweeerrr123/scidata-pipeline/releases/download/media-v1.0.0/dashboard-07.mp4",
+      "fallbackUrls": [
+        "https://raw.githubusercontent.com/wwweeerrr123/scidata-pipeline/media-v1.0.0/dsh-plugin/floating/media/dashboard-07.mp4"
+      ]
+    }
+  ]
+}
