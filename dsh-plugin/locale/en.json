@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "SciData Pipeline cleaning & feedback",
-    "description": "Read-only SciData-Pipeline DSH plugin: video-only embedded dashboard, floating audit window with confirm-gated cleaning rules, quality gates and live audit. Never edits data. Python 1.0.4."
+    "description": "Read-only SciData-Pipeline DSH plugin: video-only embedded panel + floating audit window. Only current-chat data; newest-first list, confirm-delete derived, read-only raw inputs."
   }
 }

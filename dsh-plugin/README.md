@@ -1,6 +1,8 @@
 # dsh-scidata-plugin
 
-SciData-Pipeline 的 DSH 只读审计插件：内嵌数据面板专注纯视频展示，系统悬浮窗提供只读审计、质量门禁、实时面板与确认后才执行的清洗规则；只审计不改数。Python 核心 1.0.4。
+SciData-Pipeline 的 DSH 只读审计插件，提供内嵌纯视频数据面板与悬浮审计窗。
+仅识别当前对话真实数据，支持单列表倒序展示及派生结果确认删除。
+原始输入只读保护，只审计不改数。
 
 ![0.3.13 已发布真实界面：系统级独立悬浮窗（1800×1200，深色，12 卡 / 6 KPI / 66 项逐项详情默认打开）](assets/screenshot-13-floating-window.png)
 
@@ -14,7 +16,14 @@ SciData-Pipeline 的 DSH 只读审计插件：内嵌数据面板专注纯视频�
 
 ![0.3.13 已发布真实界面：逐项详情浏览器关闭后点击恢复胶囊完整恢复](assets/screenshot-20-inspector-reopened.png)
 
-## 0.3.28：视频外置按需缓存 + 悬浮窗滚动位置保护 + 壁纸/视频层解耦（当前版本，本地真机验证通过，待合并后发布 npm 0.3.28）
+## 0.3.29：插件介绍精简为 2～3 行 + 预览图直排（当前版本，本地验证通过，待合并后发布 npm 0.3.29）
+
+- **版本顺延**：`package.json` / `src/version.ts` / 前端样式与悬浮窗 fallback / 运行时接口版本统一升至 **0.3.29**；`bench/dashboard-data-0.3.29.json` 继承 0.3.28 seed 仅更新 `pluginVersion`。
+- **插件介绍只保留 2～3 行核心文案**：中文简介统一为「SciData-Pipeline 的 DSH 只读审计插件：内嵌纯视频数据面板+悬浮审计窗，仅识别当前对话真实数据，单列表倒序展示，派生结果确认删除、原始输入只读保护。」（84 字符，卡片 3 行内）；英文简介等价精简为「Read-only SciData-Pipeline DSH plugin: video-only embedded panel + floating audit window. Only current-chat data; newest-first list, confirm-delete derived, read-only raw inputs.」（178 字符）。`README.md` 顶部仅保留 3 行精简介绍，下方直接接原有 6 张预览图，不再放冗长说明；`package.json.description`、`locale/zh.json`、`locale/en.json` 与社区条目 `description.zh/en` 同步更新。
+- **保持不变**：只读审计、确认后才清洗、原始输入只读保护、36 行 `raw.csv` 自动绑定、派生单删/批量删与确认弹窗、内嵌纯视频/悬浮窗规则面板+审计详情、图表卡片无缩放控件与底部拖线、双面板同步、Python 核心 1.0.4 均未改动；原有 6 张预览图片、`screenshots.json` 与 7 段外置视频未改。
+- **验证**：`npm run check` 通过（TS **324/324**、10 文件；`market.test.ts` 断言中英文简介、README 3 行排版与核心口径）；`npm run audit -- --check` **22/22**；真实打包与社区条目同步记录见 `publish/release-0.3.29-receipt.md` 与 `bench/package-stats-0.3.29.json`。
+
+## 0.3.28：视频外置按需缓存 + 悬浮窗滚动位置保护 + 壁纸/视频层解耦（历史版本，已发布 npm 0.3.28）
 
 - **7 段视频原样外置（npm 主包减重约 89.6%）**：`floating/media/dashboard-01..07.mp4`（72,215,143 B，字节/清晰度/数量完全不变）不再打进 npm 主包，改为独立资源包 GitHub Release [`media-v1.0.0`](https://github.com/wwweeerrr123/scidata-pipeline/releases/tag/media-v1.0.0)（7 个 mp4 资产 + `media-manifest.json`；同 tag raw 回退 URL）。`floating/media-manifest.json`（schema `scidata-wallpaper-media/v1`）记录每段字节数与 SHA-256；`package.json#files` 仅保留 `floating/media-manifest.json`、`floating/window`、`floating/sdk`。npm pack 从 0.3.27 的 80,514,905 B / 46 文件降到约 8.34 MB / 40 文件（精确字节/哈希见 `bench/package-stats-0.3.28.json`）。
 - **首次打开自动下载缓存 + 完整性校验 + 离线重试兜底**：新增独立后端媒体层 `src/floating/media/{contract,cache,index}.ts`（`createMediaLayer` / ManagedMediaLayer / `prepareMediaCache`）：managed 模式按 manifest 顺序下载，HTTP Range `.partial` 续传，主/回退 URL 轮换重试，逐文件进度与总进度，SHA-256 校验后原子 rename 到 `<stateDir>/media`；缓存命中时始终重新校验哈希后直接本地播放。server 新增 `GET /api/media`（首次打开触发下载）、`GET /api/media/status`、`POST /api/media/retry`、`/media/<name>`（只服务已校验缓存），`/api/health` 暴露 `mediaReady/mediaPhase/mediaStatus`；host 仅把 3 KB manifest 复制到 runtime，绝不删除/覆盖 `<stateDir>/media` 已有缓存。前端 `src/wallpaper/{media-client.js,video-layer.js}` 首次冷缓存显示「正在缓存壁纸视频 N% · 文件/已下载/总数/进度条」，离线/失败显示「网络不可用 · 视频尚未缓存」+「重试下载」，ready 后切回与 0.3.27 完全相同的纯视频 DOM/播放/随机瞬时切换观感（满幅 16:9、`object-fit: contain`、四边羽化、`transition: 0s`、正常播放时 0 按钮）。
