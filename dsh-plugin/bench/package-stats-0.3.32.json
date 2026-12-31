@@ -1,0 +1,63 @@
+{
+  "schema": "scidata-package-stats/v1",
+  "pluginVersion": "0.3.32",
+  "generatedAt": "2026-12-31T04:37:30.797Z",
+  "source": "published npm tarball built by publish-version.ps1 from main commit a4b278fce14a8b47bf2158afeae113b99df9f34c (merge of PR #85); independently verified via npm pack dsh-scidata-plugin@0.3.32",
+  "tarballBytes": 8359876,
+  "unpackedBytes": 10171731,
+  "files": 40,
+  "sha256": "CFCD0DECDF130CF3A6BAAC017169FB13C3E429F1000457EE6ECAE341B358DA08",
+  "shasum": "89e02898083f43ae561a343b81a34b2e83bcf325",
+  "integrity": "sha512-eVZHDJtZXpx9hAmW7WBoKGcKPilO27QcrCoFVuyNBkWOyHDMWFYKo14LP6fMXOYh8VisWW5KUjw1w91xb81QhA==",
+  "externalMedia": {
+    "releaseTag": "media-v1.1.0",
+    "previousReleaseTag": "media-v1.1.0",
+    "repository": "wwweeerrr123/scidata-pipeline",
+    "clips": 15,
+    "newClips": 0,
+    "totalBytes": 729311640,
+    "newClipBytes": 0,
+    "manifestBytes": 5349,
+    "manifestVersion": "1.1.0"
+  },
+  "previous": {
+    "version": "0.3.31",
+    "tarballBytes": 8351360,
+    "unpackedBytes": 10139039,
+    "files": 40,
+    "serverBytes": 264140,
+    "appJsBytes": 174192,
+    "appCssBytes": 89301,
+    "indexBytes": 204415,
+    "clientBytes": 101477
+  },
+  "delta": {
+    "tarballBytes": 8516,
+    "unpackedBytes": 32692,
+    "tarballPercent": 0.1,
+    "unpackedPercent": 0.32,
+    "files": 0,
+    "serverDeltaBytes": 5301,
+    "appJsDeltaBytes": 0,
+    "appCssDeltaBytes": 0,
+    "indexDeltaBytes": 9932,
+    "clientDeltaBytes": 5710
+  },
+  "libFiles": {
+    "floating-server.js": 269441,
+    "floating-app.js": 174192,
+    "floating-app.css": 89301,
+    "index.js": 214347,
+    "client.js": 107187
+  },
+  "note": "Registry-verified published 0.3.32 tarball. Feature: first-video priority + HTTP Range/streaming loopback playback with first-frame placeholder; remaining 14 clips download/verify silently in background and join the playlist as they become ready; single-ready clip replays smoothly on ended, 15/15 keeps instant random switching; compact cache prompt unchanged with no byte-size numbers. External media pack (15 clips, 729,311,640 B, manifest 1.1.0, 5,349 B), video visuals/full-bleed/edge fade, wallpaper-layer decoupling, read-only audit, confirm-before-clean, raw input read-only, 36-row raw.csv, derived single/batch delete, scroll retention, chart cards without zoom/scrollbar and Python core 1.0.4 unchanged. No MP4 files shipped (40 files, 0 mp4). Bench manifests are not part of npm files.",
+  "registryVerification": {
+    "version": "0.3.32",
+    "time": "2026-12-31T04:36:34.477Z",
+    "latest": "0.3.32",
+    "fileCount": 40,
+    "unpackedSize": 10171731,
+    "tarball": "https://registry.npmjs.org/dsh-scidata-plugin/-/dsh-scidata-plugin-0.3.32.tgz",
+    "independentNpmPackSha256": "CFCD0DECDF130CF3A6BAAC017169FB13C3E429F1000457EE6ECAE341B358DA08"
+  }
+}
