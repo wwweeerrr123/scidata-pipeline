@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.33 — 2026-12-31
+
+- **修复本地媒体服务误报离线（根因）**：原生悬浮窗退出调用 `NotifyServerShutdown()` → `POST /api/shutdown`，把与内嵌面板共享的 detached 回环媒体服务停掉；内嵌客户端仅有固定 `baseUrlRef`，一次 `/api/media` 失败即进入粘滞 `offline` 停止轮询，重试只打旧端口，且已有可播片段仍显示「网络不可用 · 视频尚未缓存」。
+- **服务自愈与重连**：`src/wallpaper/video-layer.js` 删除粘滞离线路径，新增 `serviceDown`、`adoptOpenedBase()`、`recoverLocalService()`、`scheduleRecovery()`：首次播放列表探测失败重试 2 次（420ms 间隔），仍失败且处于 managed/provisioning 时转入检查并经 host `open(sessionId)` 重启/重新发现服务、adopt 新 baseUrl、刷新播放列表；轮询连续 3 次失败转入检查 + 指数退避恢复（500/800ms 递增，上限 10s）；`handleRetry` 先对当前 base 重试，失败则经 host open 恢复后 adopt；`media-client.js` 首探超时提升到 15000ms。新增文案：「正在恢复本地媒体服务… / 已缓存的视频会继续播放。」「部分视频待缓存 · 点击重试」「本地媒体服务暂时不可用 · 点击重试」；仅无任何可播片段时才显示「网络不可用 · 视频尚未缓存」；`floating/window/SciDataFloatingWindow.cs` 移除窗口关闭/托盘退出时的 `/api/shutdown` 调用，共享服务生命周期归插件 host。
+- **保持不变**：15 段视频外置按需下载缓存与清单/哈希/Release 未改，缓存提示无体积数字；满幅 16:9、四边渐隐、首帧占位、HTTP Range 流式边下边播、后台静默缓存、单片段 `ended` 重播、15/15 后随机瞬时切换；壁纸/视频层解耦；只读审计、确认后才清洗、原始文件只读、36 行 `raw.csv`、派生单删/批量删与确认、图表无缩放/底拖线、悬浮窗滚动不回顶、Python 核心 1.0.4 均未回退。
+- **版本与验证**：`package.json` / `src/version.ts` / `STYLES_VERSION` 与 `WALLPAPER_STYLES_VERSION` / 浮窗 fallback 统一升至 **0.3.33**；`client.js` 117,280 B；`npm run check` 通过（10 文件、TS **333/333**，新增轮询自愈、重试经 host 新 base 恢复、首次瞬断重试与 C# 不再调用 shutdown 断言）；`npm run audit -- --check` **23/23**（`bench/audit-0.3.33.json`）；`bench/dashboard-data-0.3.33.json` 继承 0.3.32 seed 仅更新 `pluginVersion`；无新增运行依赖（仍仅 `yaml@2.9.1`）。真实隔离 DSH 0.4.0-rc.2 UAT：停服后 watchdog 自动经 host 拉起新服务并恢复播放（0 异常）；7 段缓存离线卡片「部分视频待缓存 · 点击重试」且停服后点击重试经 host 重启恢复（0 异常、0 禁止文案）；慢速 origin 全流程回归首视频 4068 ms 播放（`phase=downloading/readyCount=0/streaming=true/count=1/1920×1080/readyState=4`）、15/15 后随机瞬切 `12→14`（4K、`transition=0s`）、0 异常/控制台错误/失败请求；悬浮窗 `v0.3.33` 12 卡/6 KPI/36 行/无缩放控件与底拖线/滚动保持 260。真实截图与探针见 `tmp/uat-0333-repro/`、`tmp/uat-0333/`，发布回执见 `publish/release-0.3.33-receipt.md`。
+
 ## 0.3.32 — 2026-12-31
 
 - **首视频优先 + 边下边播**：`src/floating/media/cache.ts` / `contract.ts` 改为先下载 `manifest.items[0]`（`dashboard-01.mp4`），下载中的 `.partial` 以 `streaming: true` 条目暴露（`playable()` / `resolvePlayable()` / `status().streaming/streamingName`），其余 14 段继续后台顺序下载并在 SHA-256 校验通过后加入 `list()`/播放列表；`src/floating/server.ts` 的 `/api/media` 返回 streaming 主片（只读取 verified 的 `/api/health` 不触发下载），`/media/<name>` 新增 `Range` 解析（206/`Content-Range`/416）、`HEAD` 与 async generator `streamRange` 对已落盘字节分块输出/等待下载推进（含背压与断连销毁）；离线/失败仅通过显式 `/api/media/retry` 重试，避免状态轮询自动重启下载。

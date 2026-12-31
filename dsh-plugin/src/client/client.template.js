@@ -103,6 +103,12 @@ const NS = 'scidataFeedback';
       dashboardVideoProvisionVerifying: '正在校验视频完整性…',
       dashboardVideoProvisionOffline: '网络不可用 · 视频尚未缓存',
       dashboardVideoProvisionOfflineHint: '无法连接资源服务器。请联网后点击重试；下载完成后会校验完整性并缓存在本机。',
+      dashboardVideoProvisionPartialOffline: '部分视频待缓存 · 点击重试',
+      dashboardVideoProvisionPartialOfflineHint: '已缓存的视频可继续播放；剩余视频将在网络恢复后继续缓存。',
+      dashboardVideoProvisionReconnecting: '正在恢复本地媒体服务…',
+      dashboardVideoProvisionReconnectingHint: '已缓存的视频会继续播放。',
+      dashboardVideoProvisionServiceOffline: '本地媒体服务暂时不可用 · 点击重试',
+      dashboardVideoProvisionServiceOfflineHint: '请稍候重试，本地服务恢复后会自动继续播放。',
       dashboardVideoProvisionError: '视频资源加载失败',
       dashboardVideoRetry: '重试下载',
       dashboardVideoRetrying: '正在重试…',
@@ -189,6 +195,12 @@ const NS = 'scidataFeedback';
       dashboardVideoProvisionVerifying: 'Verifying video integrity…',
       dashboardVideoProvisionOffline: 'Offline · videos are not cached yet',
       dashboardVideoProvisionOfflineHint: 'Cannot reach the resource server. Reconnect and retry; clips are integrity-checked and cached locally after download.',
+      dashboardVideoProvisionPartialOffline: 'Some videos still caching · Retry',
+      dashboardVideoProvisionPartialOfflineHint: 'Cached videos keep playing; remaining clips resume when the network returns.',
+      dashboardVideoProvisionReconnecting: 'Restoring local media service…',
+      dashboardVideoProvisionReconnectingHint: 'Cached videos keep playing while reconnecting.',
+      dashboardVideoProvisionServiceOffline: 'Local media service temporarily unavailable · Retry',
+      dashboardVideoProvisionServiceOfflineHint: 'Please retry in a moment; playback resumes automatically once the local service is back.',
       dashboardVideoProvisionError: 'Video resource failed to load',
       dashboardVideoRetry: 'Retry download',
       dashboardVideoRetrying: 'Retrying…',
@@ -258,7 +270,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // unstyled (raw text / broken layout / missing video). Always refresh the
     // stylesheet when its content or version changed.
     const STYLES_ID = 'dsh-sd-styles';
-    const STYLES_VERSION = '0.3.32';
+    const STYLES_VERSION = '0.3.33';
     function ensureStyles() {
       if (typeof document === 'undefined' || !document.head) return undefined;
       const existing = document.getElementById(STYLES_ID);

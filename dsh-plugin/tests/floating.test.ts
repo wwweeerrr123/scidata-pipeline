@@ -577,10 +577,12 @@ describe('floating host helpers', () => {
     expect(cs).toContain('RestoreFromHidden')
     expect(cs).toContain('--showflag')
     expect(cs).toContain('ShowBalloonTip')
-    // 0.3.25: tray exit / real window exit tells the detached loopback server
-    // to shut down so it never lingers with streamed video files open.
-    expect(cs).toContain('NotifyServerShutdown')
-    expect(cs).toContain('/api/shutdown')
+    // 0.3.33: the native floating window no longer shuts down the shared
+    // detached loopback server when its tray/window closes — the in-tab
+    // 「数据面板」 may still be playing through that server. The plugin host
+    // owns the server lifetime (close/plugin unload still POSTs /api/shutdown).
+    expect(cs).not.toContain('NotifyServerShutdown')
+    expect(cs).not.toContain('/api/shutdown')
     // 0.3.12: the single-instance mutex is keyed by the profile's state path,
     // not a session-wide constant that a second DSH profile / stray test
     // window could hold while the DSH video tab degrades to the blurred fallback.
@@ -634,7 +636,7 @@ describe('floating host helpers', () => {
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.32')
+      expect(snapshot.pluginVersion).toBe('0.3.33')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)
