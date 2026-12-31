@@ -588,7 +588,8 @@ describe('floating host helpers', () => {
     expect(cs).toContain('uint hash = 2166136261u')
     expect(cs).not.toContain('SciDataFloatingWindowHost_SingleInstance')
     expect(cs).not.toContain('$"') // must stay C# 5 compatible for in-box csc.exe
-    // 0.3.14: old loop clip removed; seven new playlist clips are bundled.
+    // 0.3.14: old loop clip removed; the legacy seven playlist clips remain in the checkout.
+    // 0.3.30: new clips 08-15 are release-only assets (not committed), so CI verifies the bundled seven.
     expect(existsSync(join(root, 'floating/media/dashboard-loop.mp4'))).toBe(false)
     for (let index = 1; index <= 7; index += 1) {
       const clip = join(root, `floating/media/dashboard-0${index}.mp4`)
@@ -626,12 +627,14 @@ describe('floating host helpers', () => {
       expect(norm(String(health.runtimeCwd))).toContain(`${norm(stateDir)}/runtime/0.3.4`)
       expect(norm(String(health.runtimeCwd)).startsWith(norm(pluginRoot))).toBe(false)
       expect(norm(String(health.mediaDir))).toBe(`${norm(stateDir)}/media`)
-      expect(health.mediaCount).toBe(7)
+      expect(health.mediaStatus.totalCount).toBe(15)
+      expect(health.mediaCount).toBeGreaterThanOrEqual(7)
+      expect(health.mediaCount).toBeLessThanOrEqual(15)
       expect(existsSync(join(stateDir, 'runtime', '0.3.4', 'runtime.json'))).toBe(true)
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.29')
+      expect(snapshot.pluginVersion).toBe('0.3.30')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)

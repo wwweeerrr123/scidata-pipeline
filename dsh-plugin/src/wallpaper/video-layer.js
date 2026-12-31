@@ -51,7 +51,7 @@ function createSciDataWallpaperLayer(React) {
   // its own CSS, so removing or upgrading cleaning/audit UI code can never
   // leave the video background unstyled (and this module works standalone).
   const WALLPAPER_STYLES_ID = 'dsh-sd-wallpaper-styles'
-  const WALLPAPER_STYLES_VERSION = '0.3.29'
+  const WALLPAPER_STYLES_VERSION = '0.3.30'
   function ensureWallpaperStyles() {
     if (typeof document === 'undefined' || !document.head) return undefined
     try {
@@ -204,7 +204,7 @@ function createSciDataWallpaperLayer(React) {
         // First open on a cold (or partially cached) store: the remaining
         // clips are still downloading + verifying in the background. Show the
         // progress/retry card and wait for the full verified playlist so the
-        // finished playback always has all 7 clips. Any optimistic static src
+        // finished playback always has all 15 clips. Any optimistic static src
         // is cleared so it cannot loop on 404 responses.
         const total = result.status.totalCount || DASHBOARD_VIDEO_FILES.length
         playlistRef.current = []
@@ -591,7 +591,7 @@ function createSciDataWallpaperLayer(React) {
       // 0.3.28: while the first /api/media probe is in flight, an optimistic
       // static URL may 404 on a cold cache. Ignore it until the probe reports;
       // managed servers then clear the src and show download progress instead
-      // of cycling through all 7 clips and dropping to fallback.
+      // of cycling through all 15 clips and dropping to fallback.
       if (probePendingRef.current) return
       if (provisioningRef.current) return
       const current = currentSrcRef.current

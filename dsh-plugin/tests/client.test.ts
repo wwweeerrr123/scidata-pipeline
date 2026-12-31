@@ -890,14 +890,14 @@ describe('client.js video data panel (0.3.14)', () => {
     expect(video.getAttribute('playsinline')).not.toBeNull()
     expect(video.getAttribute('preload')).toBe('auto')
     expect(video.getAttribute('tabindex')).toBe('-1')
-    expect(page.getAttribute('data-video-count')).toBe('7')
+    expect(page.getAttribute('data-video-count')).toBe('15')
     expect(page.querySelectorAll('button, a, input, [role="button"]')).toHaveLength(0)
     React.act(() => { video.dispatchEvent(new Event('playing')) })
     expect(page.getAttribute('data-video-state')).toBe('playing')
     expect(page.getAttribute('data-video-status')).toBe('视频已就绪')
     // 0.3.14: a failed clip is skipped for the next playable clip; only when
     // every bundled clip fails does the page degrade to the CSS fallback.
-    for (let index = 0; index < 7; index += 1) {
+    for (let index = 0; index < 15; index += 1) {
       const current = find<HTMLVideoElement>('video.dsh-sd-video')
       React.act(() => { current.dispatchEvent(new Event('error')) })
     }
@@ -932,16 +932,16 @@ describe('client.js video data panel (0.3.14)', () => {
     const second = find<HTMLVideoElement>('video.dsh-sd-video')
     const secondSrc = second.src
     expect(secondSrc).not.toBe(firstSrc)
-    expect(secondSrc).toMatch(/^http:\/\/127\.0\.0\.1:4321\/media\/dashboard-0[2-7]\.mp4$/)
+    expect(secondSrc).toMatch(/^http:\/\/127\.0\.0\.1:4321\/media\/dashboard-(?:0[2-9]|1[0-5])\.mp4$/)
     expect(page.getAttribute('data-video-src')).toBe('ready')
-    expect(page.getAttribute('data-video-count')).toBe('7')
+    expect(page.getAttribute('data-video-count')).toBe('15')
     expect(load).toHaveBeenCalled()
     expect(play).toHaveBeenCalled()
     React.act(() => { second.dispatchEvent(new Event('ended')) })
     await flush(5)
     const thirdSrc = find<HTMLVideoElement>('video.dsh-sd-video').src
     expect(thirdSrc).not.toBe(secondSrc)
-    expect(thirdSrc).toMatch(/^http:\/\/127\.0\.0\.1:4321\/media\/dashboard-0[1-7]\.mp4$/)
+    expect(thirdSrc).toMatch(/^http:\/\/127\.0\.0\.1:4321\/media\/dashboard-(?:0[1-9]|1[0-5])\.mp4$/)
     expect(page.querySelectorAll('video')).toHaveLength(1)
     expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
     React.act(() => { find<HTMLVideoElement>('video.dsh-sd-video').dispatchEvent(new Event('playing')) })
@@ -1130,7 +1130,7 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush()
       const style = document.getElementById('dsh-sd-styles')!
       expect(style).toBe(stale)
-      expect(style.getAttribute('data-version')).toBe('0.3.29')
+      expect(style.getAttribute('data-version')).toBe('0.3.30')
       expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
       expect(style.textContent).toContain('.dsh-sd-dashboard-main')
       expect(style.textContent).toContain('.dsh-sd-video-page')
@@ -1260,6 +1260,7 @@ describe('client.js video data panel (0.3.14)', () => {
     // random switch on ended, loop removed).
     expect(source).toContain('dashboard-01.mp4')
     expect(source).toContain('dashboard-07.mp4')
+    expect(source).toContain('dashboard-15.mp4')
     expect(source).toContain('api/media')
     expect(source).toContain('onEnded: handleEnded')
     expect(source).not.toMatch(/loop:\s*true/)

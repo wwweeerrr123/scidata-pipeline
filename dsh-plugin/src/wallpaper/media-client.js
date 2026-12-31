@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SciData wallpaper resource layer — client protocol helpers (0.3.28)
+// SciData wallpaper resource layer — client protocol helpers (0.3.30)
 //
 // Pure resource/playlist logic: URL resolution, /api/media + /api/media/status
 // parsing, download progress normalization and random clip selection. It knows
@@ -15,6 +15,8 @@ const FLOATING_RESULT_PREFIX = 'SCIDATA_FLOATING_RESULT '
 // 0.3.28: clips are an out-of-package resource pack cached by the loopback
 // server; when the cache is still downloading the client waits for the
 // verified playlist and shows progress/retry instead of requesting 404s.
+// 0.3.30: playlist grows to 15 clips (legacy 7 + 8 release-only clips); the
+// authoritative list still comes from /api/media after cache verification.
 const DASHBOARD_VIDEO_FILES = [
   'dashboard-01.mp4',
   'dashboard-02.mp4',
@@ -23,6 +25,14 @@ const DASHBOARD_VIDEO_FILES = [
   'dashboard-05.mp4',
   'dashboard-06.mp4',
   'dashboard-07.mp4',
+  'dashboard-08.mp4',
+  'dashboard-09.mp4',
+  'dashboard-10.mp4',
+  'dashboard-11.mp4',
+  'dashboard-12.mp4',
+  'dashboard-13.mp4',
+  'dashboard-14.mp4',
+  'dashboard-15.mp4',
 ]
 
 function dashboardVideoSource(baseUrl, fileName) {
