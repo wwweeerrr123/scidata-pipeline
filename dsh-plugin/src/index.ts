@@ -47,7 +47,9 @@ export function apply(ctx: Context, config: ScidataPluginConfig = {}): void {
     throw new ScidataToolError('INVALID_CONFIG', `invalid dsh-scidata-plugin config: ${parsed.issues.join('; ')}`)
   }
   const bundle = createScidataBundle(parsed.value)
+  let cancelPrewarm: (() => void) | null = null
   ctx.effect(() => async () => {
+    try { cancelPrewarm?.(); cancelPrewarm = null } catch { /* best effort */ }
     bundle.dispose()
     // 0.3.25: when DSH unloads or updates the plugin, release the native
     // floating window + detached loopback server this process opened. The
@@ -69,6 +71,39 @@ export function apply(ctx: Context, config: ScidataPluginConfig = {}): void {
       scope.effect(() => scope.commands.register(command))
     }
   })
+  // 0.3.34: after the real Cordis host has finished loading this plugin, kick
+  // off a silent, delayed, low-priority background prewarm of the 15
+  // out-of-package wallpaper clips. It is fire-and-forget (never awaited by
+  // apply), opens no window/popup, and is skipped for unit-test mock contexts.
+  const maybePrewarm = scheduleSilentBackgroundPrewarm(ctx)
+  if (maybePrewarm) cancelPrewarm = maybePrewarm
+}
+
+function scheduleSilentBackgroundPrewarm(ctx: Context): (() => void) | null {
+  const env = process.env
+  if (env.VITEST || env.NODE_ENV === 'test') return null
+  if (env.SCIDATA_BACKGROUND_MEDIA === '0' || env.SCIDATA_BACKGROUND_MEDIA === 'false') return null
+  const raw = ctx as unknown as Record<string, unknown>
+  // Real Cordis contexts expose event/scope methods; lightweight unit-test
+  // mocks only implement tools/effect/inject and must not spawn processes.
+  if ((typeof raw.on !== 'function' || typeof raw.emit !== 'function') && !raw.events) return null
+  let cancelled = false
+  let hostCancel: (() => void) | null = null
+  let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    timer = null
+    if (cancelled) return
+    void import('./floating/host.ts').then((host) => {
+      if (cancelled) return
+      hostCancel = host.startBackgroundMediaPrewarm()
+    }).catch(() => { /* silent background prewarm */ })
+  }, 1200)
+  timer.unref?.()
+  return () => {
+    cancelled = true
+    if (timer) { clearTimeout(timer); timer = null }
+    try { hostCancel?.() } catch { /* best effort */ }
+    hostCancel = null
+  }
 }
 
 export * from './plugin.ts'

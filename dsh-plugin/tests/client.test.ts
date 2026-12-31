@@ -1138,7 +1138,7 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush()
       const style = document.getElementById('dsh-sd-styles')!
       expect(style).toBe(stale)
-      expect(style.getAttribute('data-version')).toBe('0.3.33')
+      expect(style.getAttribute('data-version')).toBe('0.3.34')
       expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
       expect(style.textContent).toContain('.dsh-sd-dashboard-main')
       expect(style.textContent).toContain('.dsh-sd-video-page')
@@ -1621,7 +1621,7 @@ describe('client.js video data panel (0.3.14)', () => {
   })
 
   it('0.3.33: a stopped loopback server self-heals through the host bridge instead of sticking offline', async () => {
-    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.33\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.33","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
+    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.34\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.34","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
     const execute = vi.fn(async () => ({
       ok: true,
       value: { result: { kind: 'success', text: execute.mock.calls.length > 1 ? NEW_RESULT : FLOATING_RESULT } },
@@ -1660,7 +1660,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (target.endsWith('/api/media')) {
           return { ok: true, status: 200, json: async () => ({
             ok: true,
-            version: '0.3.33',
+            version: '0.3.34',
             count: 1,
             media: mediaOf(['dashboard-01.mp4']),
             status: statusOf('downloading', false, { readyCount: 0, count: 0, streaming: true, streamingName: 'dashboard-01.mp4' }),
@@ -1674,7 +1674,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (target.endsWith('/api/media')) {
           return { ok: true, status: 200, json: async () => ({
             ok: true,
-            version: '0.3.33',
+            version: '0.3.34',
             count: 2,
             media: mediaOf(['dashboard-01.mp4', 'dashboard-02.mp4']),
             status: statusOf('ready', true),
@@ -1709,7 +1709,7 @@ describe('client.js video data panel (0.3.14)', () => {
   })
 
   it('0.3.33: retry after the loopback server died reopens/re-discovers it via the host bridge instead of retrying the dead port forever', async () => {
-    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.33\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.33","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
+    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.34\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.34","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
     const execute = vi.fn(async () => ({
       ok: true,
       value: { result: { kind: 'success', text: execute.mock.calls.length > 1 ? NEW_RESULT : FLOATING_RESULT } },
@@ -1744,7 +1744,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (target.endsWith('/api/media')) {
           return { ok: true, status: 200, json: async () => ({
             ok: true,
-            version: '0.3.33',
+            version: '0.3.34',
             count: 1,
             media: mediaOf(['dashboard-01.mp4']),
             status: statusOf('offline', false, 1, '断网或无法连接资源服务器：dashboard-08.mp4（fetch failed）'),
@@ -1764,7 +1764,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (target.endsWith('/api/media')) {
           return { ok: true, status: 200, json: async () => ({
             ok: true,
-            version: '0.3.33',
+            version: '0.3.34',
             count: 2,
             media: mediaOf(['dashboard-01.mp4', 'dashboard-02.mp4']),
             status: statusOf('ready', true, 2),
@@ -1836,7 +1836,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (mediaCalls === 1) throw new Error('temporary local hiccup')
         return { ok: true, status: 200, json: async () => ({
           ok: true,
-          version: '0.3.33',
+          version: '0.3.34',
           count: 1,
           media: [{ name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4', streaming: true }],
           status,
@@ -1871,7 +1871,7 @@ describe('client.js video data panel (0.3.14)', () => {
     expect(generated).not.toContain('formatWallpaperBytes')
     expect(videoLayerSource).toContain('bottom: clamp(48px, 7vh, 72px)')
     expect(videoLayerSource).toContain('width: min(330px, 100%)')
-    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.33'")
+    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.34'")
   })
 
   it('0.3.28: wallpaper/resource layer stays decoupled from cleaning, audit and derived-result logic', () => {

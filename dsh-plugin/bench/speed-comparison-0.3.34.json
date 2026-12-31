@@ -1,0 +1,35 @@
+{
+  "measuredAt": "2026-12-31T07:57:28.430Z",
+  "origin": {
+    "url": "http://127.0.0.1:51997",
+    "perConnectionRateBytesPerSec": 1048576,
+    "media": "15 real dashboard MP4 files (bytes and SHA-256 unchanged)",
+    "note": "Local deterministic rate-limited Range origin; not GitHub internet throughput (GitHub release link was unreachable/ECONNRESET on this host; see receipt)."
+  },
+  "old": {
+    "version": "0.3.33",
+    "firstClipReadyMs": 4494,
+    "firstTwoClipsReadyMs": 32469,
+    "maxActiveConnections": 1,
+    "maxStartBurst100ms": 1,
+    "requestCount": 2
+  },
+  "new": {
+    "version": "0.3.34",
+    "firstClipReadyMs": 4178,
+    "firstTwoClipsReadyMs": 12724,
+    "maxActiveConnections": 4,
+    "maxStartBurst100ms": 4,
+    "requestCount": 10,
+    "diagnostics": {
+      "rangeSupported": true,
+      "downloadMode": "parallel-range",
+      "concurrency": 4,
+      "chunkSizeBytes": 4194304
+    }
+  },
+  "speedup": {
+    "firstClip": 1.08,
+    "firstTwoClips": 2.55
+  }
+}

@@ -647,16 +647,27 @@ async function stopStaleFloatingRuntime(ctx: ResolvedContext, paths: FloatingPat
   } catch { /* stale markers are harmless; the next spawn overwrites them */ }
 }
 
+export interface EnsureFloatingServerOptions {
+  /** 0.3.34: silently pre-download the 15 wallpaper clips as soon as the detached server listens. */
+  readonly prewarm?: boolean
+  /** 0.3.34: mark the detached prewarm server below-normal priority. */
+  readonly lowPriority?: boolean
+  /** 0.3.34: lets plugin teardown cancel an in-flight background prewarm spawn. */
+  readonly isCancelled?: () => boolean
+}
+
 /** Start (or reuse) the detached loopback server that serves the floating panel. */
 export async function ensureFloatingServer(
   ctx: ResolvedContext,
   seed: JsonRecord | null,
+  extra: EnsureFloatingServerOptions = {},
 ): Promise<{ info: FloatingServerInfo; reused: boolean; spawnedPid: number | null }> {
   const paths = floatingPaths(ctx)
   const { mkdir, unlink } = await import('node:fs/promises')
   await mkdir(ctx.stateDir, { recursive: true })
   const existing = await readJsonFile<FloatingServerInfo>(paths.serverJson)
-  if (existing && existing.port > 0 && pidAlive(existing.pid)) {
+  const sameOwner = existing?.parentPid === undefined || existing.parentPid === null || existing.parentPid === process.pid
+  if (existing && existing.port > 0 && pidAlive(existing.pid) && sameOwner) {
     const health = await httpJson(ctx, serverHealthUrl(existing), { timeoutMs: 900 })
     if (health.ok && health.json?.ok === true && serverVersionMatches(health.json.version, ctx.version)) {
       activeFloatingStateDirs.add(ctx.stateDir)
@@ -670,12 +681,24 @@ export async function ensureFloatingServer(
     await stopStaleFloatingRuntime(ctx, paths)
   } else if (existing) {
     if (pidAlive(existing.pid)) {
-      await killPidTree(ctx, existing.pid)
-      const deadline = ctx.now() + 1000
-      while (ctx.now() < deadline && pidAlive(existing.pid)) await ctx.sleep(60)
+      if (existing.parentPid !== undefined && existing.parentPid !== null && existing.parentPid !== process.pid) {
+        // 0.3.34: do not reuse an orphaned prewarm server from a previous DSH
+        // process; ask it to pause/exit cleanly (persisting its Range
+        // breakpoints) before spawning this process's owner runtime.
+        const oldPort = existing.port
+        if (oldPort > 0) await httpJson(ctx, `http://127.0.0.1:${oldPort}/api/shutdown`, { method: 'POST', timeoutMs: 900 })
+        const oldDeadline = ctx.now() + 1500
+        while (ctx.now() < oldDeadline && pidAlive(existing.pid)) await ctx.sleep(70)
+      }
+      if (pidAlive(existing.pid)) {
+        await killPidTree(ctx, existing.pid)
+        const deadline = ctx.now() + 1000
+        while (ctx.now() < deadline && pidAlive(existing.pid)) await ctx.sleep(60)
+      }
     }
     await unlink(paths.serverJson).catch(() => {})
   }
+  if (extra.isCancelled?.()) throw new Error('floating server start cancelled')
   // 0.3.25: stage the server bundle, assets, native-window sources and video
   // playlist under `<stateDir>` before spawning. The detached runtime must
   // never execute from, set its cwd to, or stream media out of the installed
@@ -685,6 +708,7 @@ export async function ensureFloatingServer(
   if (!(await pathExists(runtimePaths.serverScript))) {
     throw new Error(`floating server bundle missing after staging: ${runtimePaths.serverScript}`)
   }
+  if (extra.isCancelled?.()) throw new Error('floating server start cancelled')
   const args = [
     runtimePaths.serverScript,
     '--state-dir', ctx.stateDir,
@@ -694,7 +718,10 @@ export async function ensureFloatingServer(
     '--assets-dir', runtimePaths.assetsDir,
     '--media-dir', runtimePaths.mediaDir,
     '--media-manifest', runtimePaths.runtimeMediaManifest,
+    '--parent-pid', String(process.pid),
   ]
+  if (extra.prewarm === true) args.push('--media-prewarm')
+  if (extra.lowPriority === true) args.push('--low-priority')
   if (ctx.pythonPath) args.push('--python', ctx.pythonPath)
   if (ctx.workspaceDir) args.push('--workspace-dir', ctx.workspaceDir)
   if (ctx.sessionId) args.push('--session-id', ctx.sessionId)
@@ -710,6 +737,10 @@ export async function ensureFloatingServer(
   child.unref?.()
   const deadline = ctx.now() + ctx.startTimeoutMs
   while (ctx.now() < deadline) {
+    if (extra.isCancelled?.()) {
+      await killPidTree(ctx, child.pid)
+      throw new Error('floating server start cancelled')
+    }
     await ctx.sleep(120)
     const info = await readJsonFile<FloatingServerInfo>(paths.serverJson)
     if (info && info.port > 0 && (info.pid === child.pid || pidAlive(info.pid))) {
@@ -1068,6 +1099,47 @@ export async function closeFloatingWindow(options: FloatingHostOptions = {}): Pr
   return { ...status, message: '系统浮窗已关闭' }
 }
 
+interface BackgroundPrewarmTask {
+  cancelled: boolean
+  promise: Promise<void>
+}
+
+const activeBackgroundPrewarms = new Set<BackgroundPrewarmTask>()
+
+/**
+ * 0.3.34: DSH plugin host initialization schedules this silent background
+ * prewarm. It starts (or reuses) the detached loopback runtime with
+ * `--media-prewarm --low-priority --parent-pid`, never opens a native window
+ * and never blocks DSH startup/chat. The detached runtime downloads the 15
+ * out-of-package clips into `<stateDir>/media` via Range chunks, writes
+ * resumable breakpoints, and stops gracefully when the parent DSH process
+ * exits. Returns a cancel hook for plugin teardown.
+ */
+export function startBackgroundMediaPrewarm(options: FloatingHostOptions = {}): () => void {
+  const task: BackgroundPrewarmTask = { cancelled: false, promise: Promise.resolve() }
+  const run = async (): Promise<void> => {
+    if (task.cancelled) return
+    const ctx = resolveContext(options)
+    try {
+      await ensureFloatingServer(ctx, null, {
+        prewarm: true,
+        lowPriority: true,
+        isCancelled: () => task.cancelled,
+      })
+      if (task.cancelled) await stopStaleFloatingRuntime(ctx, floatingPaths(ctx))
+    } catch { /* silent background work must never surface a popup or block the host */ }
+  }
+  task.promise = run().catch(() => {}).finally(() => {
+    activeBackgroundPrewarms.delete(task)
+  })
+  activeBackgroundPrewarms.add(task)
+  return () => { task.cancelled = true }
+}
+
+export function isBackgroundMediaPrewarmActive(): boolean {
+  return activeBackgroundPrewarms.size > 0
+}
+
 /**
  * Stop every floating runtime launched by this plugin process (used by the
  * Cordis unload disposer). Bounded and best-effort: never throws, never scans
@@ -1075,6 +1147,14 @@ export async function closeFloatingWindow(options: FloatingHostOptions = {}): Pr
  * read-only user data.
  */
 export async function shutdownActiveFloatingRuntime(): Promise<void> {
+  const prewarms = [...activeBackgroundPrewarms]
+  for (const task of prewarms) task.cancelled = true
+  if (prewarms.length > 0) {
+    await Promise.race([
+      Promise.allSettled(prewarms.map((task) => task.promise)),
+      new Promise<void>((resolve) => { const timer = setTimeout(resolve, 1800); timer.unref?.() }),
+    ])
+  }
   const stateDirs = [...activeFloatingStateDirs]
   activeFloatingStateDirs.clear()
   for (const stateDir of stateDirs) {

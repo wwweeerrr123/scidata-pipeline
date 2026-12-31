@@ -20,6 +20,8 @@ export interface FloatingServerInfo {
   readonly version: string
   readonly auditDir: string | null
   readonly projectRoot: string | null
+  /** 0.3.34: DSH host pid that owns this detached prewarm/panel runtime. */
+  readonly parentPid?: number | null
 }
 
 export interface FloatingWindowState {

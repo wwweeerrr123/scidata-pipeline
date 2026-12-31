@@ -15,7 +15,7 @@
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, open, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir, rename, rm, stat, truncate, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import {
   MEDIA_NAME_RE,
@@ -70,9 +70,161 @@ export interface MediaLayerOptions {
   readonly requestTimeoutMs?: number
   readonly idleTimeoutMs?: number
   readonly now?: () => number
+  /** 0.3.34: max concurrent HTTP Range connections per clip (low-priority background default 4). */
+  readonly downloadConcurrency?: number
+  /** 0.3.34: fixed Range chunk size for segmented downloads (default 4 MiB). */
+  readonly chunkSizeBytes?: number
 }
 
 const CACHE_MANIFEST = '.manifest.json'
+const PARTIAL_STATE_SCHEMA = 'scidata-wallpaper-partial/v1'
+const DEFAULT_DOWNLOAD_CONCURRENCY = 4
+const DEFAULT_CHUNK_SIZE_BYTES = 4 * 1024 * 1024
+
+class RangeUnsupportedError extends Error {
+  constructor(message = 'range unsupported') {
+    super(message)
+    this.name = 'RangeUnsupportedError'
+  }
+}
+
+interface PartialStateRecord {
+  index?: unknown
+  bytes?: unknown
+  sha256?: unknown
+}
+
+interface PartialStateFile {
+  schema?: unknown
+  name?: unknown
+  bytes?: unknown
+  sha256?: unknown
+  chunkSize?: unknown
+  updatedAt?: unknown
+  completed?: unknown
+}
+
+class PartialProgress {
+  readonly asset: MediaAsset
+  readonly chunkSize: number
+  readonly chunkCount: number
+  readonly completed = new Map<number, string>()
+  readonly active = new Map<number, number>()
+
+  constructor(asset: MediaAsset, chunkSize: number) {
+    this.asset = asset
+    const normalized = Number.isFinite(chunkSize) && chunkSize > 0 ? Math.max(1, Math.trunc(chunkSize)) : DEFAULT_CHUNK_SIZE_BYTES
+    this.chunkSize = normalized
+    this.chunkCount = Math.max(1, Math.ceil(asset.bytes / normalized))
+  }
+
+  chunkStart(index: number): number {
+    return index * this.chunkSize
+  }
+
+  chunkLength(index: number): number {
+    return Math.max(0, Math.min(this.asset.bytes, (index + 1) * this.chunkSize) - index * this.chunkSize)
+  }
+
+  chunkEnd(index: number): number {
+    return this.chunkStart(index) + this.chunkLength(index) - 1
+  }
+
+  /** Contiguous downloaded prefix, including progressive writes to the frontier chunk. */
+  contiguous(): number {
+    let prefix = 0
+    for (let index = 0; index < this.chunkCount; index += 1) {
+      const length = this.chunkLength(index)
+      if (this.completed.has(index)) {
+        prefix += length
+        continue
+      }
+      const activeBytes = this.active.get(index) ?? 0
+      prefix += Math.max(0, Math.min(length, activeBytes))
+      break
+    }
+    return Math.min(this.asset.bytes, prefix)
+  }
+
+  missingChunks(): number[] {
+    const out: number[] = []
+    for (let index = 0; index < this.chunkCount; index += 1) {
+      if (!this.completed.has(index)) out.push(index)
+    }
+    return out
+  }
+
+  setActive(index: number, bytes: number): void {
+    const length = this.chunkLength(index)
+    this.active.set(index, Math.max(0, Math.min(length, Math.trunc(bytes))))
+  }
+
+  markCompleted(index: number, sha256: string): void {
+    this.completed.set(index, sha256)
+    this.active.delete(index)
+  }
+
+  resetAll(): void {
+    this.completed.clear()
+    this.active.clear()
+  }
+}
+
+async function sha256FileRange(path: string, start: number, length: number): Promise<string> {
+  if (length <= 0) return createHash('sha256').digest('hex')
+  const handle = await open(path, 'r')
+  try {
+    const hash = createHash('sha256')
+    let position = start
+    let remaining = length
+    const buffer = Buffer.allocUnsafe(Math.min(256 * 1024, Math.max(1, length)))
+    while (remaining > 0) {
+      const want = Math.min(buffer.length, remaining)
+      const { bytesRead } = await handle.read(buffer, 0, want, position)
+      if (bytesRead <= 0) throw new Error('unexpected EOF while hashing partial chunk')
+      hash.update(buffer.subarray(0, bytesRead))
+      position += bytesRead
+      remaining -= bytesRead
+    }
+    return hash.digest('hex')
+  } finally {
+    await handle.close().catch(() => {})
+  }
+}
+
+async function sha256HandleRange(handle: Awaited<ReturnType<typeof open>>, start: number, length: number): Promise<string> {
+  const hash = createHash('sha256')
+  let position = start
+  let remaining = length
+  const buffer = Buffer.allocUnsafe(Math.min(256 * 1024, Math.max(1, length)))
+  while (remaining > 0) {
+    const want = Math.min(buffer.length, remaining)
+    const { bytesRead } = await handle.read(buffer, 0, want, position)
+    if (bytesRead <= 0) throw new Error('unexpected EOF while verifying chunk')
+    hash.update(buffer.subarray(0, bytesRead))
+    position += bytesRead
+    remaining -= bytesRead
+  }
+  return hash.digest('hex')
+}
+
+function parseContentRange(value: string | null | undefined): { start: number; end: number; total: number } | null {
+  if (typeof value !== 'string') return null
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/.exec(value.trim())
+  if (!match) return null
+  const start = Number(match[1])
+  const end = Number(match[2])
+  const total = Number(match[3])
+  if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(total) || start < 0 || end < start || total <= end) return null
+  return { start, end, total }
+}
+
+function cancelResponse(response: Response | null | undefined): void {
+  try {
+    const body = response?.body
+    if (body && typeof body.cancel === 'function') void body.cancel().catch(() => {})
+  } catch { /* body already consumed or locked */ }
+}
 
 interface CacheMetadata {
   schema?: string
@@ -152,14 +304,19 @@ class ManagedMediaLayer implements MediaLayer {
   private readonly requestTimeoutMs: number
   private readonly idleTimeoutMs: number
   private readonly now: () => number
+  private readonly downloadConcurrency: number
+  private readonly chunkSizeBytes: number
 
   private initPromise: Promise<void> | null = null
   private runPromise: Promise<void> | null = null
   private controller: AbortController | null = null
+  private readonly activeControllers = new Set<AbortController>()
   private disposed = false
 
   private verified = new Map<string, MediaEntry>()
   private partialBytes = new Map<string, number>()
+  private progressByAsset = new Map<string, PartialProgress>()
+  private progressWrites = new Map<string, Promise<void>>()
   private dataWaiters = new Map<string, Set<() => void>>()
   private phase: MediaPhase = 'idle'
   private current: string | null = null
@@ -169,6 +326,8 @@ class ManagedMediaLayer implements MediaLayer {
   private source: MediaStatus['source'] = 'none'
   private attempts = 0
   private updatedAt = ''
+  private rangeSupported: boolean | null = null
+  private downloadMode: MediaStatus['downloadMode'] = 'none'
 
   constructor(manifest: MediaManifest, options: MediaLayerOptions) {
     this.manifest = manifest
@@ -182,6 +341,8 @@ class ManagedMediaLayer implements MediaLayer {
     // connections while genuine offline states fail fast on connect errors.
     this.idleTimeoutMs = Math.max(1000, Math.trunc(options.idleTimeoutMs ?? 60000))
     this.now = options.now ?? (() => Date.now())
+    this.downloadConcurrency = Math.max(1, Math.min(16, Math.trunc(options.downloadConcurrency ?? DEFAULT_DOWNLOAD_CONCURRENCY)))
+    this.chunkSizeBytes = Math.max(64 * 1024, Math.trunc(options.chunkSizeBytes ?? DEFAULT_CHUNK_SIZE_BYTES))
     this.updatedAt = sessionTimestamp(this.now)
   }
 
@@ -191,6 +352,113 @@ class ManagedMediaLayer implements MediaLayer {
 
   private partialPath(name: string): string {
     return join(this.cacheDir, `.${name}.partial`)
+  }
+
+  private partialStatePath(name: string): string {
+    return join(this.cacheDir, `.${name}.partial.json`)
+  }
+
+  private async clearPartialArtifacts(asset: MediaAsset): Promise<void> {
+    await this.flushProgressWrites(asset.name)
+    await rm(this.partialPath(asset.name), { force: true }).catch(() => {})
+    await rm(this.partialStatePath(asset.name), { force: true }).catch(() => {})
+    this.partialBytes.delete(asset.name)
+    this.progressByAsset.delete(asset.name)
+  }
+
+  private async flushProgressWrites(name: string): Promise<void> {
+    const pending = this.progressWrites.get(name)
+    if (pending) await pending.catch(() => {})
+  }
+
+  private persistProgress(asset: MediaAsset, progress: PartialProgress): Promise<void> {
+    const snapshot = {
+      schema: PARTIAL_STATE_SCHEMA,
+      name: asset.name,
+      bytes: asset.bytes,
+      sha256: asset.sha256,
+      chunkSize: progress.chunkSize,
+      updatedAt: sessionTimestamp(this.now),
+      completed: [...progress.completed.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([index, sha256]) => ({ index, bytes: progress.chunkLength(index), sha256 })),
+    }
+    const previous = this.progressWrites.get(asset.name) ?? Promise.resolve()
+    const next = previous.catch(() => {}).then(async () => {
+      await writeJsonAtomic(this.partialStatePath(asset.name), snapshot)
+    }).catch(() => {})
+    this.progressWrites.set(asset.name, next)
+    return next
+  }
+
+  /**
+   * 0.3.34: rebuild per-clip chunk progress from the `.partial` file + sidecar.
+   * Completed chunks are re-hashed against their recorded SHA-256; a bad chunk
+   * is discarded and re-fetched. Legacy sequential `.partial` files (0.3.32/
+   * 0.3.33) are upgraded in-place: fully covered chunks are kept and the
+   * frontier chunk resumes from its already-written prefix.
+   */
+  private async loadProgressFor(asset: MediaAsset): Promise<PartialProgress> {
+    const partialPath = this.partialPath(asset.name)
+    const statePath = this.partialStatePath(asset.name)
+    const fileSize = await safeStatSize(partialPath)
+    if (fileSize <= 0) {
+      if (fileSize === 0) await unlink(partialPath).catch(() => {})
+      await unlink(statePath).catch(() => {})
+      return new PartialProgress(asset, this.chunkSizeBytes)
+    }
+    if (fileSize > asset.bytes) {
+      await rm(partialPath, { force: true }).catch(() => {})
+      await rm(statePath, { force: true }).catch(() => {})
+      return new PartialProgress(asset, this.chunkSizeBytes)
+    }
+    let parsed: PartialStateFile | null = null
+    try {
+      const raw: unknown = JSON.parse((await readFile(statePath, 'utf8')).replace(/^\uFEFF/, ''))
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsed = raw as PartialStateFile
+    } catch { /* no sidecar */ }
+    if (
+      parsed
+      && parsed.schema === PARTIAL_STATE_SCHEMA
+      && parsed.name === asset.name
+      && parsed.bytes === asset.bytes
+      && String(parsed.sha256 ?? '').toLowerCase() === asset.sha256
+      && typeof parsed.chunkSize === 'number'
+      && Number.isFinite(parsed.chunkSize)
+      && parsed.chunkSize > 0
+      && Array.isArray(parsed.completed)
+    ) {
+      const progress = new PartialProgress(asset, parsed.chunkSize)
+      for (const rawRecord of parsed.completed as PartialStateRecord[]) {
+        if (!rawRecord || typeof rawRecord !== 'object') continue
+        const index = typeof rawRecord.index === 'number' ? Math.trunc(rawRecord.index) : -1
+        if (index < 0 || index >= progress.chunkCount) continue
+        const length = progress.chunkLength(index)
+        if (rawRecord.bytes !== length) continue
+        const recorded = typeof rawRecord.sha256 === 'string' ? rawRecord.sha256.toLowerCase() : ''
+        if (!/^[a-f0-9]{64}$/.test(recorded)) continue
+        const end = progress.chunkEnd(index)
+        if (fileSize < end + 1) continue
+        const actual = await sha256FileRange(partialPath, progress.chunkStart(index), length).catch(() => '')
+        if (actual === recorded) progress.completed.set(index, recorded)
+      }
+      return progress
+    }
+    // Legacy sequential partial: contiguous prefix with no chunk sidecar.
+    const progress = new PartialProgress(asset, this.chunkSizeBytes)
+    const prefix = Math.min(fileSize, asset.bytes)
+    const fullChunks = Math.min(progress.chunkCount, Math.floor(prefix / progress.chunkSize))
+    for (let index = 0; index < fullChunks; index += 1) {
+      const length = progress.chunkLength(index)
+      if (length <= 0) continue
+      const hash = await sha256FileRange(partialPath, progress.chunkStart(index), length).catch(() => '')
+      if (hash) progress.completed.set(index, hash)
+    }
+    if (fullChunks < progress.chunkCount) {
+      const remainder = prefix - progress.chunkStart(fullChunks)
+      if (remainder > 0) progress.active.set(fullChunks, Math.min(progress.chunkLength(fullChunks), remainder))
+    }
+    return progress
   }
 
   private streamableName(): string | null {
@@ -281,7 +549,9 @@ class ManagedMediaLayer implements MediaLayer {
       const size = await safeStatSize(path)
       if (size <= 0) {
         if (size === 0) await unlink(path).catch(() => {})
-        this.partialBytes.set(asset.name, await safeStatSize(this.partialPath(asset.name)))
+        const progress = await this.loadProgressFor(asset)
+        this.progressByAsset.set(asset.name, progress)
+        this.partialBytes.set(asset.name, progress.contiguous())
         continue
       }
       if (size === asset.bytes) {
@@ -294,18 +564,23 @@ class ManagedMediaLayer implements MediaLayer {
           this.verified.set(asset.name, { name: asset.name, path, bytes: asset.bytes, sha256: asset.sha256 })
           cacheHitFiles += 1
           await unlink(this.partialPath(asset.name)).catch(() => {})
+          await unlink(this.partialStatePath(asset.name)).catch(() => {})
           this.partialBytes.delete(asset.name)
+          this.progressByAsset.delete(asset.name)
           continue
         }
       }
       // Corrupted or wrong-size cache file: remove only this manifest-named cache file.
       await rm(path, { force: true }).catch(() => {})
-      this.partialBytes.set(asset.name, await safeStatSize(this.partialPath(asset.name)))
+      const progress = await this.loadProgressFor(asset)
+      this.progressByAsset.set(asset.name, progress)
+      this.partialBytes.set(asset.name, progress.contiguous())
     }
     if (this.verified.size === this.manifest.items.length) {
       this.phase = 'ready'
       this.cacheHit = true
       this.source = 'cache'
+      this.downloadMode = 'cache'
       this.updatedAt = sessionTimestamp(this.now)
       await this.writeMetadata().catch(() => {})
     } else if (cacheHitFiles > 0) {
@@ -382,6 +657,10 @@ class ManagedMediaLayer implements MediaLayer {
       streamingName: streaming ? primary : null,
       updatedAt: this.updatedAt,
       items,
+      ...(this.rangeSupported === null ? {} : { rangeSupported: this.rangeSupported }),
+      downloadMode: this.downloadMode,
+      concurrency: this.downloadConcurrency,
+      chunkSizeBytes: this.chunkSizeBytes,
     }
   }
 
@@ -631,8 +910,7 @@ class ManagedMediaLayer implements MediaLayer {
         this.errorCode = failure.code
         this.updatedAt = sessionTimestamp(this.now)
         if (failure.code === 'integrity-failed') {
-          await rm(partialPath, { force: true }).catch(() => {})
-          this.partialBytes.delete(asset.name)
+          await this.clearPartialArtifacts(asset)
           this.notifyData(asset.name)
         }
         if (attempt < this.maxAttempts) {
@@ -648,118 +926,494 @@ class ManagedMediaLayer implements MediaLayer {
     throw lastFailure ?? new DownloadFailure(`下载失败：${asset.name}`, 'download-failed')
   }
 
+  private trackController(controller: AbortController): void {
+    this.activeControllers.add(controller)
+  }
+
+  private untrackController(controller: AbortController): void {
+    this.activeControllers.delete(controller)
+  }
+
   private async downloadAttempt(asset: MediaAsset, url: string, partialPath: string): Promise<void> {
     this.phase = 'downloading'
     this.current = asset.name
     this.error = null
     this.errorCode = null
     this.updatedAt = sessionTimestamp(this.now)
-    let existing = await safeStatSize(partialPath)
-    if (existing > asset.bytes) {
-      await rm(partialPath, { force: true }).catch(() => {})
-      existing = 0
+    let existingSize = await safeStatSize(partialPath)
+    if (existingSize > asset.bytes) {
+      await this.clearPartialArtifacts(asset)
+      existingSize = 0
     }
-    this.partialBytes.set(asset.name, existing)
+    let progress = this.progressByAsset.get(asset.name)
+    if (!progress) {
+      progress = await this.loadProgressFor(asset)
+      this.progressByAsset.set(asset.name, progress)
+    }
+    this.partialBytes.set(asset.name, progress.contiguous())
     this.notifyData(asset.name)
-    const controller = new AbortController()
-    this.controller = controller
-    let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(), this.requestTimeoutMs)
-    const resetTimeout = (ms: number): void => {
-      if (timeout) clearTimeout(timeout)
-      timeout = setTimeout(() => controller.abort(), ms)
-    }
-    let response: Response
+    const urls = [asset.url, ...(asset.fallbackUrls ?? [])]
+    const attemptController = new AbortController()
+    this.trackController(attemptController)
+    this.controller = attemptController
+    let probeTimeout: ReturnType<typeof setTimeout> | null = setTimeout(() => attemptController.abort(), this.requestTimeoutMs)
     try {
-      response = await this.fetchImpl(url, {
-        redirect: 'follow',
-        signal: controller.signal,
-        headers: existing > 0 ? { range: `bytes=${existing}-` } : undefined,
-      })
-    } catch (error) {
-      if (timeout) clearTimeout(timeout)
-      throw new DownloadFailure(`断网或无法连接资源服务器：${asset.name}（${error instanceof Error ? error.message : String(error)}）`, isNetworkFailure(error) ? 'offline' : 'download-failed')
-    }
-    if (!response || typeof response !== 'object') {
-      if (timeout) clearTimeout(timeout)
-      throw new DownloadFailure(`下载失败：${asset.name}（无响应）`, 'download-failed')
-    }
-    try {
-      if (response.status === 416 && existing === asset.bytes) {
-        // Already complete on disk; skip straight to verification.
-      } else if (!response.ok) {
+      const missing = progress.missingChunks()
+      if (missing.length === 0) {
+        await this.finalizePartial(asset, partialPath)
+        return
+      }
+      const firstIndex = missing[0]!
+      const activeOffset = Math.max(0, Math.min(progress.chunkLength(firstIndex), progress.active.get(firstIndex) ?? 0))
+      const reqStart = progress.chunkStart(firstIndex) + activeOffset
+      const reqEnd = progress.chunkEnd(firstIndex)
+      let response: Response
+      try {
+        response = await this.fetchImpl(url, {
+          redirect: 'follow',
+          signal: attemptController.signal,
+          headers: { range: `bytes=${reqStart}-${reqEnd}`, 'accept-encoding': 'identity' },
+        })
+      } catch (error) {
+        throw new DownloadFailure(`断网或无法连接资源服务器：${asset.name}（${error instanceof Error ? error.message : String(error)}）`, isNetworkFailure(error) ? 'offline' : 'download-failed')
+      } finally {
+        if (probeTimeout) { clearTimeout(probeTimeout); probeTimeout = null }
+      }
+      if (!response || typeof response !== 'object') {
+        throw new DownloadFailure(`下载失败：${asset.name}（无响应）`, 'download-failed')
+      }
+      if (response.status === 416) {
+        cancelResponse(response)
+        if ((await safeStatSize(partialPath)) >= asset.bytes) {
+          await this.finalizePartial(asset, partialPath)
+          return
+        }
+        throw new DownloadFailure(`下载失败：${asset.name}（HTTP 416）`, 'download-failed')
+      }
+      if (!response.ok) {
+        cancelResponse(response)
         throw new DownloadFailure(`下载失败：${asset.name}（HTTP ${response.status}）`, 'download-failed')
-      } else {
-        let position = existing
-        let resume = existing > 0
-        if (response.status === 206) {
-          const range = typeof response.headers?.get === 'function' ? String(response.headers.get('content-range') ?? '') : ''
-          // Only append when the server confirms the partial offset we asked
-          // for. A 206 that starts at byte 0 (Range ignored) must restart from
-          // scratch instead of writing at `existing` and corrupting the file.
-          if (!range || !range.startsWith(`bytes ${existing}-`)) {
-            resume = false
-            position = 0
-          }
-        } else if (response.status === 200) {
-          resume = false
-          position = 0
+      }
+      if (response.status === 200) {
+        // Range is ignored by this server/mirror: degrade to the single-stream
+        // sequential path, keeping first-clip progressive streaming intact.
+        this.rangeSupported = false
+        await this.downloadSingleStream(asset, url, partialPath, response, attemptController)
+        return
+      }
+      if (response.status !== 206) {
+        cancelResponse(response)
+        throw new DownloadFailure(`下载失败：${asset.name}（HTTP ${response.status}）`, 'download-failed')
+      }
+      const rangeHeader = typeof response.headers?.get === 'function' ? response.headers.get('content-range') : null
+      const range = parseContentRange(rangeHeader)
+      if (!range || range.start !== reqStart || range.end !== reqEnd || range.total !== asset.bytes) {
+        cancelResponse(response)
+        this.rangeSupported = false
+        await this.downloadSingleStream(asset, url, partialPath, null, attemptController)
+        return
+      }
+      this.rangeSupported = true
+      this.downloadMode = 'parallel-range'
+      try {
+        await this.downloadParallelRange(asset, urls, partialPath, progress, firstIndex, response, attemptController)
+      } catch (error) {
+        if (error instanceof RangeUnsupportedError && !this.disposed) {
+          this.rangeSupported = false
+          this.downloadMode = 'single-stream'
+          await this.downloadSingleStream(asset, url, partialPath, null, null)
+          return
         }
-        const handle = await open(partialPath, resume ? 'r+' : 'w')
-        try {
-          if (resume) await handle.truncate(existing)
-          if (response.body && typeof response.body.getReader === 'function') {
-            const reader = response.body.getReader()
-            while (true) {
-              if (this.disposed) throw new DownloadFailure('下载已取消', 'download-failed')
-              const chunk = await reader.read()
-              if (chunk.done) break
-              if (!chunk.value || chunk.value.length === 0) continue
-              const buffer = Buffer.from(chunk.value.buffer, chunk.value.byteOffset, chunk.value.byteLength)
-              await handle.write(buffer, 0, buffer.length, position)
-              position += buffer.length
-              this.partialBytes.set(asset.name, position)
-              this.updatedAt = sessionTimestamp(this.now)
-              this.notifyData(asset.name)
-              if (position > asset.bytes) throw new DownloadFailure(`下载失败：${asset.name}（文件超出预期大小）`, 'integrity-failed')
-              resetTimeout(this.idleTimeoutMs)
-            }
+        throw error
+      }
+    } catch (error) {
+      if (error instanceof DownloadFailure) throw error
+      if (error instanceof RangeUnsupportedError) throw error
+      throw new DownloadFailure(
+        `下载失败：${asset.name}（${error instanceof Error ? error.message : String(error)}）`,
+        isNetworkFailure(error) ? 'offline' : 'download-failed',
+      )
+    } finally {
+      if (probeTimeout) clearTimeout(probeTimeout)
+      this.untrackController(attemptController)
+      if (this.controller === attemptController) this.controller = null
+    }
+  }
+
+  private async downloadParallelRange(
+    asset: MediaAsset,
+    urls: readonly string[],
+    partialPath: string,
+    progress: PartialProgress,
+    firstIndex: number,
+    firstResponse: Response,
+    attemptController: AbortController,
+  ): Promise<void> {
+    let fileSize = await safeStatSize(partialPath)
+    if (fileSize > asset.bytes) {
+      await rm(partialPath, { force: true }).catch(() => {})
+      fileSize = 0
+    }
+    let handle: Awaited<ReturnType<typeof open>> | null = null
+    try {
+      handle = fileSize > 0 ? await open(partialPath, 'r+') : await open(partialPath, 'w+')
+      const remaining = progress.missingChunks().filter((index) => index !== firstIndex)
+      let cursor = 0
+      let failure: unknown = null
+      const workers = Math.max(1, Math.min(this.downloadConcurrency, remaining.length + 1))
+      const runWorker = async (initial: { index: number; response: Response } | null): Promise<void> => {
+        let current = initial
+        while (true) {
+          if (failure !== null || attemptController.signal.aborted || this.disposed) {
+            if (current) cancelResponse(current.response)
+            return
+          }
+          let index: number
+          let prefetched: Response | undefined
+          if (current) {
+            index = current.index
+            prefetched = current.response
+            current = null
           } else {
-            const buffer = Buffer.from(await response.arrayBuffer())
-            if (buffer.length > 0) {
-              await handle.write(buffer, 0, buffer.length, position)
-              position += buffer.length
-              this.partialBytes.set(asset.name, position)
-              this.updatedAt = sessionTimestamp(this.now)
-              this.notifyData(asset.name)
-            }
+            if (cursor >= remaining.length) return
+            index = remaining[cursor]!
+            cursor += 1
           }
-        } finally {
-          await handle.close().catch(() => {})
-        }
-        if (position !== asset.bytes) {
-          throw new DownloadFailure(`下载中断：${asset.name}（${position}/${asset.bytes} 字节，可重试续传）`, 'download-failed')
+          try {
+            await this.downloadChunkWithRetry(asset, urls, index, progress, handle!, prefetched, attemptController)
+            await this.persistProgress(asset, progress)
+          } catch (error) {
+            if (failure === null) failure = error
+            try { attemptController.abort() } catch { /* already aborted */ }
+            return
+          }
         }
       }
+      const tasks: Promise<void>[] = [runWorker({ index: firstIndex, response: firstResponse })]
+      for (let i = 1; i < workers; i += 1) tasks.push(runWorker(null))
+      await Promise.all(tasks)
+      if (failure !== null) {
+        if (failure instanceof RangeUnsupportedError) throw failure
+        if (failure instanceof DownloadFailure) throw failure
+        throw new DownloadFailure(`下载失败：${asset.name}（${failure instanceof Error ? failure.message : String(failure)}）`, isNetworkFailure(failure) ? 'offline' : 'download-failed')
+      }
+      if (progress.missingChunks().length > 0) {
+        throw new DownloadFailure(`下载中断：${asset.name}（尚有分片未完成，可重试续传）`, 'download-failed')
+      }
+      await handle.truncate(asset.bytes).catch(() => {})
+      await handle.close().catch(() => {})
+      handle = null
+      await this.finalizePartial(asset, partialPath)
+    } finally {
+      if (handle) await handle.close().catch(() => {})
+    }
+  }
+
+  private async downloadChunkWithRetry(
+    asset: MediaAsset,
+    urls: readonly string[],
+    index: number,
+    progress: PartialProgress,
+    handle: Awaited<ReturnType<typeof open>>,
+    prefetched: Response | undefined,
+    attemptController: AbortController,
+  ): Promise<void> {
+    const start = progress.chunkStart(index)
+    const end = progress.chunkEnd(index)
+    const length = progress.chunkLength(index)
+    if (length <= 0) return
+    let received = Math.max(0, Math.min(length, progress.active.get(index) ?? 0))
+    let hash = createHash('sha256')
+    if (received > 0) {
+      let position = start
+      let remaining = received
+      let ok = true
+      try {
+        while (remaining > 0) {
+          const want = Math.min(256 * 1024, remaining)
+          const buffer = Buffer.allocUnsafe(want)
+          const { bytesRead } = await handle.read(buffer, 0, want, position)
+          if (bytesRead <= 0) { ok = false; break }
+          hash.update(buffer.subarray(0, bytesRead))
+          position += bytesRead
+          remaining -= bytesRead
+        }
+      } catch {
+        ok = false
+      }
+      if (!ok) {
+        received = 0
+        progress.active.delete(index)
+        hash = createHash('sha256')
+      }
+    }
+    let pendingResponse: Response | undefined = prefetched
+    let lastFailure: DownloadFailure | null = null
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
+      if (this.disposed || attemptController.signal.aborted) {
+        cancelResponse(pendingResponse)
+        throw new DownloadFailure('下载已取消', 'download-failed')
+      }
+      if (progress.completed.has(index)) {
+        cancelResponse(pendingResponse)
+        return
+      }
+      const url = urls[(attempt - 1) % Math.max(1, urls.length)] ?? asset.url
+      const chunkController = new AbortController()
+      const onOuterAbort = (): void => { try { chunkController.abort() } catch { /* already aborted */ } }
+      attemptController.signal.addEventListener('abort', onOuterAbort, { once: true })
+      this.trackController(chunkController)
+      let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => chunkController.abort(), this.requestTimeoutMs)
+      const resetIdle = (): void => {
+        if (timeout) clearTimeout(timeout)
+        timeout = setTimeout(() => chunkController.abort(), this.idleTimeoutMs)
+      }
+      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
+      try {
+        let response: Response
+        if (pendingResponse) {
+          response = pendingResponse
+          pendingResponse = undefined
+        } else {
+          const reqStart = start + received
+          response = await this.fetchImpl(url, {
+            redirect: 'follow',
+            signal: chunkController.signal,
+            headers: { range: `bytes=${reqStart}-${end}`, 'accept-encoding': 'identity' },
+          })
+          if (!response || typeof response !== 'object') {
+            throw new DownloadFailure(`下载失败：${asset.name}（分片无响应）`, 'download-failed')
+          }
+        }
+        if (response.status === 200) {
+          cancelResponse(response)
+          throw new RangeUnsupportedError('server ignored range for chunk')
+        }
+        if (response.status === 416) {
+          cancelResponse(response)
+          if (received === length) {
+            progress.markCompleted(index, hash.digest('hex'))
+            return
+          }
+          throw new DownloadFailure(`下载失败：${asset.name}（分片 HTTP 416）`, 'download-failed')
+        }
+        if (!response.ok) {
+          cancelResponse(response)
+          throw new DownloadFailure(`下载失败：${asset.name}（HTTP ${response.status}）`, 'download-failed')
+        }
+        if (response.status !== 206) {
+          cancelResponse(response)
+          throw new DownloadFailure(`下载失败：${asset.name}（HTTP ${response.status}）`, 'download-failed')
+        }
+        const rangeHeader = typeof response.headers?.get === 'function' ? response.headers.get('content-range') : null
+        const range = parseContentRange(rangeHeader)
+        if (!range || range.start !== start + received || range.end !== end || range.total !== asset.bytes) {
+          cancelResponse(response)
+          throw new RangeUnsupportedError('invalid chunk content-range')
+        }
+        resetIdle()
+        if (response.body && typeof response.body.getReader === 'function') {
+          reader = response.body.getReader()
+          while (true) {
+            if (this.disposed || attemptController.signal.aborted) throw new DownloadFailure('下载已取消', 'download-failed')
+            const read = await reader.read()
+            if (read.done) break
+            if (!read.value || read.value.length === 0) continue
+            const buffer = Buffer.from(read.value.buffer, read.value.byteOffset, read.value.byteLength)
+            if (received + buffer.length > length) {
+              throw new DownloadFailure(`下载失败：${asset.name}（分片超出预期大小）`, 'integrity-failed')
+            }
+            await handle.write(buffer, 0, buffer.length, start + received)
+            hash.update(buffer)
+            received += buffer.length
+            progress.setActive(index, received)
+            this.partialBytes.set(asset.name, progress.contiguous())
+            this.updatedAt = sessionTimestamp(this.now)
+            this.notifyData(asset.name)
+            resetIdle()
+          }
+        } else {
+          const buffer = Buffer.from(await response.arrayBuffer())
+          if (buffer.length > 0) {
+            if (received + buffer.length > length) {
+              throw new DownloadFailure(`下载失败：${asset.name}（分片超出预期大小）`, 'integrity-failed')
+            }
+            await handle.write(buffer, 0, buffer.length, start + received)
+            hash.update(buffer)
+            received += buffer.length
+            progress.setActive(index, received)
+            this.partialBytes.set(asset.name, progress.contiguous())
+            this.updatedAt = sessionTimestamp(this.now)
+            this.notifyData(asset.name)
+          }
+        }
+        if (received !== length) {
+          throw new DownloadFailure(`下载中断：${asset.name}（分片 ${index + 1} 已获取 ${received}/${length} 字节，可重试续传）`, 'download-failed')
+        }
+        const digest = hash.digest('hex')
+        const readback = await sha256HandleRange(handle, start, length).catch(() => '')
+        if (readback !== digest) {
+          progress.active.delete(index)
+          this.partialBytes.set(asset.name, progress.contiguous())
+          this.notifyData(asset.name)
+          throw new DownloadFailure(`完整性校验失败：${asset.name}（分片 ${index + 1} 回读不一致，已丢弃并重取）`, 'integrity-failed')
+        }
+        progress.markCompleted(index, digest)
+        this.partialBytes.set(asset.name, progress.contiguous())
+        this.updatedAt = sessionTimestamp(this.now)
+        this.notifyData(asset.name)
+        return
+      } catch (error) {
+        if (reader) { try { await reader.cancel() } catch { /* gone */ } reader = null }
+        if (attemptController.signal.aborted && !(error instanceof RangeUnsupportedError)) {
+          throw new DownloadFailure('下载已取消', 'download-failed')
+        }
+        const failure = error instanceof RangeUnsupportedError
+          ? error
+          : error instanceof DownloadFailure
+            ? error
+            : new DownloadFailure(error instanceof Error ? error.message : String(error), isNetworkFailure(error) ? 'offline' : 'download-failed')
+        if (failure instanceof RangeUnsupportedError) throw failure
+        lastFailure = failure
+        if (failure.code === 'integrity-failed') {
+          // Bad chunk (read-back mismatch): drop it and restart that chunk from byte 0.
+          progress.active.delete(index)
+          this.partialBytes.set(asset.name, progress.contiguous())
+          this.notifyData(asset.name)
+          received = 0
+          hash = createHash('sha256')
+        }
+        if (attempt < this.maxAttempts) {
+          await new Promise<void>((resolve) => setTimeout(resolve, this.retryDelayMs * attempt))
+          continue
+        }
+        throw lastFailure
+      } finally {
+        if (timeout) clearTimeout(timeout)
+        attemptController.signal.removeEventListener('abort', onOuterAbort)
+        this.untrackController(chunkController)
+        if (reader) { try { await reader.cancel() } catch { /* gone */ } }
+      }
+    }
+    throw lastFailure ?? new DownloadFailure(`下载失败：${asset.name}`, 'download-failed')
+  }
+
+  private async downloadSingleStream(
+    asset: MediaAsset,
+    url: string,
+    partialPath: string,
+    initialResponse: Response | null,
+    controller: AbortController | null,
+  ): Promise<void> {
+    const ownController = controller ? null : new AbortController()
+    const activeController = controller ?? ownController!
+    if (ownController) this.trackController(ownController)
+    let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => activeController.abort(), this.requestTimeoutMs)
+    const resetIdle = (): void => {
+      if (timeout) clearTimeout(timeout)
+      timeout = setTimeout(() => activeController.abort(), this.idleTimeoutMs)
+    }
+    this.phase = 'downloading'
+    this.current = asset.name
+    this.error = null
+    this.errorCode = null
+    this.downloadMode = 'single-stream'
+    this.updatedAt = sessionTimestamp(this.now)
+    try {
+      let response: Response | null = initialResponse
+      if (!response) {
+        try {
+          response = await this.fetchImpl(url, {
+            redirect: 'follow',
+            signal: activeController.signal,
+            headers: { 'accept-encoding': 'identity' },
+          })
+        } catch (error) {
+          throw new DownloadFailure(`断网或无法连接资源服务器：${asset.name}（${error instanceof Error ? error.message : String(error)}）`, isNetworkFailure(error) ? 'offline' : 'download-failed')
+        }
+        if (!response || typeof response !== 'object') {
+          throw new DownloadFailure(`下载失败：${asset.name}（无响应）`, 'download-failed')
+        }
+        if (!response.ok) {
+          cancelResponse(response)
+          throw new DownloadFailure(`下载失败：${asset.name}（HTTP ${response.status}）`, 'download-failed')
+        }
+      }
+      await this.flushProgressWrites(asset.name)
+      await rm(this.partialStatePath(asset.name), { force: true }).catch(() => {})
+      this.progressByAsset.delete(asset.name)
+      this.partialBytes.set(asset.name, 0)
+      this.notifyData(asset.name)
+      const handle = await open(partialPath, 'w')
+      let position = 0
+      try {
+        resetIdle()
+        if (response.body && typeof response.body.getReader === 'function') {
+          const reader = response.body.getReader()
+          while (true) {
+            if (this.disposed) throw new DownloadFailure('下载已取消', 'download-failed')
+            const chunk = await reader.read()
+            if (chunk.done) break
+            if (!chunk.value || chunk.value.length === 0) continue
+            const buffer = Buffer.from(chunk.value.buffer, chunk.value.byteOffset, chunk.value.byteLength)
+            await handle.write(buffer, 0, buffer.length, position)
+            position += buffer.length
+            this.partialBytes.set(asset.name, position)
+            this.updatedAt = sessionTimestamp(this.now)
+            this.notifyData(asset.name)
+            if (position > asset.bytes) throw new DownloadFailure(`下载失败：${asset.name}（文件超出预期大小）`, 'integrity-failed')
+            resetIdle()
+          }
+        } else {
+          const buffer = Buffer.from(await response.arrayBuffer())
+          if (buffer.length > 0) {
+            await handle.write(buffer, 0, buffer.length, position)
+            position += buffer.length
+            this.partialBytes.set(asset.name, position)
+            this.updatedAt = sessionTimestamp(this.now)
+            this.notifyData(asset.name)
+          }
+        }
+      } finally {
+        await handle.close().catch(() => {})
+      }
+      if (position !== asset.bytes) {
+        throw new DownloadFailure(`下载中断：${asset.name}（${position}/${asset.bytes} 字节，可重试续传）`, 'download-failed')
+      }
+      await this.finalizePartial(asset, partialPath)
     } finally {
       if (timeout) clearTimeout(timeout)
+      if (ownController) this.untrackController(ownController)
     }
-    // Integrity gate: only a byte-exact SHA-256 match is promoted to cache.
+  }
+
+  private async finalizePartial(asset: MediaAsset, partialPath: string): Promise<void> {
     this.phase = 'verifying'
     this.current = asset.name
     this.updatedAt = sessionTimestamp(this.now)
     this.notifyData(asset.name)
+    await this.flushProgressWrites(asset.name)
+    const size = await safeStatSize(partialPath)
+    if (size < asset.bytes) {
+      throw new DownloadFailure(`下载中断：${asset.name}（${size}/${asset.bytes} 字节，可重试续传）`, 'download-failed')
+    }
+    if (size > asset.bytes) await truncate(partialPath, asset.bytes).catch(() => {})
+    // Integrity gate: only a byte-exact SHA-256 match is promoted to cache.
     const actual = await sha256File(partialPath)
     if (actual !== asset.sha256) {
-      await rm(partialPath, { force: true }).catch(() => {})
-      this.partialBytes.delete(asset.name)
+      await this.clearPartialArtifacts(asset)
       this.notifyData(asset.name)
       throw new DownloadFailure(`完整性校验失败：${asset.name}（SHA-256 不匹配，已丢弃并重试）`, 'integrity-failed')
     }
     const finalPath = this.filePath(asset.name)
     await rm(finalPath, { force: true }).catch(() => {})
+    await this.flushProgressWrites(asset.name)
+    await rm(this.partialStatePath(asset.name), { force: true }).catch(() => {})
+    this.progressWrites.delete(asset.name)
     await rename(partialPath, finalPath)
     this.verified.set(asset.name, { name: asset.name, path: finalPath, bytes: asset.bytes, sha256: asset.sha256 })
     this.partialBytes.delete(asset.name)
+    this.progressByAsset.delete(asset.name)
     this.updatedAt = sessionTimestamp(this.now)
     this.notifyData(asset.name)
     await this.writeMetadata().catch(() => {})
@@ -768,13 +1422,19 @@ class ManagedMediaLayer implements MediaLayer {
   async close(): Promise<void> {
     this.disposed = true
     try { this.controller?.abort() } catch { /* already aborted */ }
+    for (const controller of [...this.activeControllers]) {
+      try { controller.abort() } catch { /* already aborted */ }
+    }
     this.notifyAll()
     if (this.runPromise) {
       await Promise.race([
         this.runPromise.catch(() => {}),
-        new Promise<void>((resolve) => setTimeout(resolve, 600)),
+        new Promise<void>((resolve) => setTimeout(resolve, 1200)),
       ])
     }
+    // Persisted sidecars only list fully verified chunks, so whatever was
+    // mid-flight at pause is simply re-fetched by Range on the next start.
+    await Promise.allSettled([...this.progressWrites.values()])
     this.notifyAll()
   }
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.34 — 2026-12-31
+
+- **DSH 启动自动后台缓存**：`src/index.ts` 在真实 Cordis 插件初始化后延迟约 1.2s 静默调用 `startBackgroundMediaPrewarm()`（测试 / `SCIDATA_BACKGROUND_MEDIA=0|false` 不触发）；`src/floating/host.ts` 启动带 `--media-prewarm --low-priority --parent-pid <dshPid>` 的 detached 运行时，不弹窗、不显示任何体积数字、不阻塞启动/聊天；`src/floating/server.ts` listen 后约 25ms 自动启动独立媒体层，低优先级运行（`PRIORITY_BELOW_NORMAL`），`parentPid` watchdog 每 1500ms 检测 DSH 父进程退出后关闭并落盘断点，下次启动续传；`shutdownActiveFloatingRuntime` 先取消预暖。打开面板优先使用已缓存视频，缓存未完成继续首视频优先 + 流式边下边播。
+- **多连接分片并发下载**：`src/floating/media/cache.ts` / `contract.ts` 新增 `downloadConcurrency`（默认 4，clamp 1..16）与 `chunkSizeBytes`（默认 4 MiB）；探针校验 206 `Content-Range`，服务器不支持 Range 或返回 200 时自动降级单连接整包下载；每个分片独立 Range 请求，分片内断线续传、失败重试/超时/URL 轮换、坏分片回读 SHA-256 校验后丢弃重取；`.name.partial.json` sidecar（`scidata-wallpaper-partial/v1`）记录分片哈希与活动进度，`close()` 中止请求并落盘断点，下次启动校验后从断点续传；整文件 SHA-256 校验通过后原子落盘。保留多源/回退 URL 扩展能力，不硬编码第三方镜像；15 段视频清单/字节/SHA-256/清晰度/数量不变，npm 主包仍 0 个 `.mp4`。
+- **真实速度对比与 GitHub 实网受阻说明**：本机 GitHub Release 直连 Node fetch 报 `ECONNRESET`，curl 全量 GET 60s 超时 0 字节、指定可用 IP 24.6s 后连接重置 0 字节、raw Range 15s 超时，无法取得可信实网吞吐（未伪造）。同一真实运行时对本地限速 Range origin（每连接 1 MiB/s）确定性对比（`bench/speed-comparison-0.3.34.json`）：0.3.33 单连接首片 4,494ms、前两片 32,469ms、最大并发 1；0.3.34 4 连接 4 MiB 分片首片 4,178ms（1.08×，首片仅 4.42 MB=2 分片）、前两片 12,724ms（2.55×，实测同毫秒 4 个 Range 并发启动）、最大并发 4；诊断 `rangeSupported=true / downloadMode=parallel-range / concurrency=4 / chunkSizeBytes=4194304`。
+- **保持不变**：满幅 16:9、四边渐隐、首帧占位、播完随机瞬时切换（无转场）、缓存提示无任何 MB/KB/GB 体积数字、壁纸/视频层与规则面板/审计/派生列表解耦；只读审计、确认后才清洗、原始文件只读、36 行 `raw.csv`、派生单删/批量删与确认、图表无缩放/底拖线、悬浮窗滚动不回顶、Python 核心 1.0.4 均未回退。
+- **版本与验证**：`package.json` / `src/version.ts` / `STYLES_VERSION` 与 `WALLPAPER_STYLES_VERSION` / 浮窗 fallback 统一升至 **0.3.34**；`client.js` 117,280 B；`npm run check` 通过（10 文件、TS **339/339**）；`npm run audit -- --check` **23/23**（`bench/audit-0.3.34.json`）；`bench/dashboard-data-0.3.34.json` 继承 0.3.33 seed 仅更新 `pluginVersion`；无新增运行依赖（仍仅 `yaml@2.9.1`）。真实隔离 DSH 0.4.0-rc.2 UAT：未打开面板约 1.2s 自动启动 `--media-prewarm --low-priority --parent-pid` 静默缓存、强杀 DSH 父进程约 2s 内 server 退出且 `.dashboard-04.mp4.partial` 1,310,720 B 保留、重启第一条 Range 从 1,310,720 续传；打开面板 797ms 首帧 playing（readyCount 12/15、`objectFit=contain`、`transition=0s`）、后台至 15/15、`ended` 随机瞬切 `01→09`（2560×1440）；冷缓存慢 origin 打开面板 662ms 首片流式播放（readyCount 0、无 fallback、1920×1080）；悬浮窗 `v0.3.34` 12 卡/6 KPI/36 行/46 项详情/图表仅 PNG+CSV/无缩放与底拖线/`scrollTop=260` 经 SSE 与刷新保持。真实截图与探针见 `tmp/uat-0334/`，发布回执见 `publish/release-0.3.34-receipt.md`。
+
 ## 0.3.33 — 2026-12-31
 
 - **修复本地媒体服务误报离线（根因）**：原生悬浮窗退出调用 `NotifyServerShutdown()` → `POST /api/shutdown`，把与内嵌面板共享的 detached 回环媒体服务停掉；内嵌客户端仅有固定 `baseUrlRef`，一次 `/api/media` 失败即进入粘滞 `offline` 停止轮询，重试只打旧端口，且已有可播片段仍显示「网络不可用 · 视频尚未缓存」。
