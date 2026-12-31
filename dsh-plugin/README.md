@@ -16,7 +16,14 @@ SciData-Pipeline 的 DSH 只读审计插件，提供内嵌纯视频数据面板�
 
 ![0.3.13 已发布真实界面：逐项详情浏览器关闭后点击恢复胶囊完整恢复](assets/screenshot-20-inspector-reopened.png)
 
-## 0.3.30：加入 8 段新壁纸视频（15 段外置资源包 v1.1.0 + 按需下载缓存，观感与旧功能不变）（当前版本，本地验证通过，待合并后发布 npm 0.3.30）
+## 0.3.31：精简壁纸视频缓存提示界面（去体积数字 + 底部紧凑卡片，按需缓存/播放与全部旧功能不变）（当前版本，待合并后发布 npm 0.3.31）
+
+- **只改缓存/加载提示界面**：删除缓存提示中的壁纸文件名、已下载/总大小、内存/磁盘占用等所有 `MB / KB / GB / B` 体积数字（移除 `formatWallpaperBytes`）；提示从全屏居中大卡片改为视频区域底部居中的紧凑小卡片（`width: min(330px, 100%)`、`bottom: clamp(48px, 7vh, 72px)`、圆角 12px、76% 背景、无 `backdrop-filter`、无全屏遮罩），下载时标题显示「正在缓存壁纸视频 N%」，下方只保留细进度条与「已就绪/总数 个视频」计数，不再显示文件名/大小明细；校验阶段显示「校验 SHA-256 完整性」，离线/失败仍保留原有提示与「重试下载」按钮。
+- **保持不变**：15 段外置视频清单/哈希/Release 资源、按需下载缓存与 SHA-256 校验/重试逻辑、壁纸/视频层与规则面板和审计解耦、满幅 16:9 与四边渐隐、播完随机瞬时切换（无转场）、只读审计、确认后才清洗、原始文件只读、36 行 `raw.csv` 自动绑定、派生单删/批量删与确认、图表卡片无缩放控件与底部拖线、悬浮窗滚动不回顶、Python 核心 1.0.4 均未改动。
+- **真机验证（DSH CLI 0.4.0-rc.2，隔离环境 `tmp/dsh-home-0331`）**：14/15 预置缓存首次打开真实「数据面板」触发下载提示：`正在缓存壁纸视频 72% · 14/15 个视频`，文本无任何体积数字；卡片 330×70 CSS px、底边距视频区底 63px、无全屏遮罩/无 `backdrop-filter`、与底部任务面板零重叠，0 异常/控制台错误；恢复 15/15 缓存后页签点击至 `ready + playing` 1,751 ms，15 段、视频 `1153×649`、`object-fit: contain`、`transition: 0s`、`cleanerCount=0`、0 按钮，`ended` 随机瞬切 `dashboard-01.mp4 → dashboard-13.mp4`（3840×2160、`readyState=4`、`playing`、`transition: 0s`）。真实悬浮窗 `v0.3.31` 12 卡 / 6 KPI / 36 行 `raw.csv`，`scrollTop=260` 经 SSE 重绘、4.7s 轮询、只读刷新均保持 260，切回原始输入归 0，图表缩放控件 0。真实截图：`tmp/uat-0331/shots/embedded-0331-prompt-compact.png`、`embedded-0331-ready.png`、`embedded-0331-newclip-playing.png`、`floating-0331-top.png`、`floating-0331-scroll-after-sse.png`、`floating-0331-back-to-raw.png`。
+- **验证与复现**：`npm run check` 通过（10 文件、TS **326/326**；`client.test.ts` 新增无体积数字/紧凑卡片断言）；`npm run audit -- --check` **23/23**；`client.js` 101,477 B；无新增运行依赖（仍仅 `yaml@2.9.1`）；Python 核心 1.0.4 未改；`bench/dashboard-data-0.3.31.json` 继承 0.3.30 seed 仅更新 `pluginVersion`。
+
+## 0.3.30：加入 8 段新壁纸视频（15 段外置资源包 v1.1.0 + 按需下载缓存，观感与旧功能不变）（历史版本，已发布 npm 0.3.30）
 
 - **保留现有全部 7 段视频，再加入本次提供的 8 段新视频**：旧片 `dashboard-01..07.mp4`（72,215,143 B）继续走既有 GitHub Release `media-v1.0.0`（7 个 mp4 + 同 tag raw 回退）原样保留；新片 `dashboard-08..15.mp4`（8 段合计 657,096,497 B）原样外置到新 GitHub Release [`media-v1.1.0`](https://github.com/wwweeerrr123/scidata-pipeline/releases/tag/media-v1.1.0)（8 个 mp4 + `media-manifest.json`）。视频总数 15 段、总计 729,311,640 B；npm 主包仍不包含任何 `.mp4`（实测 40 文件、0 个 mp4、约 8.34 MB），没有把大视频塞回主包。
 - **清单/哈希/缓存校验同步更新**：新增 `scripts/media-clips.json`（schema `scidata-wallpaper-media-clips/v1`，`manifestVersion=1.1.0`，`releaseTag=media-v1.1.0`，逐段记录 15 段文件名、字节数、SHA-256、Release 标签及 7 段旧片 raw 回退），`scripts/build-media-manifest.mjs` 改为 lock 驱动并 `--check` 校验本地源文件哈希；重新生成 `floating/media-manifest.json`（schema `scidata-wallpaper-media/v1`、version `1.1.0`、`totalBytes=729,311,640`、15 items）。`src/wallpaper/media-client.js` 静态播放列表扩到 `dashboard-01..15.mp4`，`client.js` 重新生成（101,996 B）。前端/后端资源层、`video-layer.js` 满幅 16:9、四边渐隐、播完随机瞬时切换、可见性暂停、离线/失败重试提示逻辑保持解耦不变。

@@ -34,14 +34,14 @@ function createSciDataWallpaperLayer(React) {
     @media (prefers-reduced-motion: reduce) { .dsh-sd-video-orb { animation: none; } }
     .dsh-sd-dashboard-shell { position: relative; display: flex; align-items: stretch; width: 100%; height: 100%; min-height: 100%; flex: 1 1 auto; align-self: stretch; overflow: hidden; background: var(--dsw-alias-bg-base, Canvas); color: var(--dsw-alias-label-primary); }
     .dsh-sd-dashboard-main { position: relative; flex: 1 1 auto; display: flex; align-items: stretch; min-width: 0; min-height: 0; height: 100%; align-self: stretch; overflow: hidden; }
-    .dsh-sd-video-provision { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; padding: 20px; pointer-events: none; }
-    .dsh-sd-video-provision-card { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(420px, 86%); padding: 20px 22px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, CanvasText) 58%, transparent); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 92%, transparent); color: var(--dsw-alias-label-primary, CanvasText); box-shadow: 0 14px 38px color-mix(in srgb, var(--dsw-alias-label-primary, CanvasText) 18%, transparent); pointer-events: auto; text-align: center; }
-    .dsh-sd-video-provision-title { font-size: 14px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
-    .dsh-sd-video-provision-detail { font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary, CanvasText); overflow-wrap: anywhere; }
-    .dsh-sd-video-provision-track { width: 100%; height: 7px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-primary, CanvasText) 12%, transparent); }
+    .dsh-sd-video-provision { position: absolute; left: 0; right: 0; bottom: clamp(48px, 7vh, 72px); z-index: 3; display: flex; align-items: flex-end; justify-content: center; padding: 0 16px; pointer-events: none; }
+    .dsh-sd-video-provision-card { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: min(330px, 100%); padding: 10px 13px 11px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, CanvasText) 22%, transparent); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, Canvas) 76%, transparent); color: var(--dsw-alias-label-primary, CanvasText); box-shadow: 0 6px 18px color-mix(in srgb, var(--dsw-alias-label-primary, CanvasText) 10%, transparent); pointer-events: auto; text-align: left; }
+    .dsh-sd-video-provision-title { font-size: 12.5px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+    .dsh-sd-video-provision-detail { font-size: 11.5px; line-height: 1.45; color: var(--dsw-alias-label-secondary, CanvasText); overflow-wrap: anywhere; }
+    .dsh-sd-video-provision-track { width: 100%; height: 4px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-label-primary, CanvasText) 12%, transparent); }
     .dsh-sd-video-provision-bar { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--dsw-alias-brand-primary, CanvasText), var(--dsw-alias-state-success-primary, CanvasText)); transition: width .28s ease; }
-    .dsh-sd-video-provision-meta { font-size: 11px; line-height: 1.4; color: var(--dsw-alias-label-secondary, CanvasText); font-variant-numeric: tabular-nums; }
-    .dsh-sd-video-retry { margin-top: 2px; min-height: 32px; padding: 6px 14px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, CanvasText) 55%, transparent); background: var(--dsw-alias-brand-primary, CanvasText); color: var(--dsw-alias-bg-base, Canvas); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .dsh-sd-video-provision-meta { align-self: flex-end; font-size: 10.5px; line-height: 1.3; color: var(--dsw-alias-label-secondary, CanvasText); font-variant-numeric: tabular-nums; }
+    .dsh-sd-video-retry { align-self: flex-start; margin-top: 2px; min-height: 28px; padding: 4px 11px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary, CanvasText) 55%, transparent); background: var(--dsw-alias-brand-primary, CanvasText); color: var(--dsw-alias-bg-base, Canvas); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
     .dsh-sd-video-retry:hover:not(:disabled) { filter: brightness(1.06); }
     .dsh-sd-video-retry:disabled { opacity: .6; cursor: progress; }
     @media (prefers-reduced-motion: reduce) { .dsh-sd-video-provision-bar { transition: none; } }
@@ -51,7 +51,7 @@ function createSciDataWallpaperLayer(React) {
   // its own CSS, so removing or upgrading cleaning/audit UI code can never
   // leave the video background unstyled (and this module works standalone).
   const WALLPAPER_STYLES_ID = 'dsh-sd-wallpaper-styles'
-  const WALLPAPER_STYLES_VERSION = '0.3.30'
+  const WALLPAPER_STYLES_VERSION = '0.3.31'
   function ensureWallpaperStyles() {
     if (typeof document === 'undefined' || !document.head) return undefined
     try {
@@ -112,14 +112,6 @@ function createSciDataWallpaperLayer(React) {
       alreadyRunning: Boolean(status && status.alreadyRunning),
       message: status && typeof status.message === 'string' ? status.message : '',
     }
-  }
-
-  function formatWallpaperBytes(bytes) {
-    const value = Number(bytes)
-    if (!Number.isFinite(value) || value <= 0) return '0 MB'
-    if (value >= 1024 * 1024) return (value / (1024 * 1024)).toFixed(1) + ' MB'
-    if (value >= 1024) return Math.round(value / 1024) + ' KB'
-    return Math.round(value) + ' B'
   }
 
   const MEDIA_STATUS_TEXT_KEYS = {
@@ -631,14 +623,15 @@ function createSciDataWallpaperLayer(React) {
             ? t('dashboardVideoProvisionError')
             : t('dashboardVideoProvisionChecking')
     const phaseDetail = phase === 'downloading'
-      ? (activeStatus && activeStatus.current ? activeStatus.current + ' · ' : '') +
-        (activeStatus ? formatWallpaperBytes(activeStatus.downloadedBytes) + ' / ' + formatWallpaperBytes(activeStatus.totalBytes) : '') +
-        (activeStatus && activeStatus.totalCount ? ' · ' + String(activeStatus.readyCount || 0) + '/' + String(activeStatus.totalCount) + ' 个视频' : '')
+      ? ''
       : phase === 'verifying'
         ? (activeStatus && activeStatus.current ? activeStatus.current + ' · ' : '') + '校验 SHA-256 完整性'
         : phaseFailed
           ? ((mediaStatus && mediaStatus.error) || t('dashboardVideoProvisionOfflineHint'))
           : t('dashboardVideoProvisionCheckingHint')
+    const progressMeta = activeStatus && activeStatus.totalCount
+      ? String(activeStatus.readyCount || 0) + '/' + String(activeStatus.totalCount) + ' 个视频'
+      : Math.round(percent) + '%'
     const provisioningNode = provisioning ? h('div', {
       className: 'dsh-sd-video-provision',
       'data-role': 'video-provision',
@@ -648,7 +641,7 @@ function createSciDataWallpaperLayer(React) {
     },
       h('div', { className: 'dsh-sd-video-provision-card' },
         h('b', { className: 'dsh-sd-video-provision-title' }, phaseTitle),
-        h('span', { className: 'dsh-sd-video-provision-detail' }, phaseDetail),
+        phaseDetail ? h('span', { className: 'dsh-sd-video-provision-detail' }, phaseDetail) : null,
         !phaseFailed ? h('div', {
           className: 'dsh-sd-video-provision-track',
           role: 'progressbar',
@@ -656,7 +649,7 @@ function createSciDataWallpaperLayer(React) {
           'aria-valuemax': 100,
           'aria-valuenow': Math.round(percent),
         }, h('span', { className: 'dsh-sd-video-provision-bar', style: { width: percent + '%' } })) : null,
-        !phaseFailed ? h('span', { className: 'dsh-sd-video-provision-meta' }, Math.round(percent) + '%' + (activeStatus && activeStatus.totalCount ? ' · ' + String(activeStatus.readyCount || 0) + '/' + String(activeStatus.totalCount) : '')) : null,
+        !phaseFailed ? h('span', { className: 'dsh-sd-video-provision-meta' }, progressMeta) : null,
         phaseFailed ? h('button', {
           type: 'button',
           className: 'dsh-sd-video-retry',

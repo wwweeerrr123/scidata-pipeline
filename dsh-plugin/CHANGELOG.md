@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.31 — 2026-12-31
+
+- **壁纸视频缓存提示界面精简**：删除缓存提示中的壁纸文件名、已下载/总大小、内存/磁盘占用等所有 `MB / KB / GB / B` 体积数字与 `formatWallpaperBytes` 逻辑；缓存/加载提示由全屏居中大卡片改为视频区域底部居中的紧凑小卡片（`width: min(330px, 100%)`、`bottom: clamp(48px, 7vh, 72px)`、圆角 12px、76% 背景、无 `backdrop-filter`、无全屏遮罩），标题显示「正在缓存壁纸视频 N%」，下方仅保留 4px 进度条与右侧「已就绪/总数 个视频」计数；下载阶段不再拼接文件名/大小明细，校验阶段显示「校验 SHA-256 完整性」，离线/失败仍保留原有错误提示与「重试下载」。
+- **按需缓存与播放逻辑不变**：15 段外置视频清单/哈希/Release 资源未改，`src/floating/media` 下载、缓存、SHA-256 校验、离线/重试逻辑未改；`src/wallpaper` 壁纸层与规则面板/审计/派生列表继续解耦；视频满幅、四边渐隐、播完随机瞬时切换（无转场）、可见性暂停保持；只读审计、确认后才清洗、原始文件只读、36 行 `raw.csv` 自动绑定、派生单删/批量删与确认、图表卡片无缩放控件与底部拖线、悬浮窗滚动不回顶、Python 核心 1.0.4 全部未回退。
+- **版本与验证**：`package.json` / `src/version.ts` / 前端样式版本 `STYLES_VERSION` 与 `WALLPAPER_STYLES_VERSION` / 浮窗 fallback 统一升至 **0.3.31**；`client.js` 重建为 101,477 B；`npm run check` 通过（10 文件、TS **326/326**；`tests/client.test.ts` 新增 0.3.31 缓存提示无体积数字与紧凑卡片测试，冷缓存测试补充无 MB/KB/GB/B 断言），`npm run audit -- --check` **23/23**（`bench/audit-0.3.31.json`）；`bench/dashboard-data-0.3.31.json` 继承 0.3.30 seed 仅更新 `pluginVersion`。真实隔离 DSH 0.4.0-rc.2（`tmp/dsh-home-0331`）实测：14/15 预置缓存首次打开数据面板显示紧凑底部提示「正在缓存壁纸视频 72% · 14/15 个视频」，不含任何体积数字，卡片 330×70 CSS px、底边距视频区底 63px、无 `backdrop-filter`、与任务面板零重叠，0 异常/控制台错误；恢复 15/15 缓存后页签点击至 `ready + playing` 1,751 ms，15 段、视频 `1153×649`、`object-fit: contain`、`transition: 0s`、`cleanerCount=0`、0 按钮，`ended` 随机瞬切 `dashboard-01.mp4 → dashboard-13.mp4`（3840×2160、`readyState=4`、`playing`、`transition: 0s`）；真实悬浮窗 `v0.3.31` 12 卡 / 6 KPI / 36 行 `raw.csv`，`scrollTop=260` 经 SSE 重绘、4.7s 轮询、只读刷新均保持 260，切回原始输入归 0，图表缩放控件 0，0 异常/控制台错误。真实截图与探针 JSON 见 `tmp/uat-0331/`，发布回执见 `publish/release-0.3.31-receipt.md`。
+
 ## 0.3.30 — 2026-12-30
 
 - **加入 8 段新壁纸视频并继续外置按需缓存**：保留旧 7 段（`dashboard-01..07.mp4`，72,215,143 B，Release `media-v1.0.0`），新增 8 段（`dashboard-08..15.mp4`，657,096,497 B，GitHub Release `media-v1.1.0`，8 个 mp4 + `media-manifest.json`）；总计 15 段、729,311,640 B。npm 主包仍 40 文件、0 个 `.mp4`、约 8.34 MB；新增 `scripts/media-clips.json` 锁文件，`build-media-manifest.mjs` 由 lock 生成并校验 15 段源文件字节/SHA-256；`floating/media-manifest.json` 更新为 version `1.1.0`、15 items；`media-client.js` 静态列表 `dashboard-01..15.mp4`，`client.js` 重新构建。
