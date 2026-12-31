@@ -337,6 +337,13 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     cacheDir: options.mediaDir ?? (options.mediaFile ? dirname(options.mediaFile) : null),
     manifest: options.mediaManifest ? await loadMediaManifestFile(options.mediaManifest) : null,
     mediaFile: options.mediaFile ?? null,
+    // 0.3.35: optional configurable mirrors / fallback bases, comma separated.
+    // A base URL gets `/<clip>.mp4` appended; a template can use `{name}`.
+    // Per-item manifest URLs and fallbackUrls remain first in the rotation.
+    mirrorBaseUrls: String(env.SCIDATA_MEDIA_MIRRORS ?? env.SCIDATA_MEDIA_MIRROR_BASES ?? '')
+      .split(/[\s,;]+/)
+      .map((value) => value.trim())
+      .filter((value) => /^https?:\/\//i.test(value)),
   })
   const mediaDir = mediaLayer.cacheDir
   const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/

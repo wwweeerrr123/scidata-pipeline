@@ -644,7 +644,7 @@ describe('floating server managed media cache (0.3.28)', () => {
   })
 })
 
-describe('0.3.34 — multi-connection Range cache and silent prewarm', () => {
+describe('0.3.35 — multi-connection Range cache and silent prewarm', () => {
   function patternedBody(size: number): Buffer {
     const body = Buffer.alloc(size)
     for (let index = 0; index < size; index += 1) body[index] = (index * 13 + 7) % 251
@@ -920,7 +920,7 @@ describe('0.3.34 — multi-connection Range cache and silent prewarm', () => {
       stateDir,
       embedded: undefined,
       assets: { js: '', css: '' },
-      version: '0.3.34',
+      version: '0.3.35',
       mediaDir: cacheDir,
       mediaManifest: manifestPath,
       mediaPrewarm: true,
@@ -948,7 +948,7 @@ describe('0.3.34 — multi-connection Range cache and silent prewarm', () => {
       stateDir,
       embedded: undefined,
       assets: { js: '', css: '' },
-      version: '0.3.34',
+      version: '0.3.35',
       parentPid: 2147483640,
     })
     try {
@@ -957,6 +957,278 @@ describe('0.3.34 — multi-connection Range cache and silent prewarm', () => {
       await server.close()
     } finally {
       await server.close()
+    }
+  })
+})
+
+describe('0.3.35 — silent self-healing background media cache', () => {
+  function patternedBody(size: number): Buffer {
+    const body = Buffer.allocUnsafe(size)
+    for (let index = 0; index < size; index += 1) body[index] = (index * 13 + 7) % 251
+    return body
+  }
+
+  async function startRangeOrigin(files: Record<string, Buffer>): Promise<{
+    url: string
+    requests: Array<{ path: string; range: string | null }>
+    close: () => Promise<void>
+  }> {
+    const requests: Array<{ path: string; range: string | null }> = []
+    const server = createServer((req, res) => {
+      const path = String(req.url ?? '').split('?')[0] ?? ''
+      const name = path.split('/').pop() ?? ''
+      const body = files[name]
+      const range = typeof req.headers.range === 'string' ? req.headers.range : null
+      requests.push({ path, range })
+      if (!body) { res.writeHead(404); res.end('missing'); return }
+      if (!range) {
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(body.length) })
+        res.end(body)
+        return
+      }
+      const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+      if (!match) { res.writeHead(416, { 'content-range': `bytes */${body.length}` }); res.end(); return }
+      const start = Number(match[1])
+      const end = Math.min(body.length - 1, Number(match[2]))
+      if (start > end || start >= body.length) { res.writeHead(416, { 'content-range': `bytes */${body.length}` }); res.end(); return }
+      const part = body.subarray(start, end + 1)
+      res.writeHead(206, {
+        'content-type': 'video/mp4',
+        'content-length': String(part.length),
+        'content-range': `bytes ${start}-${end}/${body.length}`,
+      })
+      res.end(part)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('no origin port')
+    return {
+      url: `http://127.0.0.1:${address.port}`,
+      requests,
+      close: async () => { await new Promise<void>((resolve) => server.close(() => resolve())) },
+    }
+  }
+
+  it('isolates an aborted clip (dashboard-11-style) so other clips finish and the failed clip self-heals silently', async () => {
+    const cacheDir = await tempDir()
+    const bodies: Record<string, Buffer> = {
+      'dashboard-01.mp4': Buffer.from('clip-01-'.repeat(80)),
+      'dashboard-02.mp4': Buffer.from('clip-02-'.repeat(80)),
+      'dashboard-03.mp4': Buffer.from('clip-03-'.repeat(80)),
+    }
+    const m = manifest([
+      asset('dashboard-01.mp4', bodies['dashboard-01.mp4']!, 'https://origin.test/dashboard-01.mp4'),
+      asset('dashboard-02.mp4', bodies['dashboard-02.mp4']!, 'https://origin.test/dashboard-02.mp4'),
+      asset('dashboard-03.mp4', bodies['dashboard-03.mp4']!, 'https://origin.test/dashboard-03.mp4'),
+    ])
+    let abort02 = 2
+    const calls: string[] = []
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const name = String(url).split('/').pop() ?? ''
+      calls.push(name)
+      if (name === 'dashboard-02.mp4' && abort02 > 0) {
+        abort02 -= 1
+        throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })
+      }
+      const body = bodies[name]
+      if (!body) throw new TypeError('fetch failed')
+      return new Response(body as unknown as BodyInit, { status: 200, headers: { 'content-length': String(body.length) } })
+    })
+    const layer = createMediaLayer({
+      cacheDir,
+      manifest: m,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      retryDelayMs: 1,
+      assetRetryBaseMs: 10,
+      maxRetryDelayMs: 30,
+    })
+    try {
+      const afterFirstPass = await layer.ensure()
+      // Clip 02 failed first, but clip 03 was still attempted right after it.
+      expect(calls.indexOf('dashboard-03.mp4')).toBeGreaterThan(calls.indexOf('dashboard-02.mp4'))
+      expect(afterFirstPass.readyCount).toBe(2)
+      expect(afterFirstPass.phase).toBe('downloading')
+      expect(afterFirstPass.offline).toBe(false)
+      expect(afterFirstPass.error).toBeNull()
+      expect(afterFirstPass.errorCode).toBeNull()
+      expect(afterFirstPass.retrying).toBe(true)
+      expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(bodies['dashboard-01.mp4'])
+      expect(await readFile(join(cacheDir, 'dashboard-03.mp4'))).toEqual(bodies['dashboard-03.mp4'])
+      const healed = await waitFor(async () => {
+        const st = await layer.status()
+        return st.phase === 'ready' && st.readyCount === 3
+      }, 5000)
+      expect(healed).toBe(true)
+      expect(await readFile(join(cacheDir, 'dashboard-02.mp4'))).toEqual(bodies['dashboard-02.mp4'])
+      const final = await layer.status()
+      expect(final.ready).toBe(true)
+      expect(final.offline).toBe(false)
+      expect(final.retrying).toBe(false)
+    } finally {
+      await layer.close()
+    }
+  })
+
+  it('reports a request timeout as a retryable timeout (not raw AbortError / offline) when no clip is playable', async () => {
+    const cacheDir = await tempDir()
+    const body = Buffer.from('timeout-clip-bytes')
+    const m = manifest([asset('dashboard-11.mp4', body, 'https://slow.test/dashboard-11.mp4')])
+    const fetchMock = vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal
+      const abort = (): void => reject(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }))
+      if (signal?.aborted) { abort(); return }
+      signal?.addEventListener('abort', abort, { once: true })
+    }))
+    const layer = createMediaLayer({
+      cacheDir,
+      manifest: m,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      requestTimeoutMs: 30,
+      maxAttempts: 1,
+      retryDelayMs: 1,
+      assetRetryBaseMs: 500,
+      maxRetryDelayMs: 500,
+    })
+    try {
+      const failed = await layer.ensure()
+      expect(failed.phase).toBe('error')
+      expect(failed.offline).toBe(false)
+      expect(failed.errorCode).toBe('download-failed')
+      expect(failed.error).toContain('下载超时')
+      expect(failed.error).not.toContain('This operation was aborted')
+      expect(failed.error).not.toContain('断网或无法连接资源服务器')
+      expect(failed.retryable).toBe(true)
+    } finally {
+      await layer.close()
+    }
+  })
+
+  it('automatically retries a failed chunk with backoff, keeps other clips independent, and shrinks concurrency/chunk size after repeats', async () => {
+    const cacheDir = await tempDir()
+    const body = patternedBody(4 * 65536 + 1234)
+    const otherBody = patternedBody(2 * 65536 + 77)
+    const origin = await startRangeOrigin({ 'dashboard-01.mp4': body, 'dashboard-02.mp4': otherBody })
+    try {
+      const m = manifest([
+        asset('dashboard-01.mp4', body, `${origin.url}/dashboard-01.mp4`),
+        asset('dashboard-02.mp4', otherBody, `${origin.url}/dashboard-02.mp4`),
+      ])
+      let abortsLeft = 3
+      const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).endsWith('/dashboard-01.mp4') && abortsLeft > 0) {
+          abortsLeft -= 1
+          throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })
+        }
+        return await fetch(url, init)
+      })
+      const layer = createMediaLayer({
+        cacheDir,
+        manifest: m,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        chunkSizeBytes: 65536,
+        downloadConcurrency: 4,
+        retryDelayMs: 1,
+        assetRetryBaseMs: 12,
+        maxRetryDelayMs: 24,
+      })
+      try {
+        const first = await layer.ensure()
+        // First pass: clip 01 fails its probe; clip 02 still completes.
+        expect(first.readyCount).toBe(1)
+        expect(first.offline).toBe(false)
+        expect(first.phase).toBe('downloading')
+        expect(await readFile(join(cacheDir, 'dashboard-02.mp4'))).toEqual(otherBody)
+        const ready = await waitFor(async () => (await layer.status()).phase === 'ready', 6000)
+        expect(ready).toBe(true)
+        const final = await layer.status()
+        expect(final.readyCount).toBe(2)
+        expect(final.concurrency).toBeLessThan(4)
+        expect(final.chunkSizeBytes).toBeLessThan(65536)
+        expect(abortsLeft).toBe(0)
+        expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(body)
+        expect(existsSync(join(cacheDir, '.dashboard-01.mp4.partial'))).toBe(false)
+      } finally {
+        await layer.close()
+      }
+    } finally {
+      await origin.close()
+    }
+  })
+
+  it('retries an aborted mid-file Range chunk silently and still verifies the whole clip', async () => {
+    const cacheDir = await tempDir()
+    const chunkSize = 32768
+    const body = patternedBody(3 * chunkSize + 11)
+    const origin = await startRangeOrigin({ 'dashboard-01.mp4': body })
+    try {
+      const m = manifest([asset('dashboard-01.mp4', body, `${origin.url}/dashboard-01.mp4`)])
+      let abortRangeChunk = 2
+      const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        const range = new Headers(init?.headers).get('range') ?? ''
+        if (range.startsWith(`bytes=${chunkSize}-`) && abortRangeChunk > 0) {
+          abortRangeChunk -= 1
+          throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })
+        }
+        return await fetch(url, init)
+      })
+      const layer = createMediaLayer({
+        cacheDir,
+        manifest: m,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        chunkSizeBytes: chunkSize,
+        downloadConcurrency: 2,
+        retryDelayMs: 2,
+        assetRetryBaseMs: 10,
+      })
+      try {
+        const final = await layer.ensure()
+        expect(final.phase).toBe('ready')
+        expect(final.offline).toBe(false)
+        expect(final.error).toBeNull()
+        expect(abortRangeChunk).toBe(0)
+        expect(origin.requests.some((item) => item.range?.startsWith(`bytes=${chunkSize}-`))).toBe(true)
+        expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(body)
+      } finally {
+        await layer.close()
+      }
+    } finally {
+      await origin.close()
+    }
+  })
+
+  it('supports configurable mirror base URLs as a fallback source', async () => {
+    const cacheDir = await tempDir()
+    const body = patternedBody(2 * 65536 + 31)
+    const origin = await startRangeOrigin({ 'dashboard-01.mp4': body })
+    try {
+      const m = manifest([asset('dashboard-01.mp4', body, 'https://primary.invalid/dashboard-01.mp4')])
+      const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        if (String(url).startsWith('https://primary.invalid/')) throw new TypeError('fetch failed')
+        return await fetch(url, init)
+      })
+      const layer = createMediaLayer({
+        cacheDir,
+        manifest: m,
+        fetchImpl: fetchMock as unknown as typeof fetch,
+        mirrorBaseUrls: [`${origin.url}/mirror`],
+        chunkSizeBytes: 65536,
+        downloadConcurrency: 2,
+        retryDelayMs: 1,
+        assetRetryBaseMs: 10,
+        maxRetryDelayMs: 20,
+      })
+      try {
+        const first = await layer.ensure()
+        expect(first.phase).toBe('offline')
+        const ready = await waitFor(async () => (await layer.status()).phase === 'ready', 5000)
+        expect(ready).toBe(true)
+        expect(origin.requests.some((item) => item.path === '/mirror/dashboard-01.mp4')).toBe(true)
+        expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(body)
+      } finally {
+        await layer.close()
+      }
+    } finally {
+      await origin.close()
     }
   })
 })

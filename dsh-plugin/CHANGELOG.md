@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.35 — 2026-12-31
+
+- **修复壁纸视频反复 abort 报错与弹窗根因**：`src/floating/media/cache.ts` 原先把 `AbortError: This operation was aborted`/超时直接归类为网络离线错误并显示「断网或无法连接资源服务器：dashboard-11.mp4（This operation was aborted）」；并发 Range 分片任一 worker 失败即中止同片其余分片，单资产失败会 reject 整个 `run()` 将媒体层置为 `offline/error` 并停掉后续下载；`src/wallpaper/video-layer.js` 在已有可播视频且 `phaseFailed` 时仍弹中央「部分视频待缓存 · 点击重试」卡片并在 offline/error 停止轮询。
+- **后台静默自愈**：错误归一为「下载超时 / 下载中断（…自动重试）」，仅真正网络失败判 offline；每个资产独立 `try/catch`，失败只记 `AssetFailureRecord` 并按指数退避（±20% 抖动，默认上限 30s）后台静默重试，不阻塞其他视频、不弹窗；断点续传保留已收字节/哈希；分片失败在 `downloadChunkWithRetry` 内逐次退避重试，连续失败自适应降低并发（≥2 次减半）与分片（≥3 次减半，下限 16 KiB，`rechunkProgress()` 回读进度重建分片网格）；默认 `maxAttempts=4`、`requestTimeoutMs=60000`、`idleTimeoutMs=90000`；`status()` 新增 `retrying`/`pendingCount`，有可播资产时强制保持 `downloading / offline=false / error=null / errorCode=null`；`retry()` 清失败记录并重置自适应参数。
+- **可配置多源/镜像/回退**：新增 `mirrorBaseUrls`、`maxRetryDelayMs`、`assetRetryBaseMs`；`urlsForAsset()` 合并主 URL、`fallbackUrls`、`mirrorBaseUrls`（`{name}` 模板或 base 拼接）并轮换；`server.ts` 解析 `SCIDATA_MEDIA_MIRRORS` / `SCIDATA_MEDIA_MIRROR_BASES`（逗号/空白/分号分隔，仅 `http(s)://`），不硬编码第三方源。
+- **不打断播放**：`video-layer.js` 新增 `playableRef`；只要存在可播播放列表/`videoSrc`，无论状态 downloading/offline/error/retrying 均不显示中央部分缓存/重试卡片，已缓存视频继续播放并随机瞬切，轮询持续自动恢复 15/15；仅零可播视频时显示非侵入提示和重试。
+- **保持不变**：15 段视频清单/字节/SHA-256/数量与 Release 不变，npm 主包 0 个 `.mp4`；满幅 16:9、四边渐隐、无空隙、随机瞬时切换、缓存提示无体积数字、壁纸层解耦；DSH 启动后台缓存、多连接分片并发、首视频边下边播、只读审计、确认后才清洗、原始只读、36 行 `raw.csv`、派生删除、滚动不回顶、图表无缩放/底拖线、Python 核心 1.0.4 均不改。
+- **验证**：`npm run check` 通过（10 文件、TS **344/344**，`media-layer.test.ts` 21 项、`client.test.ts` 48 项）；`npm run audit -- --check` **23/23**；`client.js` 117,828 B；真实隔离 DSH 0.4.0-rc.2 失败注入 UAT：`dashboard-11` 连续 33 次中止期间 381ms 首帧 playing（phase=downloading/offline=false/error=null/retrying=true/readyCount=14）、无任何禁止提示与卡片、静默重试 `partialBytes` 917,504→1,310,720，放开 origin 后 6,525ms 触发、8,437ms 自动恢复 15/15，`ended` 随机瞬切 `01→13`（3840×2160、`transition=0s`），0 异常/控制台错误/失败请求；悬浮窗 `v0.3.35` 12 卡/6 KPI/36 行/46 项/滚动保持 260/图表仅 PNG+CSV 无缩放底拖线。真实截图与回执见 `tmp/uat-0335/`、`publish/release-0.3.35-receipt.md`。
+
 ## 0.3.34 — 2026-12-31
 
 - **DSH 启动自动后台缓存**：`src/index.ts` 在真实 Cordis 插件初始化后延迟约 1.2s 静默调用 `startBackgroundMediaPrewarm()`（测试 / `SCIDATA_BACKGROUND_MEDIA=0|false` 不触发）；`src/floating/host.ts` 启动带 `--media-prewarm --low-priority --parent-pid <dshPid>` 的 detached 运行时，不弹窗、不显示任何体积数字、不阻塞启动/聊天；`src/floating/server.ts` listen 后约 25ms 自动启动独立媒体层，低优先级运行（`PRIORITY_BELOW_NORMAL`），`parentPid` watchdog 每 1500ms 检测 DSH 父进程退出后关闭并落盘断点，下次启动续传；`shutdownActiveFloatingRuntime` 先取消预暖。打开面板优先使用已缓存视频，缓存未完成继续首视频优先 + 流式边下边播。
