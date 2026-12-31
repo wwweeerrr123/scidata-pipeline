@@ -74,12 +74,20 @@ export interface MediaLayerOptions {
   readonly downloadConcurrency?: number
   /** 0.3.34: fixed Range chunk size for segmented downloads (default 4 MiB). */
   readonly chunkSizeBytes?: number
+  /** 0.3.35: optional extra mirror URLs/bases (fallback after manifest url + fallbackUrls). */
+  readonly mirrorBaseUrls?: readonly string[]
+  /** 0.3.35: cap for exponential background retry delays (default 30s). */
+  readonly maxRetryDelayMs?: number
+  /** 0.3.35: base delay for per-clip background retries (tests/overrides). */
+  readonly assetRetryBaseMs?: number
 }
 
 const CACHE_MANIFEST = '.manifest.json'
 const PARTIAL_STATE_SCHEMA = 'scidata-wallpaper-partial/v1'
 const DEFAULT_DOWNLOAD_CONCURRENCY = 4
 const DEFAULT_CHUNK_SIZE_BYTES = 4 * 1024 * 1024
+const MIN_CHUNK_SIZE_BYTES = 16 * 1024
+const DEFAULT_MAX_RETRY_DELAY_MS = 30 * 1000
 
 class RangeUnsupportedError extends Error {
   constructor(message = 'range unsupported') {
@@ -288,10 +296,20 @@ class DownloadFailure extends Error {
   readonly code: 'offline' | 'download-failed' | 'integrity-failed'
   constructor(message: string, code: 'offline' | 'download-failed' | 'integrity-failed') {
     super(message)
-    this.name = code === 'offline' ? 'AbortError' : 'MediaDownloadError'
+    // 0.3.35: never name our own error "AbortError" — a timeout/abort must
+    // not be re-classified as a permanent network/offline failure that stops
+    // the whole download queue or surfaces the stale dashboard-11.mp4 error.
+    this.name = 'MediaDownloadError'
     this.code = code
     this.network = code === 'offline'
   }
+}
+
+interface AssetFailureRecord {
+  attempts: number
+  nextRetryAt: number
+  error: string
+  code: 'offline' | 'download-failed' | 'integrity-failed'
 }
 
 class ManagedMediaLayer implements MediaLayer {
@@ -301,16 +319,23 @@ class ManagedMediaLayer implements MediaLayer {
   private readonly fetchImpl: typeof fetch
   private readonly maxAttempts: number
   private readonly retryDelayMs: number
+  private readonly assetRetryBaseMs: number
+  private readonly maxRetryDelayMs: number
   private readonly requestTimeoutMs: number
   private readonly idleTimeoutMs: number
   private readonly now: () => number
-  private readonly downloadConcurrency: number
-  private readonly chunkSizeBytes: number
+  private readonly configuredConcurrency: number
+  private readonly configuredChunkSizeBytes: number
+  private downloadConcurrency: number
+  private chunkSizeBytes: number
+  private readonly mirrorBases: readonly string[]
 
   private initPromise: Promise<void> | null = null
   private runPromise: Promise<void> | null = null
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
   private controller: AbortController | null = null
   private readonly activeControllers = new Set<AbortController>()
+  private readonly assetFailures = new Map<string, AssetFailureRecord>()
   private disposed = false
 
   private verified = new Map<string, MediaEntry>()
@@ -333,17 +358,112 @@ class ManagedMediaLayer implements MediaLayer {
     this.manifest = manifest
     this.cacheDir = options.cacheDir || join(process.cwd(), 'scidata-media-cache')
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
-    this.maxAttempts = Math.max(1, Math.trunc(options.maxAttempts ?? 3))
+    this.maxAttempts = Math.max(1, Math.trunc(options.maxAttempts ?? 4))
     this.retryDelayMs = Math.max(0, Math.trunc(options.retryDelayMs ?? 450))
-    this.requestTimeoutMs = Math.max(1000, Math.trunc(options.requestTimeoutMs ?? 30000))
-    // Slow or congested links can pause between chunks; only abort after a
-    // full minute with no bytes so large clips still finish over throttled
-    // connections while genuine offline states fail fast on connect errors.
-    this.idleTimeoutMs = Math.max(1000, Math.trunc(options.idleTimeoutMs ?? 60000))
+    this.assetRetryBaseMs = Math.max(1, Math.trunc(
+      options.assetRetryBaseMs
+        ?? (this.retryDelayMs < 100 ? this.retryDelayMs * 4 : Math.max(1000, this.retryDelayMs * 2)),
+    ))
+    this.maxRetryDelayMs = Math.max(this.assetRetryBaseMs, Math.trunc(options.maxRetryDelayMs ?? DEFAULT_MAX_RETRY_DELAY_MS))
+    // 0.3.35: larger response-header timeout for slow GitHub release/raw
+    // redirects; idle transfers still abort after 90s without bytes and then
+    // self-heal silently with exponential backoff + resume.
+    this.requestTimeoutMs = Math.max(25, Math.trunc(options.requestTimeoutMs ?? 60000))
+    this.idleTimeoutMs = Math.max(25, Math.trunc(options.idleTimeoutMs ?? 90000))
     this.now = options.now ?? (() => Date.now())
-    this.downloadConcurrency = Math.max(1, Math.min(16, Math.trunc(options.downloadConcurrency ?? DEFAULT_DOWNLOAD_CONCURRENCY)))
-    this.chunkSizeBytes = Math.max(64 * 1024, Math.trunc(options.chunkSizeBytes ?? DEFAULT_CHUNK_SIZE_BYTES))
+    const concurrency = Math.max(1, Math.min(16, Math.trunc(options.downloadConcurrency ?? DEFAULT_DOWNLOAD_CONCURRENCY)))
+    const chunkSize = Math.max(1024, Math.trunc(options.chunkSizeBytes ?? DEFAULT_CHUNK_SIZE_BYTES))
+    this.configuredConcurrency = concurrency
+    this.configuredChunkSizeBytes = chunkSize
+    this.downloadConcurrency = concurrency
+    this.chunkSizeBytes = chunkSize
+    this.mirrorBases = (options.mirrorBaseUrls ?? [])
+      .map((value) => typeof value === 'string' ? value.trim() : '')
+      .filter((value) => /^https?:\/\//i.test(value))
     this.updatedAt = sessionTimestamp(this.now)
+  }
+
+  private urlsForAsset(asset: MediaAsset): string[] {
+    const urls: string[] = []
+    const add = (value: string): void => {
+      if (value && urls.indexOf(value) < 0) urls.push(value)
+    }
+    add(asset.url)
+    for (const fallback of asset.fallbackUrls ?? []) add(fallback)
+    for (const base of this.mirrorBases) {
+      const expanded = base.includes('{name}')
+        ? base.split('{name}').join(encodeURIComponent(asset.name))
+        : `${base.replace(/\/+$/, '')}/${encodeURIComponent(asset.name)}`
+      add(expanded)
+    }
+    return urls.length > 0 ? urls : [asset.url]
+  }
+
+  private hasUsablePlayable(): boolean {
+    if (this.verified.size > 0) return true
+    const primary = this.streamableName()
+    return Boolean(primary && (this.partialBytes.get(primary) ?? 0) > 0)
+  }
+
+  private backoffDelay(baseMs: number, attempt: number, maxMs: number): number {
+    const exponential = baseMs * Math.pow(2, Math.max(0, Math.min(10, attempt - 1)))
+    const capped = Math.max(1, Math.min(maxMs, exponential))
+    // +/-20% jitter avoids synchronized retry storms without hiding growth.
+    return Math.max(1, Math.round(capped * (0.8 + Math.random() * 0.4)))
+  }
+
+  private waitMs(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, Math.max(1, ms))
+      timer.unref?.()
+    })
+  }
+
+  /** While a no-playable failure state is retried silently, switch to active once usable bytes exist. */
+  private markProgressActive(assetName: string): void {
+    if (this.phase === 'downloading' || this.phase === 'verifying') return
+    if (!this.hasUsablePlayable()) return
+    this.phase = 'downloading'
+    this.error = null
+    this.errorCode = null
+    this.current = assetName
+    this.updatedAt = sessionTimestamp(this.now)
+  }
+
+  private cancelRetryTimer(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+  }
+
+  private normalizeFailure(
+    asset: MediaAsset,
+    error: unknown,
+    options: { timeout?: boolean; operation?: string } = {},
+  ): DownloadFailure {
+    if (error instanceof DownloadFailure) return error
+    const message = error instanceof Error ? error.message : String(error)
+    const name = error && typeof error === 'object' && 'name' in error
+      ? String((error as { name?: unknown }).name ?? '')
+      : ''
+    if (options.timeout) {
+      return new DownloadFailure(`下载超时：${asset.name}（${options.operation ?? '请求超时，将自动重试'}）`, 'download-failed')
+    }
+    if (name === 'AbortError' || name === 'TimeoutError' || /operation was aborted|\baborted\b/i.test(message)) {
+      // An abort that was not caused by our own timeout (or comes from an
+      // upstream stream) is a retryable transfer interruption, not a reason to
+      // declare the entire media layer offline.
+      return new DownloadFailure(`下载中断：${asset.name}（${options.operation ?? '连接被中止，已保留进度并将自动重试'}）`, 'download-failed')
+    }
+    if (isNetworkFailure(error)) {
+      const cause = error && typeof error === 'object' && 'cause' in error && error.cause && typeof error.cause === 'object'
+        ? String((error.cause as { code?: unknown; message?: unknown }).code ?? (error.cause as { message?: unknown }).message ?? '')
+        : ''
+      const reason = cause && cause !== message ? `${message} / ${cause}` : message
+      return new DownloadFailure(`断网或无法连接资源服务器：${asset.name}（${reason}）`, 'offline')
+    }
+    return new DownloadFailure(`下载失败：${asset.name}（${message}）`, 'download-failed')
   }
 
   private filePath(name: string): string {
@@ -650,7 +770,7 @@ class ManagedMediaLayer implements MediaLayer {
       error: this.error,
       errorCode: this.errorCode,
       offline: this.phase === 'offline',
-      retryable: this.phase === 'offline' || this.phase === 'error' || this.phase === 'idle',
+      retryable: this.phase === 'offline' || this.phase === 'error' || this.phase === 'idle' || (this.phase === 'downloading' && this.assetFailures.size > 0),
       source: this.source,
       cacheHitFiles: readyCount,
       streaming,
@@ -661,6 +781,8 @@ class ManagedMediaLayer implements MediaLayer {
       downloadMode: this.downloadMode,
       concurrency: this.downloadConcurrency,
       chunkSizeBytes: this.chunkSizeBytes,
+      retrying: this.assetFailures.size > 0 || this.retryTimer !== null,
+      pendingCount: Math.max(0, this.manifest.items.length - readyCount),
     }
   }
 
@@ -687,7 +809,7 @@ class ManagedMediaLayer implements MediaLayer {
 
   async playable(): Promise<MediaEntry[]> {
     await this.init()
-    if (this.verified.size < this.manifest.items.length && !this.runPromise && this.phase !== 'offline' && this.phase !== 'error') {
+    if (this.verified.size < this.manifest.items.length && !this.runPromise && !this.retryTimer && this.phase !== 'offline' && this.phase !== 'error') {
       this.beginRun()
     }
     const out: MediaEntry[] = []
@@ -716,7 +838,7 @@ class ManagedMediaLayer implements MediaLayer {
     const asset = this.manifest.items.find((item) => item.name === name)
     if (!asset || asset.name !== this.streamableName()) return null
     if (this.disposed || this.phase === 'offline' || this.phase === 'error') return null
-    if (this.verified.size < this.manifest.items.length && !this.canStreamPrimary() && !this.runPromise) this.beginRun()
+    if (this.verified.size < this.manifest.items.length && !this.canStreamPrimary() && !this.runPromise && !this.retryTimer) this.beginRun()
     return this.canStreamPrimary() ? this.streamEntry(asset) : null
   }
 
@@ -730,7 +852,7 @@ class ManagedMediaLayer implements MediaLayer {
     if (!this.verified.has(name)) {
       const canResolve = name === this.streamableName() && !this.disposed && this.phase !== 'offline' && this.phase !== 'error'
       if (!canResolve) throw new Error('media unavailable')
-      if (!this.canStreamPrimary() && !this.runPromise) this.beginRun()
+      if (!this.canStreamPrimary() && !this.runPromise && !this.retryTimer) this.beginRun()
       if (!this.canStreamPrimary()) throw new Error('media unavailable')
     }
     let handle: Awaited<ReturnType<typeof open>> | null = null
@@ -799,28 +921,41 @@ class ManagedMediaLayer implements MediaLayer {
     void this.ensure().catch(() => {})
   }
 
-  private beginRun(): void {
+  private beginRun(background = false): void {
     if (this.disposed || this.runPromise) return
     if (this.verified.size === this.manifest.items.length) return
-    this.error = null
-    this.errorCode = null
-    this.attempts = 0
-    this.phase = 'checking'
+    if (!background) {
+      this.cancelRetryTimer()
+      for (const failure of this.assetFailures.values()) failure.nextRetryAt = 0
+    }
+    const preserveFailure = background && !this.hasUsablePlayable() && (this.phase === 'offline' || this.phase === 'error')
+    if (!background) this.attempts = 0
+    if (!preserveFailure) {
+      this.error = null
+      this.errorCode = null
+      this.phase = 'checking'
+    }
     this.updatedAt = sessionTimestamp(this.now)
-    const pending = this.run().catch((error: unknown) => {
+    const pending = this.run(background).catch((error: unknown) => {
       if (this.disposed) return
-      const failure = error instanceof DownloadFailure
-        ? error
-        : new DownloadFailure(error instanceof Error ? error.message : String(error), isNetworkFailure(error) ? 'offline' : 'download-failed')
-      this.phase = failure.network ? 'offline' : 'error'
-      this.errorCode = failure.code
-      this.error = failure.message
+      const failure = this.normalizeFailure(this.manifest.items[0]!, error)
+      if (this.hasUsablePlayable()) {
+        this.phase = 'downloading'
+        this.error = null
+        this.errorCode = null
+      } else {
+        this.phase = failure.network ? 'offline' : 'error'
+        this.errorCode = failure.code
+        this.error = failure.message
+      }
       this.current = null
       this.updatedAt = sessionTimestamp(this.now)
+      if (this.verified.size < this.manifest.items.length) this.scheduleNextRetry()
       this.notifyAll()
     }).finally(() => {
       this.runPromise = null
       this.controller = null
+      if (!this.disposed && this.verified.size < this.manifest.items.length && !this.retryTimer) this.scheduleNextRetry()
       this.notifyAll()
     })
     this.runPromise = pending
@@ -840,7 +975,7 @@ class ManagedMediaLayer implements MediaLayer {
       }
       return this.snapshot()
     }
-    this.beginRun()
+    this.beginRun(false)
     if (this.runPromise) await this.runPromise
     return this.snapshot()
   }
@@ -848,19 +983,27 @@ class ManagedMediaLayer implements MediaLayer {
   async retry(): Promise<MediaStatus> {
     await this.init()
     if (this.verified.size === this.manifest.items.length) return this.snapshot()
+    this.cancelRetryTimer()
+    this.assetFailures.clear()
+    // A manual retry starts fresh with the configured transfer settings.
+    this.downloadConcurrency = this.configuredConcurrency
+    this.chunkSizeBytes = this.configuredChunkSizeBytes
     this.error = null
     this.errorCode = null
     this.phase = 'checking'
     this.updatedAt = sessionTimestamp(this.now)
-    this.beginRun()
+    this.beginRun(false)
     this.notifyAll()
     return this.snapshot()
   }
 
-  private async run(): Promise<void> {
-    this.phase = 'checking'
-    this.error = null
-    this.errorCode = null
+  private async run(background = false): Promise<void> {
+    const preserveFailure = background && !this.hasUsablePlayable() && (this.phase === 'offline' || this.phase === 'error')
+    if (!preserveFailure) {
+      this.phase = 'checking'
+      this.error = null
+      this.errorCode = null
+    }
     this.current = null
     this.updatedAt = sessionTimestamp(this.now)
     this.notifyAll()
@@ -873,8 +1016,35 @@ class ManagedMediaLayer implements MediaLayer {
     for (const asset of queue) {
       if (this.disposed) return
       if (this.verified.has(asset.name)) continue
-      await this.downloadAsset(asset)
-      if (this.verified.size === this.manifest.items.length) break
+      const prior = this.assetFailures.get(asset.name)
+      if (prior && prior.nextRetryAt > this.now()) continue
+      const attemptOrdinal = prior ? prior.attempts : 0
+      const silent = background && !this.hasUsablePlayable() && (this.phase === 'offline' || this.phase === 'error')
+      try {
+        this.attempts += 1
+        await this.downloadAsset(asset, attemptOrdinal, silent)
+        this.assetFailures.delete(asset.name)
+        if (this.verified.size === this.manifest.items.length) break
+      } catch (error) {
+        if (this.disposed) return
+        const failure = this.normalizeFailure(asset, error)
+        if (failure.code === 'integrity-failed') {
+          await this.clearPartialArtifacts(asset)
+          this.notifyData(asset.name)
+        }
+        const attempts = (this.assetFailures.get(asset.name)?.attempts ?? 0) + 1
+        const delay = this.backoffDelay(this.assetRetryBaseMs, attempts, this.maxRetryDelayMs)
+        this.assetFailures.set(asset.name, {
+          attempts,
+          nextRetryAt: this.now() + delay,
+          error: failure.message,
+          code: failure.code,
+        })
+        // Repeated failures only slow down / shrink chunks for this and later
+        // background attempts; successful clips are never evicted or stopped.
+        await this.adaptTransferSettings(asset, attempts).catch(() => {})
+        this.notifyData(asset.name)
+      }
     }
     if (this.verified.size === this.manifest.items.length) {
       this.phase = 'ready'
@@ -883,47 +1053,114 @@ class ManagedMediaLayer implements MediaLayer {
       this.errorCode = null
       this.cacheHit = false
       this.source = 'download'
+      this.assetFailures.clear()
+      this.cancelRetryTimer()
       this.updatedAt = sessionTimestamp(this.now)
       await this.writeMetadata().catch(() => {})
+      this.notifyAll()
+      return
     }
+    if (this.disposed) return
+    this.refreshFailureState()
+    this.scheduleNextRetry()
     this.notifyAll()
   }
 
-  private async downloadAsset(asset: MediaAsset): Promise<void> {
-    const urls = [asset.url, ...(asset.fallbackUrls ?? [])]
-    let lastFailure: DownloadFailure | null = null
-    const partialPath = this.partialPath(asset.name)
-    for (let attempt = 1; attempt <= this.maxAttempts; attempt += 1) {
-      if (this.disposed) return
-      this.attempts += 1
-      const url = urls[(attempt - 1) % urls.length]
-      try {
-        await this.downloadAttempt(asset, url, partialPath)
-        return
-      } catch (error) {
-        if (this.disposed) return
-        const failure = error instanceof DownloadFailure
-          ? error
-          : new DownloadFailure(error instanceof Error ? error.message : String(error), isNetworkFailure(error) ? 'offline' : 'download-failed')
-        lastFailure = failure
-        this.error = failure.message
-        this.errorCode = failure.code
-        this.updatedAt = sessionTimestamp(this.now)
-        if (failure.code === 'integrity-failed') {
-          await this.clearPartialArtifacts(asset)
+  /** Surface top-level offline/error only when nothing at all is playable. */
+  private refreshFailureState(): void {
+    if (this.verified.size === this.manifest.items.length) return
+    const failures = [...this.assetFailures.values()]
+    this.current = null
+    if (this.hasUsablePlayable()) {
+      this.phase = 'downloading'
+      this.error = null
+      this.errorCode = null
+      this.updatedAt = sessionTimestamp(this.now)
+      return
+    }
+    const last = failures[failures.length - 1]
+    const integrity = failures.find((item) => item.code === 'integrity-failed')
+    const chosen = integrity ?? last
+    this.phase = chosen?.code === 'offline' ? 'offline' : 'error'
+    this.errorCode = chosen?.code ?? 'download-failed'
+    this.error = chosen?.error ?? '下载失败：壁纸视频缓存暂不可用'
+    this.updatedAt = sessionTimestamp(this.now)
+  }
+
+  private scheduleNextRetry(): void {
+    if (this.disposed || this.verified.size === this.manifest.items.length) return
+    if (this.retryTimer) return
+    let nextAt = Infinity
+    for (const asset of this.manifest.items) {
+      if (this.verified.has(asset.name)) continue
+      const failure = this.assetFailures.get(asset.name)
+      nextAt = Math.min(nextAt, failure ? failure.nextRetryAt : this.now())
+    }
+    if (!Number.isFinite(nextAt)) return
+    const delay = Math.max(1, Math.round(nextAt - this.now()))
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      if (this.disposed || this.runPromise) return
+      this.beginRun(true)
+    }, delay)
+    this.retryTimer.unref?.()
+  }
+
+  private async adaptTransferSettings(asset: MediaAsset, attempts: number): Promise<void> {
+    if (attempts >= 2) {
+      const nextConcurrency = Math.max(1, Math.floor(this.downloadConcurrency / 2))
+      if (nextConcurrency < this.downloadConcurrency) this.downloadConcurrency = nextConcurrency
+    }
+    if (attempts >= 3) {
+      const nextChunk = Math.max(MIN_CHUNK_SIZE_BYTES, Math.floor(this.chunkSizeBytes / 2))
+      if (nextChunk < this.chunkSizeBytes) {
+        this.chunkSizeBytes = nextChunk
+        const progress = this.progressByAsset.get(asset.name)
+        if (progress && progress.chunkSize !== nextChunk && !this.disposed) {
+          const rebuilt = await this.rechunkProgress(asset, progress, nextChunk)
+          this.progressByAsset.set(asset.name, rebuilt)
+          this.partialBytes.set(asset.name, rebuilt.contiguous())
           this.notifyData(asset.name)
-        }
-        if (attempt < this.maxAttempts) {
-          // Keep the phase as downloading while internal retries run so the
-          // panel keeps polling progress and only flips to offline/error after
-          // every attempt is exhausted.
-          this.phase = 'downloading'
-          this.notifyData(asset.name)
-          await new Promise<void>((resolve) => setTimeout(resolve, this.retryDelayMs * attempt))
+          await this.persistProgress(asset, rebuilt)
         }
       }
     }
-    throw lastFailure ?? new DownloadFailure(`下载失败：${asset.name}`, 'download-failed')
+  }
+
+  /** Re-map verified/partial bytes onto a smaller chunk grid without losing resume progress. */
+  private async rechunkProgress(asset: MediaAsset, oldProgress: PartialProgress, newChunkSize: number): Promise<PartialProgress> {
+    const next = new PartialProgress(asset, newChunkSize)
+    if (oldProgress.chunkSize === next.chunkSize) return oldProgress
+    const partialPath = this.partialPath(asset.name)
+    const prefix = oldProgress.contiguous()
+    const completedRanges: Array<[number, number]> = []
+    for (const index of oldProgress.completed.keys()) {
+      completedRanges.push([oldProgress.chunkStart(index), oldProgress.chunkEnd(index)])
+    }
+    for (let index = 0; index < next.chunkCount; index += 1) {
+      const start = next.chunkStart(index)
+      const length = next.chunkLength(index)
+      if (length <= 0) continue
+      const end = start + length - 1
+      const containedInCompleted = completedRanges.some(([rangeStart, rangeEnd]) => start >= rangeStart && end <= rangeEnd)
+      const fullyAvailable = end < prefix || containedInCompleted
+      if (fullyAvailable) {
+        const digest = await sha256FileRange(partialPath, start, length).catch(() => '')
+        if (digest) {
+          next.completed.set(index, digest)
+          continue
+        }
+      }
+      if (start < prefix) next.setActive(index, Math.min(length, prefix - start))
+    }
+    return next
+  }
+
+  private async downloadAsset(asset: MediaAsset, attemptOrdinal = 0, silent = false): Promise<void> {
+    if (this.disposed) return
+    const urls = this.urlsForAsset(asset)
+    const url = urls[attemptOrdinal % urls.length] ?? asset.url
+    await this.downloadAttempt(asset, url, urls, attemptOrdinal, silent, this.partialPath(asset.name))
   }
 
   private trackController(controller: AbortController): void {
@@ -934,12 +1171,21 @@ class ManagedMediaLayer implements MediaLayer {
     this.activeControllers.delete(controller)
   }
 
-  private async downloadAttempt(asset: MediaAsset, url: string, partialPath: string): Promise<void> {
-    this.phase = 'downloading'
-    this.current = asset.name
-    this.error = null
-    this.errorCode = null
-    this.updatedAt = sessionTimestamp(this.now)
+  private async downloadAttempt(
+    asset: MediaAsset,
+    url: string,
+    urls: readonly string[],
+    sourceOffset: number,
+    silent: boolean,
+    partialPath: string,
+  ): Promise<void> {
+    if (!silent) {
+      this.phase = 'downloading'
+      this.current = asset.name
+      this.error = null
+      this.errorCode = null
+      this.updatedAt = sessionTimestamp(this.now)
+    }
     let existingSize = await safeStatSize(partialPath)
     if (existingSize > asset.bytes) {
       await this.clearPartialArtifacts(asset)
@@ -952,11 +1198,14 @@ class ManagedMediaLayer implements MediaLayer {
     }
     this.partialBytes.set(asset.name, progress.contiguous())
     this.notifyData(asset.name)
-    const urls = [asset.url, ...(asset.fallbackUrls ?? [])]
     const attemptController = new AbortController()
     this.trackController(attemptController)
     this.controller = attemptController
-    let probeTimeout: ReturnType<typeof setTimeout> | null = setTimeout(() => attemptController.abort(), this.requestTimeoutMs)
+    let probeTimedOut = false
+    let probeTimeout: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      probeTimedOut = true
+      attemptController.abort()
+    }, this.requestTimeoutMs)
     try {
       const missing = progress.missingChunks()
       if (missing.length === 0) {
@@ -975,7 +1224,10 @@ class ManagedMediaLayer implements MediaLayer {
           headers: { range: `bytes=${reqStart}-${reqEnd}`, 'accept-encoding': 'identity' },
         })
       } catch (error) {
-        throw new DownloadFailure(`断网或无法连接资源服务器：${asset.name}（${error instanceof Error ? error.message : String(error)}）`, isNetworkFailure(error) ? 'offline' : 'download-failed')
+        throw this.normalizeFailure(asset, error, {
+          timeout: probeTimedOut,
+          operation: '资源服务器响应超时，已保留进度并将自动重试',
+        })
       } finally {
         if (probeTimeout) { clearTimeout(probeTimeout); probeTimeout = null }
       }
@@ -1016,7 +1268,7 @@ class ManagedMediaLayer implements MediaLayer {
       this.rangeSupported = true
       this.downloadMode = 'parallel-range'
       try {
-        await this.downloadParallelRange(asset, urls, partialPath, progress, firstIndex, response, attemptController)
+        await this.downloadParallelRange(asset, urls, partialPath, progress, firstIndex, response, attemptController, sourceOffset)
       } catch (error) {
         if (error instanceof RangeUnsupportedError && !this.disposed) {
           this.rangeSupported = false
@@ -1029,10 +1281,10 @@ class ManagedMediaLayer implements MediaLayer {
     } catch (error) {
       if (error instanceof DownloadFailure) throw error
       if (error instanceof RangeUnsupportedError) throw error
-      throw new DownloadFailure(
-        `下载失败：${asset.name}（${error instanceof Error ? error.message : String(error)}）`,
-        isNetworkFailure(error) ? 'offline' : 'download-failed',
-      )
+      throw this.normalizeFailure(asset, error, {
+        timeout: probeTimedOut,
+        operation: '传输中断，已保留进度并将自动重试',
+      })
     } finally {
       if (probeTimeout) clearTimeout(probeTimeout)
       this.untrackController(attemptController)
@@ -1048,6 +1300,7 @@ class ManagedMediaLayer implements MediaLayer {
     firstIndex: number,
     firstResponse: Response,
     attemptController: AbortController,
+    sourceOffset: number,
   ): Promise<void> {
     let fileSize = await safeStatSize(partialPath)
     if (fileSize > asset.bytes) {
@@ -1080,7 +1333,7 @@ class ManagedMediaLayer implements MediaLayer {
             cursor += 1
           }
           try {
-            await this.downloadChunkWithRetry(asset, urls, index, progress, handle!, prefetched, attemptController)
+            await this.downloadChunkWithRetry(asset, urls, index, progress, handle!, prefetched, attemptController, sourceOffset)
             await this.persistProgress(asset, progress)
           } catch (error) {
             if (failure === null) failure = error
@@ -1095,7 +1348,7 @@ class ManagedMediaLayer implements MediaLayer {
       if (failure !== null) {
         if (failure instanceof RangeUnsupportedError) throw failure
         if (failure instanceof DownloadFailure) throw failure
-        throw new DownloadFailure(`下载失败：${asset.name}（${failure instanceof Error ? failure.message : String(failure)}）`, isNetworkFailure(failure) ? 'offline' : 'download-failed')
+        throw this.normalizeFailure(asset, failure)
       }
       if (progress.missingChunks().length > 0) {
         throw new DownloadFailure(`下载中断：${asset.name}（尚有分片未完成，可重试续传）`, 'download-failed')
@@ -1117,6 +1370,7 @@ class ManagedMediaLayer implements MediaLayer {
     handle: Awaited<ReturnType<typeof open>>,
     prefetched: Response | undefined,
     attemptController: AbortController,
+    sourceOffset = 0,
   ): Promise<void> {
     const start = progress.chunkStart(index)
     const end = progress.chunkEnd(index)
@@ -1158,15 +1412,23 @@ class ManagedMediaLayer implements MediaLayer {
         cancelResponse(pendingResponse)
         return
       }
-      const url = urls[(attempt - 1) % Math.max(1, urls.length)] ?? asset.url
+      const url = urls[(attempt - 1 + sourceOffset) % Math.max(1, urls.length)] ?? asset.url
       const chunkController = new AbortController()
       const onOuterAbort = (): void => { try { chunkController.abort() } catch { /* already aborted */ } }
       attemptController.signal.addEventListener('abort', onOuterAbort, { once: true })
       this.trackController(chunkController)
-      let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => chunkController.abort(), this.requestTimeoutMs)
+      let timedOut = false
+      let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+        timedOut = true
+        chunkController.abort()
+      }, this.requestTimeoutMs)
       const resetIdle = (): void => {
         if (timeout) clearTimeout(timeout)
-        timeout = setTimeout(() => chunkController.abort(), this.idleTimeoutMs)
+        timedOut = false
+        timeout = setTimeout(() => {
+          timedOut = true
+          chunkController.abort()
+        }, this.idleTimeoutMs)
       }
       let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
       try {
@@ -1229,6 +1491,7 @@ class ManagedMediaLayer implements MediaLayer {
             progress.setActive(index, received)
             this.partialBytes.set(asset.name, progress.contiguous())
             this.updatedAt = sessionTimestamp(this.now)
+            this.markProgressActive(asset.name)
             this.notifyData(asset.name)
             resetIdle()
           }
@@ -1244,6 +1507,7 @@ class ManagedMediaLayer implements MediaLayer {
             progress.setActive(index, received)
             this.partialBytes.set(asset.name, progress.contiguous())
             this.updatedAt = sessionTimestamp(this.now)
+            this.markProgressActive(asset.name)
             this.notifyData(asset.name)
           }
         }
@@ -1265,14 +1529,15 @@ class ManagedMediaLayer implements MediaLayer {
         return
       } catch (error) {
         if (reader) { try { await reader.cancel() } catch { /* gone */ } reader = null }
-        if (attemptController.signal.aborted && !(error instanceof RangeUnsupportedError)) {
+        if (attemptController.signal.aborted && !timedOut && !(error instanceof RangeUnsupportedError)) {
           throw new DownloadFailure('下载已取消', 'download-failed')
         }
         const failure = error instanceof RangeUnsupportedError
           ? error
-          : error instanceof DownloadFailure
-            ? error
-            : new DownloadFailure(error instanceof Error ? error.message : String(error), isNetworkFailure(error) ? 'offline' : 'download-failed')
+          : this.normalizeFailure(asset, error, {
+            timeout: timedOut,
+            operation: `分片 ${index + 1} 响应超时，已保留进度并将自动重试`,
+          })
         if (failure instanceof RangeUnsupportedError) throw failure
         lastFailure = failure
         if (failure.code === 'integrity-failed') {
@@ -1283,8 +1548,10 @@ class ManagedMediaLayer implements MediaLayer {
           received = 0
           hash = createHash('sha256')
         }
-        if (attempt < this.maxAttempts) {
-          await new Promise<void>((resolve) => setTimeout(resolve, this.retryDelayMs * attempt))
+        if (attempt < this.maxAttempts && !this.disposed) {
+          // Silent exponential backoff with jitter for failed chunks; the
+          // verified bytes before `received` are preserved for resume.
+          await this.waitMs(this.backoffDelay(this.retryDelayMs, attempt, this.maxRetryDelayMs))
           continue
         }
         throw lastFailure
@@ -1308,15 +1575,26 @@ class ManagedMediaLayer implements MediaLayer {
     const ownController = controller ? null : new AbortController()
     const activeController = controller ?? ownController!
     if (ownController) this.trackController(ownController)
-    let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => activeController.abort(), this.requestTimeoutMs)
+    let timedOut = false
+    let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      timedOut = true
+      activeController.abort()
+    }, this.requestTimeoutMs)
     const resetIdle = (): void => {
       if (timeout) clearTimeout(timeout)
-      timeout = setTimeout(() => activeController.abort(), this.idleTimeoutMs)
+      timedOut = false
+      timeout = setTimeout(() => {
+        timedOut = true
+        activeController.abort()
+      }, this.idleTimeoutMs)
     }
-    this.phase = 'downloading'
-    this.current = asset.name
-    this.error = null
-    this.errorCode = null
+    const silent = (this.phase === 'offline' || this.phase === 'error') && !this.hasUsablePlayable()
+    if (!silent) {
+      this.phase = 'downloading'
+      this.current = asset.name
+      this.error = null
+      this.errorCode = null
+    }
     this.downloadMode = 'single-stream'
     this.updatedAt = sessionTimestamp(this.now)
     try {
@@ -1329,7 +1607,10 @@ class ManagedMediaLayer implements MediaLayer {
             headers: { 'accept-encoding': 'identity' },
           })
         } catch (error) {
-          throw new DownloadFailure(`断网或无法连接资源服务器：${asset.name}（${error instanceof Error ? error.message : String(error)}）`, isNetworkFailure(error) ? 'offline' : 'download-failed')
+          throw this.normalizeFailure(asset, error, {
+            timeout: timedOut,
+            operation: '资源服务器响应超时，已保留进度并将自动重试',
+          })
         }
         if (!response || typeof response !== 'object') {
           throw new DownloadFailure(`下载失败：${asset.name}（无响应）`, 'download-failed')
@@ -1360,6 +1641,7 @@ class ManagedMediaLayer implements MediaLayer {
             position += buffer.length
             this.partialBytes.set(asset.name, position)
             this.updatedAt = sessionTimestamp(this.now)
+            this.markProgressActive(asset.name)
             this.notifyData(asset.name)
             if (position > asset.bytes) throw new DownloadFailure(`下载失败：${asset.name}（文件超出预期大小）`, 'integrity-failed')
             resetIdle()
@@ -1371,6 +1653,7 @@ class ManagedMediaLayer implements MediaLayer {
             position += buffer.length
             this.partialBytes.set(asset.name, position)
             this.updatedAt = sessionTimestamp(this.now)
+            this.markProgressActive(asset.name)
             this.notifyData(asset.name)
           }
         }
@@ -1381,6 +1664,12 @@ class ManagedMediaLayer implements MediaLayer {
         throw new DownloadFailure(`下载中断：${asset.name}（${position}/${asset.bytes} 字节，可重试续传）`, 'download-failed')
       }
       await this.finalizePartial(asset, partialPath)
+    } catch (error) {
+      if (error instanceof DownloadFailure) throw error
+      throw this.normalizeFailure(asset, error, {
+        timeout: timedOut,
+        operation: '单流下载超时，已保留进度并将自动重试',
+      })
     } finally {
       if (timeout) clearTimeout(timeout)
       if (ownController) this.untrackController(ownController)
@@ -1421,6 +1710,7 @@ class ManagedMediaLayer implements MediaLayer {
 
   async close(): Promise<void> {
     this.disposed = true
+    this.cancelRetryTimer()
     try { this.controller?.abort() } catch { /* already aborted */ }
     for (const controller of [...this.activeControllers]) {
       try { controller.abort() } catch { /* already aborted */ }

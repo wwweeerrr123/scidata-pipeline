@@ -63,6 +63,10 @@ export interface MediaStatus {
   readonly downloadMode?: 'parallel-range' | 'single-stream' | 'cache' | 'none'
   readonly concurrency?: number
   readonly chunkSizeBytes?: number
+  /** 0.3.35: background retry scheduler is active for the remaining clips (silent self-heal). */
+  readonly retrying?: boolean
+  /** 0.3.35: clips not yet promoted to the verified cache. */
+  readonly pendingCount?: number
 }
 
 export const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/

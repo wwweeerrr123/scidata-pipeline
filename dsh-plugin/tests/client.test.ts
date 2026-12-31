@@ -1138,7 +1138,7 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush()
       const style = document.getElementById('dsh-sd-styles')!
       expect(style).toBe(stale)
-      expect(style.getAttribute('data-version')).toBe('0.3.34')
+      expect(style.getAttribute('data-version')).toBe('0.3.35')
       expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
       expect(style.textContent).toContain('.dsh-sd-dashboard-main')
       expect(style.textContent).toContain('.dsh-sd-video-page')
@@ -1550,7 +1550,7 @@ describe('client.js video data panel (0.3.14)', () => {
     }
   })
 
-  it('0.3.32: keeps the ready clip playing and shows the compact retry card if later clips fail while offline', async () => {
+  it('0.3.35: keeps the ready clip playing silently when later clips fail — no partial/offline card and polling recovers', async () => {
     const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
     let offline = false
     const statusOf = () => ({
@@ -1601,27 +1601,32 @@ describe('client.js video data panel (0.3.14)', () => {
       React.act(() => { video.dispatchEvent(new Event('playing')) })
       expect(page.querySelector('.dsh-sd-video-provision')).toBeNull()
       offline = true
-      await flush(800)
+      await flush(900)
       expect(page.getAttribute('data-media-phase')).toBe('offline')
       expect(page.getAttribute('data-video-src')).toBe('ready')
       expect(page.getAttribute('data-video-count')).toBe('1')
       expect(page.getAttribute('data-video-state')).toBe('playing')
       const stillVideo = find<HTMLVideoElement>('video.dsh-sd-video')
       expect(stillVideo.src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
-      const card = page.querySelector('.dsh-sd-video-provision')
-      expect(card).not.toBeNull()
-      expect(card?.textContent).toContain('部分视频待缓存')
-      expect(card?.textContent).not.toContain('视频尚未缓存')
-      expect(card?.textContent).not.toMatch(/\b\d+(?:\.\d+)?\s*(?:MB|KB|GB|B)\b/i)
-      expect(card?.querySelector('button.dsh-sd-video-retry')).not.toBeNull()
+      // 0.3.35: a playable clip always suppresses the central partial/offline card.
+      expect(page.querySelector('.dsh-sd-video-provision')).toBeNull()
+      expect(page.querySelector('.dsh-sd-video-retry')).toBeNull()
+      expect(page.textContent || '').not.toContain('部分视频待缓存')
       expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
+      // Background self-heal becomes visible automatically through continued polling.
+      offline = false
+      await flush(1400)
+      expect(page.getAttribute('data-media-phase')).toBe('downloading')
+      expect(page.getAttribute('data-video-state')).toBe('playing')
+      expect(page.querySelector('.dsh-sd-video-provision')).toBeNull()
+      expect(find<HTMLVideoElement>('video.dsh-sd-video').src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
     } finally {
       ;(globalThis as { fetch?: unknown }).fetch = originalFetch
     }
   })
 
   it('0.3.33: a stopped loopback server self-heals through the host bridge instead of sticking offline', async () => {
-    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.34\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.34","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
+    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.35\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.35","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
     const execute = vi.fn(async () => ({
       ok: true,
       value: { result: { kind: 'success', text: execute.mock.calls.length > 1 ? NEW_RESULT : FLOATING_RESULT } },
@@ -1660,7 +1665,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (target.endsWith('/api/media')) {
           return { ok: true, status: 200, json: async () => ({
             ok: true,
-            version: '0.3.34',
+            version: '0.3.35',
             count: 1,
             media: mediaOf(['dashboard-01.mp4']),
             status: statusOf('downloading', false, { readyCount: 0, count: 0, streaming: true, streamingName: 'dashboard-01.mp4' }),
@@ -1674,7 +1679,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (target.endsWith('/api/media')) {
           return { ok: true, status: 200, json: async () => ({
             ok: true,
-            version: '0.3.34',
+            version: '0.3.35',
             count: 2,
             media: mediaOf(['dashboard-01.mp4', 'dashboard-02.mp4']),
             status: statusOf('ready', true),
@@ -1708,8 +1713,8 @@ describe('client.js video data panel (0.3.14)', () => {
     }
   })
 
-  it('0.3.33: retry after the loopback server died reopens/re-discovers it via the host bridge instead of retrying the dead port forever', async () => {
-    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.34\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.34","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
+  it('0.3.35: cached clip keeps playing while loopback stops and self-heals via host bridge without a partial card', async () => {
+    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.35\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.35","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
     const execute = vi.fn(async () => ({
       ok: true,
       value: { result: { kind: 'success', text: execute.mock.calls.length > 1 ? NEW_RESULT : FLOATING_RESULT } },
@@ -1744,7 +1749,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (target.endsWith('/api/media')) {
           return { ok: true, status: 200, json: async () => ({
             ok: true,
-            version: '0.3.34',
+            version: '0.3.35',
             count: 1,
             media: mediaOf(['dashboard-01.mp4']),
             status: statusOf('offline', false, 1, '断网或无法连接资源服务器：dashboard-08.mp4（fetch failed）'),
@@ -1764,7 +1769,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (target.endsWith('/api/media')) {
           return { ok: true, status: 200, json: async () => ({
             ok: true,
-            version: '0.3.34',
+            version: '0.3.35',
             count: 2,
             media: mediaOf(['dashboard-01.mp4', 'dashboard-02.mp4']),
             status: statusOf('ready', true, 2),
@@ -1782,14 +1787,15 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush(80)
       const page = find('.dsh-sd-video-page')
       expect(page.getAttribute('data-media-phase')).toBe('offline')
-      const card = page.querySelector('.dsh-sd-video-provision')
-      expect(card?.textContent).toContain('部分视频待缓存')
-      expect(card?.textContent).not.toContain('视频尚未缓存')
+      // 0.3.35: with one cached clip playable, the old central
+      // “部分视频待缓存 · 点击重试 / 断网” card must stay hidden.
+      expect(page.querySelector('.dsh-sd-video-provision')).toBeNull()
+      expect(page.querySelector('.dsh-sd-video-retry')).toBeNull()
+      expect(page.textContent || '').not.toContain('部分视频待缓存')
+      expect(page.textContent || '').not.toContain('断网或无法连接资源服务器')
+      expect(find<HTMLVideoElement>('video.dsh-sd-video').src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
       serverDead = true
-      const retry = card?.querySelector<HTMLButtonElement>('button.dsh-sd-video-retry')
-      expect(retry).not.toBeNull()
-      React.act(() => { retry!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
-      await flush(120)
+      await flush(3600)
       expect(execute.mock.calls.length).toBeGreaterThanOrEqual(2)
       const recovered = find('.dsh-sd-video-page')
       expect(recovered.getAttribute('data-media-phase')).toBe('ready')
@@ -1836,7 +1842,7 @@ describe('client.js video data panel (0.3.14)', () => {
         if (mediaCalls === 1) throw new Error('temporary local hiccup')
         return { ok: true, status: 200, json: async () => ({
           ok: true,
-          version: '0.3.34',
+          version: '0.3.35',
           count: 1,
           media: [{ name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4', streaming: true }],
           status,
@@ -1871,7 +1877,7 @@ describe('client.js video data panel (0.3.14)', () => {
     expect(generated).not.toContain('formatWallpaperBytes')
     expect(videoLayerSource).toContain('bottom: clamp(48px, 7vh, 72px)')
     expect(videoLayerSource).toContain('width: min(330px, 100%)')
-    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.34'")
+    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.35'")
   })
 
   it('0.3.28: wallpaper/resource layer stays decoupled from cleaning, audit and derived-result logic', () => {
