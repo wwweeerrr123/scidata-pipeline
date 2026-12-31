@@ -1,9 +1,11 @@
 // ---------------------------------------------------------------------------
-// SciData wallpaper resource layer — client protocol helpers (0.3.30)
+// SciData wallpaper resource layer — client protocol helpers (0.3.32)
 //
 // Pure resource/playlist logic: URL resolution, /api/media + /api/media/status
 // parsing, download progress normalization and random clip selection. It knows
-// nothing about cleaning rules, audit data or derived results. Regenerated into
+// nothing about cleaning rules, audit data or derived results. 0.3.32 exposes
+// the primary clip as soon as it is playable (streaming over HTTP Range while
+// the remaining clips keep downloading in the background). Regenerated into
 // client.js by scripts/build-client.mjs; edit this file (not client.js) to
 // change wallpaper resource behavior.
 // ---------------------------------------------------------------------------
@@ -13,8 +15,9 @@ const FLOATING_RESULT_PREFIX = 'SCIDATA_FLOATING_RESULT '
 // authoritative list at /api/media (CORS-enabled); if that fetch is blocked
 // or unavailable the static names still let every clip play and switch on end.
 // 0.3.28: clips are an out-of-package resource pack cached by the loopback
-// server; when the cache is still downloading the client waits for the
-// verified playlist and shows progress/retry instead of requesting 404s.
+// server. 0.3.32: /api/media returns the primary clip as soon as it can be
+// streamed (status.ready may still be false); the remaining clips join the
+// playlist as they finish verifying. Legacy servers/static URLs still work.
 // 0.3.30: playlist grows to 15 clips (legacy 7 + 8 release-only clips); the
 // authoritative list still comes from /api/media after cache verification.
 const DASHBOARD_VIDEO_FILES = [
@@ -112,6 +115,8 @@ function normalizeWallpaperMediaStatus(payload) {
     offline,
     retryable: payload.retryable === true || rawPhase === 'offline' || rawPhase === 'error' || rawPhase === 'idle',
     source: typeof payload.source === 'string' ? payload.source : '',
+    streaming: payload.streaming === true,
+    streamingName: typeof payload.streamingName === 'string' ? payload.streamingName : '',
     updatedAt: typeof payload.updatedAt === 'string' ? payload.updatedAt : '',
   }
 }

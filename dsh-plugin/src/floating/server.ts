@@ -335,35 +335,58 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   const mediaDir = mediaLayer.cacheDir
   const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/
 
-  /** Playlist for `/api/media`; managed mode exposes only cached + SHA-256 verified clips. */
-  async function listMediaForApi(): Promise<MediaEntry[]> {
-    return await mediaLayer.list()
+  /** Playlist for `/api/media`; managed mode returns verified clips plus the primary clip while it is streaming. */
+  async function listPlayableForApi(): Promise<MediaEntry[]> {
+    return await mediaLayer.playable()
   }
 
   /**
-   * Resolve `/media/<name>.mp4` against the actual verified file whitelist. The
-   * legacy `/media/dashboard.mp4` alias points at the first available video.
+   * 0.3.32: Resolve `/media/<name>.mp4` against the playable whitelist (verified
+   * cache entries plus the primary `.partial` clip while downloading). The
+   * legacy `/media/dashboard.mp4` alias points at the first playable video.
    */
   async function resolveMediaRequest(requested: string): Promise<MediaEntry | null> {
     if (!MEDIA_NAME_RE.test(requested)) return null
     if (requested === 'dashboard.mp4') {
-      const list = await mediaLayer.list()
-      return list[0] ?? (await mediaLayer.resolve(requested))
+      const list = await mediaLayer.playable()
+      return list[0] ?? null
     }
-    return await mediaLayer.resolve(requested)
+    return await mediaLayer.resolvePlayable(requested)
+  }
+
+  function parseMediaRange(rangeHeader: string, size: number): { start: number; end: number; partial: boolean } | null {
+    if (!rangeHeader) return { start: 0, end: size - 1, partial: false }
+    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+    if (!match || (match[1] === '' && match[2] === '')) return null
+    let start = 0
+    let end = size - 1
+    if (match[1] === '') {
+      const suffix = Number(match[2])
+      if (!Number.isFinite(suffix) || suffix <= 0) return null
+      start = Math.max(0, size - Math.trunc(suffix))
+    } else {
+      start = Number(match[1])
+      end = match[2] === '' ? size - 1 : Number(match[2])
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) return null
+    return { start: Math.trunc(start), end: Math.min(size - 1, Math.trunc(end)), partial: true }
   }
 
   /**
-   * Serve one bundled video for the DSH data-panel tab. Supports byte ranges
+   * Serve one video for the DSH data-panel tab. Supports byte ranges
    * (Chromium seeks/loops via Range), HEAD and CORS so the DSH page on another
-   * loopback origin can use it as a plain <video src>. Read-only: the file is
-   * only ever opened for reading.
+   * loopback origin can use it as a plain <video src>. Read-only: verified
+   * clips come from `<stateDir>/media`; while the primary clip is still
+   * downloading its growing `.partial` file is streamed in place (0.3.32),
+   * waiting for bytes at the requested offset instead of making Chromium wait
+   * for all 15 clips. Every byte is still SHA-256 verified before promotion.
    */
   async function serveMediaFile(media: MediaEntry, req: IncomingMessage, res: ServerResponse, headOnly: boolean): Promise<void> {
+    const streaming = media.streaming === true
     const mediaHeaders = {
       'content-type': 'video/mp4',
       'accept-ranges': 'bytes',
-      'cache-control': 'public, max-age=3600',
+      'cache-control': streaming ? 'no-store' : 'public, max-age=3600',
       'access-control-allow-origin': '*',
       'access-control-expose-headers': 'content-range, accept-ranges, content-length',
       'cross-origin-resource-policy': 'cross-origin',
@@ -373,39 +396,14 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       sendJson(res, 404, { ok: false, error: 'media unavailable' })
       return
     }
-    let start = 0
-    let end = size - 1
-    let partial = false
     const range = typeof req.headers.range === 'string' ? req.headers.range.trim() : ''
-    if (range) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range)
-      if (!match || (match[1] === '' && match[2] === '')) {
-        res.writeHead(416, { ...mediaHeaders, 'content-range': `bytes */${size}` })
-        res.end()
-        return
-      }
-      if (match[1] === '') {
-        const suffix = Number(match[2])
-        if (!Number.isFinite(suffix) || suffix <= 0) {
-          res.writeHead(416, { ...mediaHeaders, 'content-range': `bytes */${size}` })
-          res.end()
-          return
-        }
-        start = Math.max(0, size - Math.trunc(suffix))
-        end = size - 1
-      } else {
-        start = Number(match[1])
-        end = match[2] === '' ? size - 1 : Number(match[2])
-      }
-      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) {
-        res.writeHead(416, { ...mediaHeaders, 'content-range': `bytes */${size}` })
-        res.end()
-        return
-      }
-      start = Math.trunc(start)
-      end = Math.min(size - 1, Math.trunc(end))
-      partial = true
+    const parsed = parseMediaRange(range, size)
+    if (!parsed) {
+      res.writeHead(416, { ...mediaHeaders, 'content-range': `bytes */${size}` })
+      res.end()
+      return
     }
+    const { start, end, partial } = parsed
     const length = end - start + 1
     res.writeHead(partial ? 206 : 200, {
       ...mediaHeaders,
@@ -413,6 +411,36 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       ...(partial ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),
     })
     if (headOnly) { res.end(); return }
+    if (streaming) {
+      const controller = new AbortController()
+      let closed = false
+      const onClose = (): void => { closed = true; controller.abort() }
+      res.on('close', onClose)
+      res.on('error', onClose)
+      req.on('aborted', onClose)
+      try {
+        for await (const chunk of mediaLayer.streamRange(media.name, start, end, controller.signal)) {
+          if (closed || res.destroyed) break
+          if (!res.write(chunk)) {
+            await new Promise<void>((resolve) => {
+              const done = (): void => { res.off('drain', done); res.off('close', done); resolve() }
+              res.once('drain', done)
+              res.once('close', done)
+            })
+          }
+        }
+        if (!closed && !res.writableEnded) res.end()
+      } catch {
+        if (!res.writableEnded) {
+          try { res.destroy() } catch { /* socket gone */ }
+        }
+      } finally {
+        res.off('close', onClose)
+        res.off('error', onClose)
+        req.off('aborted', onClose)
+      }
+      return
+    }
     await new Promise<void>((resolve) => {
       let settled = false
       const finish = (): void => {
@@ -559,14 +587,17 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         return
       }
       if (method === 'GET' && path === '/api/media') {
-        // 0.3.28: opening the data panel triggers the first download; cached
-        // verified clips return immediately. A later open retries offline/error.
+        // 0.3.32: first open triggers the primary-first download; verified
+        // clips and the streaming primary clip are returned immediately. An
+        // offline/error state is retried only via the explicit /retry endpoint
+        // so background status refreshes cannot restart downloads on their own.
         let status = await mediaLayer.status()
-        if (!status.ready && status.phase !== 'downloading' && status.phase !== 'checking' && status.phase !== 'verifying') {
+        if (!status.ready && status.phase === 'idle') {
           mediaLayer.start()
           status = await mediaLayer.status()
         }
-        const list = await listMediaForApi()
+        const list = await listPlayableForApi()
+        status = await mediaLayer.status()
         sendJson(res, 200, {
           ok: true,
           version,
@@ -575,6 +606,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
             name: item.name,
             url: `/media/${encodeURIComponent(item.name)}`,
             bytes: item.bytes,
+            streaming: item.streaming === true,
           })),
           status: { ok: true, ...status },
         }, {
@@ -616,7 +648,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       if (method === 'GET' && path === '/app.js') { sendText(res, 200, 'text/javascript; charset=utf-8', assets.js); return }
       if (method === 'GET' && path === '/app.css') { sendText(res, 200, 'text/css; charset=utf-8', assets.css); return }
       if (method === 'GET' && path === '/api/health') {
-        const mediaList = await listMediaForApi()
+        const mediaList = await mediaLayer.list()
         const mediaStatus = await mediaLayer.status()
         sendJson(res, 200, {
           ok: true,

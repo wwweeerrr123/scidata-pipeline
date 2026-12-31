@@ -1,10 +1,13 @@
 /**
- * SciData wallpaper / video resource cache (0.3.28).
+ * SciData wallpaper / video resource cache (0.3.32).
  *
  * Independent from cleaning, audit, charts and floating-panel UI code:
- *   - downloads the 7 out-of-package clips on first use;
+ *   - prioritises the primary clip (dashboard-01.mp4) and exposes it as soon
+ *     as its first bytes arrive for HTTP Range / streaming loopback playback;
+ *   - keeps downloading the remaining clips silently in the background;
  *   - resumes partial files through HTTP Range when possible;
- *   - verifies every clip's byte length and SHA-256 before exposing it;
+ *   - verifies every clip's byte length and SHA-256 before promoting it to the
+ *     permanent cache (the streaming primary clip is verified when complete);
  *   - keeps verified clips under `<stateDir>/media` for instant local playback;
  *   - reports structured progress / offline / retry state to the server.
  *
@@ -30,14 +33,22 @@ export interface MediaEntry {
   readonly path: string
   readonly bytes: number
   readonly sha256?: string
+  /** 0.3.32: path points at the growing `.partial` file and can be read while downloading. */
+  readonly streaming?: boolean
 }
 
 export interface MediaLayer {
   readonly managed: boolean
   readonly cacheDir: string | null
   status(): Promise<MediaStatus>
+  /** Verified clips only (legacy semantics / permanent cache). */
   list(): Promise<MediaEntry[]>
+  /** Verified clips plus the primary clip while it is still streaming. */
+  playable(): Promise<MediaEntry[]>
   resolve(name: string): Promise<MediaEntry | null>
+  resolvePlayable(name: string): Promise<MediaEntry | null>
+  /** Read a byte range, waiting for the background download to reach each offset. */
+  streamRange(name: string, start: number, end: number, signal?: AbortSignal): AsyncGenerator<Buffer, void, void>
   start(): void
   ensure(): Promise<MediaStatus>
   retry(): Promise<MediaStatus>
@@ -149,6 +160,7 @@ class ManagedMediaLayer implements MediaLayer {
 
   private verified = new Map<string, MediaEntry>()
   private partialBytes = new Map<string, number>()
+  private dataWaiters = new Map<string, Set<() => void>>()
   private phase: MediaPhase = 'idle'
   private current: string | null = null
   private error: string | null = null
@@ -179,6 +191,77 @@ class ManagedMediaLayer implements MediaLayer {
 
   private partialPath(name: string): string {
     return join(this.cacheDir, `.${name}.partial`)
+  }
+
+  private streamableName(): string | null {
+    return this.manifest.items[0]?.name ?? null
+  }
+
+  private isActivePhase(): boolean {
+    return this.phase === 'checking' || this.phase === 'downloading' || this.phase === 'verifying'
+  }
+
+  private canStreamPrimary(): boolean {
+    const name = this.streamableName()
+    if (!name || this.verified.has(name) || this.disposed) return false
+    return this.isActivePhase()
+  }
+
+  private streamEntry(asset: MediaAsset): MediaEntry {
+    return {
+      name: asset.name,
+      path: this.partialPath(asset.name),
+      bytes: asset.bytes,
+      sha256: asset.sha256,
+      streaming: true,
+    }
+  }
+
+  private notifyData(name: string): void {
+    const set = this.dataWaiters.get(name)
+    if (!set || set.size === 0) return
+    this.dataWaiters.delete(name)
+    for (const wake of [...set]) {
+      try { wake() } catch { /* waiter already settled */ }
+    }
+  }
+
+  private notifyAll(): void {
+    for (const name of [...this.dataWaiters.keys()]) this.notifyData(name)
+  }
+
+  private waitForProgress(name: string, position: number, signal?: AbortSignal): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      let done = false
+      let timer: ReturnType<typeof setTimeout> | null = null
+      const set = this.dataWaiters.get(name) ?? new Set<() => void>()
+      const cleanup = (): void => {
+        if (timer) clearTimeout(timer)
+        set.delete(wake)
+        if (set.size === 0) this.dataWaiters.delete(name)
+        if (signal) signal.removeEventListener('abort', onAbort)
+      }
+      const finish = (woke: boolean): void => {
+        if (done) return
+        done = true
+        cleanup()
+        resolve(woke)
+      }
+      const wake = (): void => { finish(true) }
+      const onAbort = (): void => { finish(false) }
+      if (this.verified.has(name) || (this.partialBytes.get(name) ?? 0) > position) {
+        resolve(true)
+        return
+      }
+      if (signal) {
+        if (signal.aborted) { resolve(false); return }
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
+      set.add(wake)
+      this.dataWaiters.set(name, set)
+      // Periodic re-check covers state transitions that do not write bytes.
+      timer = setTimeout(() => { finish(false) }, 1200)
+    })
   }
 
   private metadataPath(): string {
@@ -265,14 +348,17 @@ class ManagedMediaLayer implements MediaLayer {
     const totalBytes = this.manifest.totalBytes
     const verifiedBytes = this.verifiedBytes()
     const downloadedBytes = Math.min(totalBytes, verifiedBytes + this.partialTotal())
+    const readyCount = this.verified.size
+    const percent = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 1000) / 10) : 0
+    const primary = this.streamableName()
+    const streaming = this.canStreamPrimary()
     const items: MediaItemStatus[] = this.manifest.items.map((asset) => ({
       name: asset.name,
       bytes: asset.bytes,
       verified: this.verified.has(asset.name),
       partialBytes: this.partialBytes.get(asset.name) ?? 0,
+      streaming: Boolean(asset.name === primary && streaming),
     }))
-    const readyCount = this.verified.size
-    const percent = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 1000) / 10) : 0
     return {
       schema: 'scidata-wallpaper-status/v1',
       version: this.manifest.version,
@@ -292,6 +378,8 @@ class ManagedMediaLayer implements MediaLayer {
       retryable: this.phase === 'offline' || this.phase === 'error' || this.phase === 'idle',
       source: this.source,
       cacheHitFiles: readyCount,
+      streaming,
+      streamingName: streaming ? primary : null,
       updatedAt: this.updatedAt,
       items,
     }
@@ -318,8 +406,145 @@ class ManagedMediaLayer implements MediaLayer {
     return this.verified.get(name) ?? null
   }
 
+  async playable(): Promise<MediaEntry[]> {
+    await this.init()
+    if (this.verified.size < this.manifest.items.length && !this.runPromise && this.phase !== 'offline' && this.phase !== 'error') {
+      this.beginRun()
+    }
+    const out: MediaEntry[] = []
+    const primary = this.streamableName()
+    const streaming = this.canStreamPrimary()
+    for (const asset of this.manifest.items) {
+      const found = this.verified.get(asset.name)
+      if (found) {
+        out.push(found)
+        continue
+      }
+      if (streaming && asset.name === primary) out.push(this.streamEntry(asset))
+    }
+    return out
+  }
+
+  async resolvePlayable(name: string): Promise<MediaEntry | null> {
+    if (!MEDIA_NAME_RE.test(name)) return null
+    await this.init()
+    if (name === 'dashboard.mp4') {
+      const list = await this.playable()
+      return list[0] ?? null
+    }
+    const verified = this.verified.get(name)
+    if (verified) return verified
+    const asset = this.manifest.items.find((item) => item.name === name)
+    if (!asset || asset.name !== this.streamableName()) return null
+    if (this.disposed || this.phase === 'offline' || this.phase === 'error') return null
+    if (this.verified.size < this.manifest.items.length && !this.canStreamPrimary() && !this.runPromise) this.beginRun()
+    return this.canStreamPrimary() ? this.streamEntry(asset) : null
+  }
+
+  async *streamRange(name: string, start: number, end: number, signal?: AbortSignal): AsyncGenerator<Buffer, void, void> {
+    await this.init()
+    const asset = this.manifest.items.find((item) => item.name === name)
+    if (!asset) throw new Error('media unavailable')
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end >= asset.bytes) {
+      throw new Error('invalid media range')
+    }
+    if (!this.verified.has(name)) {
+      const canResolve = name === this.streamableName() && !this.disposed && this.phase !== 'offline' && this.phase !== 'error'
+      if (!canResolve) throw new Error('media unavailable')
+      if (!this.canStreamPrimary() && !this.runPromise) this.beginRun()
+      if (!this.canStreamPrimary()) throw new Error('media unavailable')
+    }
+    let handle: Awaited<ReturnType<typeof open>> | null = null
+    let position = start
+    const closeHandle = async (): Promise<void> => {
+      if (!handle) return
+      const closing = handle
+      handle = null
+      await closing.close().catch(() => {})
+    }
+    const aborted = (): boolean => Boolean(signal?.aborted)
+    try {
+      while (position <= end) {
+        if (aborted()) throw new Error('media stream aborted')
+        const verifiedEntry = this.verified.get(name)
+        const verifiedNow = Boolean(verifiedEntry)
+        const partialSize = this.partialBytes.get(name) ?? 0
+        if (!verifiedNow && handle && partialSize === 0) await closeHandle()
+        if (!verifiedNow && position > start && partialSize < position) {
+          // The partial file was discarded after an integrity failure/retry
+          // below a prefix this response already delivered.
+          throw new Error('media stream interrupted')
+        }
+        const available = verifiedNow ? asset.bytes : Math.min(asset.bytes, partialSize)
+        if (!handle) {
+          const targetPath = verifiedNow ? verifiedEntry!.path : this.partialPath(name)
+          if (verifiedNow || (await safeStatSize(targetPath)) > 0) {
+            try {
+              handle = await open(targetPath, 'r')
+            } catch (error) {
+              const code = error && typeof error === 'object' && 'code' in error
+                ? String((error as { code?: unknown }).code ?? '')
+                : ''
+              if (code !== 'ENOENT') throw error
+            }
+          }
+        }
+        if (handle && position < available) {
+          const max = Math.min(256 * 1024, end - position + 1, available - position)
+          const buffer = Buffer.allocUnsafe(max)
+          const { bytesRead } = await handle.read(buffer, 0, max, position)
+          if (bytesRead > 0) {
+            position += bytesRead
+            yield bytesRead === max ? buffer : buffer.subarray(0, bytesRead)
+            continue
+          }
+          await closeHandle()
+          continue
+        }
+        if (position >= available) {
+          if (this.verified.has(name)) {
+            if (handle) await closeHandle()
+            continue
+          }
+          const active = this.isActivePhase()
+          if (!active && !this.runPromise) throw new Error('media stream unavailable')
+          await this.waitForProgress(name, position, signal)
+        }
+      }
+    } finally {
+      await closeHandle()
+    }
+  }
+
   start(): void {
     void this.ensure().catch(() => {})
+  }
+
+  private beginRun(): void {
+    if (this.disposed || this.runPromise) return
+    if (this.verified.size === this.manifest.items.length) return
+    this.error = null
+    this.errorCode = null
+    this.attempts = 0
+    this.phase = 'checking'
+    this.updatedAt = sessionTimestamp(this.now)
+    const pending = this.run().catch((error: unknown) => {
+      if (this.disposed) return
+      const failure = error instanceof DownloadFailure
+        ? error
+        : new DownloadFailure(error instanceof Error ? error.message : String(error), isNetworkFailure(error) ? 'offline' : 'download-failed')
+      this.phase = failure.network ? 'offline' : 'error'
+      this.errorCode = failure.code
+      this.error = failure.message
+      this.current = null
+      this.updatedAt = sessionTimestamp(this.now)
+      this.notifyAll()
+    }).finally(() => {
+      this.runPromise = null
+      this.controller = null
+      this.notifyAll()
+    })
+    this.runPromise = pending
   }
 
   async ensure(): Promise<MediaStatus> {
@@ -336,26 +561,8 @@ class ManagedMediaLayer implements MediaLayer {
       }
       return this.snapshot()
     }
-    if (!this.runPromise) {
-      this.error = null
-      this.errorCode = null
-      this.attempts = 0
-      this.runPromise = this.run().catch((error: unknown) => {
-        if (this.disposed) return
-        const failure = error instanceof DownloadFailure
-          ? error
-          : new DownloadFailure(error instanceof Error ? error.message : String(error), isNetworkFailure(error) ? 'offline' : 'download-failed')
-        this.phase = failure.network ? 'offline' : 'error'
-        this.errorCode = failure.code
-        this.error = failure.message
-        this.current = null
-        this.updatedAt = sessionTimestamp(this.now)
-      }).finally(() => {
-        this.runPromise = null
-        this.controller = null
-      })
-    }
-    await this.runPromise
+    this.beginRun()
+    if (this.runPromise) await this.runPromise
     return this.snapshot()
   }
 
@@ -366,7 +573,8 @@ class ManagedMediaLayer implements MediaLayer {
     this.errorCode = null
     this.phase = 'checking'
     this.updatedAt = sessionTimestamp(this.now)
-    this.start()
+    this.beginRun()
+    this.notifyAll()
     return this.snapshot()
   }
 
@@ -376,7 +584,14 @@ class ManagedMediaLayer implements MediaLayer {
     this.errorCode = null
     this.current = null
     this.updatedAt = sessionTimestamp(this.now)
-    for (const asset of this.manifest.items) {
+    this.notifyAll()
+    const primary = this.streamableName()
+    const queue = [...this.manifest.items].sort((a, b) => {
+      if (a.name === primary) return -1
+      if (b.name === primary) return 1
+      return 0
+    })
+    for (const asset of queue) {
       if (this.disposed) return
       if (this.verified.has(asset.name)) continue
       await this.downloadAsset(asset)
@@ -392,6 +607,7 @@ class ManagedMediaLayer implements MediaLayer {
       this.updatedAt = sessionTimestamp(this.now)
       await this.writeMetadata().catch(() => {})
     }
+    this.notifyAll()
   }
 
   private async downloadAsset(asset: MediaAsset): Promise<void> {
@@ -417,12 +633,14 @@ class ManagedMediaLayer implements MediaLayer {
         if (failure.code === 'integrity-failed') {
           await rm(partialPath, { force: true }).catch(() => {})
           this.partialBytes.delete(asset.name)
+          this.notifyData(asset.name)
         }
         if (attempt < this.maxAttempts) {
           // Keep the phase as downloading while internal retries run so the
           // panel keeps polling progress and only flips to offline/error after
           // every attempt is exhausted.
           this.phase = 'downloading'
+          this.notifyData(asset.name)
           await new Promise<void>((resolve) => setTimeout(resolve, this.retryDelayMs * attempt))
         }
       }
@@ -442,6 +660,7 @@ class ManagedMediaLayer implements MediaLayer {
       existing = 0
     }
     this.partialBytes.set(asset.name, existing)
+    this.notifyData(asset.name)
     const controller = new AbortController()
     this.controller = controller
     let timeout: ReturnType<typeof setTimeout> | null = setTimeout(() => controller.abort(), this.requestTimeoutMs)
@@ -500,6 +719,7 @@ class ManagedMediaLayer implements MediaLayer {
               position += buffer.length
               this.partialBytes.set(asset.name, position)
               this.updatedAt = sessionTimestamp(this.now)
+              this.notifyData(asset.name)
               if (position > asset.bytes) throw new DownloadFailure(`下载失败：${asset.name}（文件超出预期大小）`, 'integrity-failed')
               resetTimeout(this.idleTimeoutMs)
             }
@@ -509,6 +729,8 @@ class ManagedMediaLayer implements MediaLayer {
               await handle.write(buffer, 0, buffer.length, position)
               position += buffer.length
               this.partialBytes.set(asset.name, position)
+              this.updatedAt = sessionTimestamp(this.now)
+              this.notifyData(asset.name)
             }
           }
         } finally {
@@ -525,10 +747,12 @@ class ManagedMediaLayer implements MediaLayer {
     this.phase = 'verifying'
     this.current = asset.name
     this.updatedAt = sessionTimestamp(this.now)
+    this.notifyData(asset.name)
     const actual = await sha256File(partialPath)
     if (actual !== asset.sha256) {
       await rm(partialPath, { force: true }).catch(() => {})
       this.partialBytes.delete(asset.name)
+      this.notifyData(asset.name)
       throw new DownloadFailure(`完整性校验失败：${asset.name}（SHA-256 不匹配，已丢弃并重试）`, 'integrity-failed')
     }
     const finalPath = this.filePath(asset.name)
@@ -537,18 +761,21 @@ class ManagedMediaLayer implements MediaLayer {
     this.verified.set(asset.name, { name: asset.name, path: finalPath, bytes: asset.bytes, sha256: asset.sha256 })
     this.partialBytes.delete(asset.name)
     this.updatedAt = sessionTimestamp(this.now)
+    this.notifyData(asset.name)
     await this.writeMetadata().catch(() => {})
   }
 
   async close(): Promise<void> {
     this.disposed = true
     try { this.controller?.abort() } catch { /* already aborted */ }
+    this.notifyAll()
     if (this.runPromise) {
       await Promise.race([
         this.runPromise.catch(() => {}),
         new Promise<void>((resolve) => setTimeout(resolve, 600)),
       ])
     }
+    this.notifyAll()
   }
 }
 
@@ -645,11 +872,44 @@ class LegacyMediaLayer implements MediaLayer {
       retryable: false,
       source: list.length > 0 ? 'legacy' : 'none',
       cacheHitFiles: list.length,
+      streaming: false,
+      streamingName: null,
       updatedAt: new Date(this.now()).toISOString(),
-      items: list.map((item) => ({ name: item.name, bytes: item.bytes, verified: true, partialBytes: 0 })),
+      items: list.map((item) => ({ name: item.name, bytes: item.bytes, verified: true, partialBytes: 0, streaming: false })),
     }
   }
 
+  async playable(): Promise<MediaEntry[]> { return await this.list() }
+  async resolvePlayable(name: string): Promise<MediaEntry | null> { return await this.resolve(name) }
+  async *streamRange(name: string, start: number, end: number, signal?: AbortSignal): AsyncGenerator<Buffer, void, void> {
+    const entry = await this.resolve(name)
+    if (!entry) throw new Error('media unavailable')
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end >= entry.bytes) {
+      throw new Error('invalid media range')
+    }
+    let position = start
+    while (position <= end) {
+      if (signal?.aborted) return
+      const resolved = await this.resolve(name)
+      if (!resolved) return
+      let handle: Awaited<ReturnType<typeof open>> | null = null
+      try {
+        handle = await open(resolved.path, 'r')
+        while (position <= end) {
+          if (signal?.aborted) return
+          const max = Math.min(256 * 1024, end - position + 1, resolved.bytes - position)
+          if (max <= 0) return
+          const buffer = Buffer.allocUnsafe(max)
+          const { bytesRead } = await handle.read(buffer, 0, max, position)
+          if (bytesRead <= 0) break
+          position += bytesRead
+          yield bytesRead === max ? buffer : buffer.subarray(0, bytesRead)
+        }
+      } finally {
+        if (handle) await handle.close().catch(() => {})
+      }
+    }
+  }
   start(): void {}
   async ensure(): Promise<MediaStatus> { return await this.status() }
   async retry(): Promise<MediaStatus> { return await this.status() }

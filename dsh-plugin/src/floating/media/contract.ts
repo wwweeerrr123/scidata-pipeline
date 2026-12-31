@@ -31,6 +31,7 @@ export interface MediaItemStatus {
   readonly bytes: number
   readonly verified: boolean
   readonly partialBytes: number
+  readonly streaming?: boolean
 }
 
 export interface MediaStatus {
@@ -52,6 +53,9 @@ export interface MediaStatus {
   readonly retryable: boolean
   readonly source: 'cache' | 'download' | 'none' | 'legacy'
   readonly cacheHitFiles: number
+  /** 0.3.32: the primary clip is being served from its growing .partial file while downloading. */
+  readonly streaming: boolean
+  readonly streamingName: string | null
   readonly updatedAt: string
   readonly items: readonly MediaItemStatus[]
 }

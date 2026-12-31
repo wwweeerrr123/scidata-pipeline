@@ -299,6 +299,110 @@ describe('wallpaper media layer (0.3.28)', () => {
     expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(body)
     expect(JSON.parse(await readFile(join(cacheDir, '.manifest.json'), 'utf8')).schema).toBe('scidata-wallpaper-media/v1')
   })
+
+  it('0.3.32: downloads the primary clip first, exposes it as a streaming entry, serves waiting Range reads, then verifies background clips', async () => {
+    const cacheDir = await tempDir()
+    const firstBody = Buffer.alloc(300 * 1024)
+    for (let index = 0; index < firstBody.length; index += 1) firstBody[index] = index % 251
+    const secondBody = Buffer.from('second-background-clip-'.repeat(512))
+    const thirdBody = Buffer.from('third-background-clip-'.repeat(512))
+    const m = manifest([
+      asset('dashboard-01.mp4', firstBody, 'https://example.test/dashboard-01.mp4'),
+      asset('dashboard-02.mp4', secondBody, 'https://example.test/dashboard-02.mp4'),
+      asset('dashboard-03.mp4', thirdBody, 'https://example.test/dashboard-03.mp4'),
+    ])
+    const half = Math.floor(firstBody.length / 2)
+    let releaseRest: (() => void) | null = null
+    const calls: string[] = []
+    const fetchMock = vi.fn(async (url: string) => {
+      calls.push(String(url))
+      const name = String(url).split('/').pop()
+      const body = name === 'dashboard-01.mp4' ? firstBody : name === 'dashboard-02.mp4' ? secondBody : thirdBody
+      if (name === 'dashboard-01.mp4') {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(body.subarray(0, half))
+            releaseRest = () => {
+              controller.enqueue(body.subarray(half))
+              controller.close()
+            }
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'content-length': String(body.length) } })
+      }
+      return new Response(body, { status: 200, headers: { 'content-length': String(body.length) } })
+    })
+    const layer = createMediaLayer({ cacheDir, manifest: m, fetchImpl: fetchMock as unknown as typeof fetch, retryDelayMs: 1 })
+    try {
+      const ensurePromise = layer.ensure()
+      const streaming = await waitFor(async () => {
+        const st = await layer.status()
+        return st.phase === 'downloading'
+          && st.streaming === true
+          && st.streamingName === 'dashboard-01.mp4'
+          && st.readyCount === 0
+          && st.items[0]?.partialBytes === half
+      })
+      expect(streaming).toBe(true)
+      expect(calls).toEqual(['https://example.test/dashboard-01.mp4'])
+
+      const playable = await layer.playable()
+      expect(playable.map((item) => item.name)).toEqual(['dashboard-01.mp4'])
+      expect(playable[0]?.streaming).toBe(true)
+      expect((await layer.resolvePlayable('dashboard-01.mp4'))?.streaming).toBe(true)
+      expect(await layer.resolvePlayable('dashboard-02.mp4')).toBeNull()
+      expect((await layer.list()).length).toBe(0)
+
+      const fullIter = layer.streamRange('dashboard-01.mp4', 0, firstBody.length - 1)
+      const firstChunk = await fullIter.next()
+      expect(firstChunk.done).toBe(false)
+      expect(Buffer.compare(firstChunk.value as Buffer, firstBody.subarray(0, half))).toBe(0)
+      expect((await layer.status()).ready).toBe(false)
+
+      // A Range request beyond the downloaded prefix waits for the downloader
+      // to reach that offset instead of being rejected as unavailable.
+      const rangeStart = half + 123
+      const rangeEnd = rangeStart + 199
+      const rangeIter = layer.streamRange('dashboard-01.mp4', rangeStart, rangeEnd)
+      let rangeResolved = false
+      const rangePending = rangeIter.next().then((result) => {
+        rangeResolved = true
+        return result
+      })
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      expect(rangeResolved).toBe(false)
+      expect(typeof releaseRest).toBe('function')
+      releaseRest!()
+      const rangeChunk = await rangePending
+      expect(rangeChunk.done).toBe(false)
+      expect(Buffer.compare(rangeChunk.value as Buffer, firstBody.subarray(rangeStart, rangeEnd + 1))).toBe(0)
+      await rangeIter.return(undefined)
+
+      const chunks: Buffer[] = [firstChunk.value as Buffer]
+      for (;;) {
+        const next = await fullIter.next()
+        if (next.done) break
+        chunks.push(next.value as Buffer)
+      }
+      expect(Buffer.concat(chunks)).toEqual(firstBody)
+
+      const final = await ensurePromise
+      expect(final.phase).toBe('ready')
+      expect(final.readyCount).toBe(3)
+      expect(final.streaming).toBe(false)
+      expect(final.streamingName).toBeNull()
+      expect(calls).toEqual([
+        'https://example.test/dashboard-01.mp4',
+        'https://example.test/dashboard-02.mp4',
+        'https://example.test/dashboard-03.mp4',
+      ])
+      const verified = await layer.playable()
+      expect(verified.map((item) => item.name)).toEqual(['dashboard-01.mp4', 'dashboard-02.mp4', 'dashboard-03.mp4'])
+      expect(verified.every((item) => !item.streaming)).toBe(true)
+    } finally {
+      await layer.close()
+    }
+  })
 })
 
 describe('floating server managed media cache (0.3.28)', () => {
@@ -358,7 +462,7 @@ describe('floating server managed media cache (0.3.28)', () => {
       expect(first.status.totalCount).toBe(1)
       expect(first.status.totalBytes).toBe(body.length)
       expect(['idle', 'checking', 'downloading', 'verifying', 'ready']).toContain(first.status.phase)
-      expect(first.media.every((item: { url: string }) => item.url !== '/media/dashboard-01.mp4' || first.status.ready)).toBe(true)
+      expect(first.media.every((item: { url: string; streaming?: boolean }) => item.url !== '/media/dashboard-01.mp4' || first.status.ready || item.streaming === true)).toBe(true)
       const ready = await waitFor(async () => {
         const st = await (await fetch(`${server.url}api/media/status`)).json() as Record<string, any>
         return st.phase === 'ready' && st.ready === true
@@ -414,12 +518,17 @@ describe('floating server managed media cache (0.3.28)', () => {
     try {
       const first = await (await fetch(`${server.url}api/media`)).json() as Record<string, any>
       expect(first.ok).toBe(true)
-      expect(first.count).toBe(0)
+      // 0.3.32: the primary clip may briefly appear as a streaming entry while
+      // the initial attempt is still failing; once offline nothing is playable.
+      expect([0, 1]).toContain(first.count)
       const offline = await waitFor(async () => {
         const st = await (await fetch(`${server.url}api/media/status`)).json() as Record<string, any>
         return st.phase === 'offline' && st.offline === true && st.retryable === true
       }, 8000)
       expect(offline).toBe(true)
+      const afterOffline = await (await fetch(`${server.url}api/media`)).json() as Record<string, any>
+      expect(afterOffline.count).toBe(0)
+      expect(afterOffline.media).toEqual([])
       const status = await (await fetch(`${server.url}api/media/status`)).json() as Record<string, any>
       expect(status.errorCode).toBe('offline')
       expect(typeof status.error).toBe('string')
@@ -429,6 +538,108 @@ describe('floating server managed media cache (0.3.28)', () => {
       expect(['checking', 'downloading', 'offline']).toContain(retried.phase)
     } finally {
       await server.close()
+    }
+  })
+
+  it('0.3.32: /api/media exposes the primary clip as streaming and /media serves Range bytes before the download finishes', async () => {
+    const stateDir = await tempDir()
+    const cacheDir = join(stateDir, 'media')
+    const manifestPath = join(stateDir, 'stream-manifest.json')
+    const firstBody = Buffer.alloc(240 * 1024)
+    for (let index = 0; index < firstBody.length; index += 1) firstBody[index] = (index * 7) % 251
+    const secondBody = Buffer.from('second-video-body-'.repeat(200))
+    const half = Math.floor(firstBody.length / 2)
+    let releaseFirst: (() => void) | null = null
+    const streamOrigin = createServer((req, res) => {
+      if (req.url === '/dashboard-01.mp4') {
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(firstBody.length) })
+        res.write(firstBody.subarray(0, half))
+        releaseFirst = () => {
+          try {
+            res.end(firstBody.subarray(half))
+          } catch {
+            res.destroy()
+          }
+        }
+        return
+      }
+      if (req.url === '/dashboard-02.mp4') {
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(secondBody.length) })
+        res.end(secondBody)
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => streamOrigin.listen(0, '127.0.0.1', () => resolve()))
+    const originAddress = streamOrigin.address()
+    if (!originAddress || typeof originAddress === 'string') throw new Error('no origin port')
+    const streamBase = `http://127.0.0.1:${originAddress.port}`
+    const streamManifest = manifest([
+      asset('dashboard-01.mp4', firstBody, `${streamBase}/dashboard-01.mp4`),
+      asset('dashboard-02.mp4', secondBody, `${streamBase}/dashboard-02.mp4`),
+    ])
+    await writeFile(manifestPath, JSON.stringify(streamManifest))
+    const server = await createFloatingServer({ stateDir, embedded: undefined, assets: { js: '', css: '' }, version: '0.3.32', mediaDir: cacheDir, mediaManifest: manifestPath })
+    try {
+      const first = await (await fetch(`${server.url}api/media`)).json() as Record<string, any>
+      expect(first.ok).toBe(true)
+      expect(first.status.ready).toBe(false)
+      expect(first.status.readyCount).toBe(0)
+      expect(first.count).toBe(1)
+      expect(first.media[0].name).toBe('dashboard-01.mp4')
+      expect(first.media[0].streaming).toBe(true)
+
+      const response = await fetch(new URL(first.media[0].url, server.url), {
+        headers: { range: `bytes=0-${firstBody.length - 1}` },
+      })
+      expect(response.status).toBe(206)
+      expect(response.headers.get('content-range')).toBe(`bytes 0-${firstBody.length - 1}/${firstBody.length}`)
+      expect(response.headers.get('content-length')).toBe(String(firstBody.length))
+      const reader = response.body!.getReader()
+      const firstPart = await reader.read()
+      expect(firstPart.done).toBe(false)
+      const received = Buffer.from(firstPart.value!)
+      expect(received.length).toBeGreaterThan(0)
+      expect(received.length).toBeLessThanOrEqual(half)
+      expect(Buffer.compare(received, firstBody.subarray(0, received.length))).toBe(0)
+
+      const midStatus = await (await fetch(`${server.url}api/media/status`)).json() as Record<string, any>
+      expect(midStatus.ready).toBe(false)
+      expect(midStatus.readyCount).toBe(0)
+      expect(midStatus.streaming).toBe(true)
+      expect(midStatus.streamingName).toBe('dashboard-01.mp4')
+
+      expect(typeof releaseFirst).toBe('function')
+      releaseFirst!()
+      const parts: Buffer[] = [received]
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        parts.push(Buffer.from(chunk.value!))
+      }
+      expect(Buffer.concat(parts)).toEqual(firstBody)
+
+      const ready = await waitFor(async () => {
+        const st = await (await fetch(`${server.url}api/media/status`)).json() as Record<string, any>
+        return st.phase === 'ready' && st.ready === true && st.readyCount === 2
+      }, 6000)
+      expect(ready).toBe(true)
+      const playlist = await (await fetch(`${server.url}api/media`)).json() as Record<string, any>
+      expect(playlist.count).toBe(2)
+      expect(playlist.media.map((item: { name: string }) => item.name)).toEqual(['dashboard-01.mp4', 'dashboard-02.mp4'])
+      expect(playlist.media.every((item: { streaming?: boolean }) => !item.streaming)).toBe(true)
+
+      const ranged = await fetch(`${server.url}media/dashboard-01.mp4`, { headers: { range: 'bytes=0-9' } })
+      expect(ranged.status).toBe(206)
+      expect(ranged.headers.get('content-range')).toBe(`bytes 0-9/${firstBody.length}`)
+      expect(Buffer.from(await ranged.arrayBuffer())).toEqual(firstBody.subarray(0, 10))
+      const invalid = await fetch(`${server.url}media/dashboard-01.mp4`, { headers: { range: `bytes=${firstBody.length}-` } })
+      expect(invalid.status).toBe(416)
+    } finally {
+      if (releaseFirst) (releaseFirst as unknown as () => void)()
+      await server.close()
+      await new Promise<void>((resolve) => streamOrigin.close(() => resolve()))
     }
   })
 })
