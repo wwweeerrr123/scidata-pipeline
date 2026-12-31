@@ -1138,7 +1138,7 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush()
       const style = document.getElementById('dsh-sd-styles')!
       expect(style).toBe(stale)
-      expect(style.getAttribute('data-version')).toBe('0.3.32')
+      expect(style.getAttribute('data-version')).toBe('0.3.33')
       expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
       expect(style.textContent).toContain('.dsh-sd-dashboard-main')
       expect(style.textContent).toContain('.dsh-sd-video-page')
@@ -1610,10 +1610,254 @@ describe('client.js video data panel (0.3.14)', () => {
       expect(stillVideo.src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
       const card = page.querySelector('.dsh-sd-video-provision')
       expect(card).not.toBeNull()
-      expect(card?.textContent).toContain('网络不可用')
+      expect(card?.textContent).toContain('部分视频待缓存')
+      expect(card?.textContent).not.toContain('视频尚未缓存')
       expect(card?.textContent).not.toMatch(/\b\d+(?:\.\d+)?\s*(?:MB|KB|GB|B)\b/i)
       expect(card?.querySelector('button.dsh-sd-video-retry')).not.toBeNull()
       expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
+    } finally {
+      ;(globalThis as { fetch?: unknown }).fetch = originalFetch
+    }
+  })
+
+  it('0.3.33: a stopped loopback server self-heals through the host bridge instead of sticking offline', async () => {
+    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.33\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.33","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
+    const execute = vi.fn(async () => ({
+      ok: true,
+      value: { result: { kind: 'success', text: execute.mock.calls.length > 1 ? NEW_RESULT : FLOATING_RESULT } },
+    }))
+    let serverDead = false
+    const mediaOf = (names: string[]) => names.map((name) => ({ name, url: `/media/${name}` }))
+    const statusOf = (phase: string, ready: boolean, extra: Record<string, unknown> = {}) => ({
+      ok: true,
+      schema: 'scidata-wallpaper-status/v1',
+      version: '1.1.0',
+      phase,
+      ready,
+      cacheHit: false,
+      count: ready ? 2 : 0,
+      totalCount: 2,
+      readyCount: ready ? 2 : 0,
+      downloadedBytes: 100,
+      totalBytes: 200,
+      percent: ready ? 100 : 50,
+      current: '',
+      error: '',
+      errorCode: null,
+      offline: phase === 'offline',
+      retryable: true,
+      source: 'download',
+      items: [],
+      ...extra,
+    })
+    const fetchMock = vi.fn(async (url: string) => {
+      const target = String(url)
+      if (target.startsWith('http://127.0.0.1:4321/')) {
+        if (serverDead) throw new Error('connection refused')
+        if (target.endsWith('/api/media/status')) {
+          return { ok: true, status: 200, json: async () => statusOf('downloading', false, { readyCount: 0, count: 0, streaming: true, streamingName: 'dashboard-01.mp4' }) }
+        }
+        if (target.endsWith('/api/media')) {
+          return { ok: true, status: 200, json: async () => ({
+            ok: true,
+            version: '0.3.33',
+            count: 1,
+            media: mediaOf(['dashboard-01.mp4']),
+            status: statusOf('downloading', false, { readyCount: 0, count: 0, streaming: true, streamingName: 'dashboard-01.mp4' }),
+          }) }
+        }
+      }
+      if (target.startsWith('http://127.0.0.1:5123/')) {
+        if (target.endsWith('/api/media/status')) {
+          return { ok: true, status: 200, json: async () => statusOf('ready', true) }
+        }
+        if (target.endsWith('/api/media')) {
+          return { ok: true, status: 200, json: async () => ({
+            ok: true,
+            version: '0.3.33',
+            count: 2,
+            media: mediaOf(['dashboard-01.mp4', 'dashboard-02.mp4']),
+            status: statusOf('ready', true),
+          }) }
+        }
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false }) }
+    })
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch
+    ;(globalThis as { fetch?: unknown }).fetch = fetchMock
+    try {
+      const mounted = mountDock(execute)
+      await resetRoot()
+      renderVideoView(mounted)
+      await flush(80)
+      expect(find('.dsh-sd-video-page').getAttribute('data-media-phase')).toBe('downloading')
+      expect(find<HTMLVideoElement>('video.dsh-sd-video').src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
+      serverDead = true
+      await flush(3600)
+      const page = find('.dsh-sd-video-page')
+      expect(execute.mock.calls.length).toBeGreaterThanOrEqual(2)
+      expect(page.getAttribute('data-media-phase')).toBe('ready')
+      expect(page.getAttribute('data-video-src')).toBe('ready')
+      expect(page.getAttribute('data-video-count')).toBe('2')
+      expect(find<HTMLVideoElement>('video.dsh-sd-video').src).toBe('http://127.0.0.1:5123/media/dashboard-01.mp4')
+      expect(page.querySelector('.dsh-sd-video-provision')).toBeNull()
+      expect(page.textContent || '').not.toContain('无法连接本地媒体服务')
+      expect(page.textContent || '').not.toContain('视频尚未缓存')
+    } finally {
+      ;(globalThis as { fetch?: unknown }).fetch = originalFetch
+    }
+  })
+
+  it('0.3.33: retry after the loopback server died reopens/re-discovers it via the host bridge instead of retrying the dead port forever', async () => {
+    const NEW_RESULT = '✓ SciData 系统浮窗 · open · 插件 0.3.33\nSCIDATA_FLOATING_RESULT {"ok":true,"supported":true,"version":"0.3.33","running":true,"windowRunning":true,"hidden":false,"alreadyRunning":true,"url":"http://127.0.0.1:5123/","message":"系统浮窗运行中"}'
+    const execute = vi.fn(async () => ({
+      ok: true,
+      value: { result: { kind: 'success', text: execute.mock.calls.length > 1 ? NEW_RESULT : FLOATING_RESULT } },
+    }))
+    let serverDead = false
+    const mediaOf = (names: string[]) => names.map((name) => ({ name, url: `/media/${name}` }))
+    const statusOf = (phase: string, ready: boolean, readyCount: number, error = '') => ({
+      ok: true,
+      schema: 'scidata-wallpaper-status/v1',
+      version: '1.1.0',
+      phase,
+      ready,
+      cacheHit: false,
+      count: readyCount,
+      totalCount: 15,
+      readyCount,
+      downloadedBytes: 100,
+      totalBytes: 200,
+      percent: ready ? 100 : 34,
+      current: '',
+      error,
+      errorCode: phase === 'offline' ? 'offline' : null,
+      offline: phase === 'offline',
+      retryable: true,
+      source: 'cache',
+      items: [],
+    })
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const target = String(url)
+      if (target.startsWith('http://127.0.0.1:4321/')) {
+        if (serverDead) throw new Error('connection refused')
+        if (target.endsWith('/api/media')) {
+          return { ok: true, status: 200, json: async () => ({
+            ok: true,
+            version: '0.3.33',
+            count: 1,
+            media: mediaOf(['dashboard-01.mp4']),
+            status: statusOf('offline', false, 1, '断网或无法连接资源服务器：dashboard-08.mp4（fetch failed）'),
+          }) }
+        }
+        if (target.endsWith('/api/media/retry') && init?.method === 'POST') {
+          return { ok: false, status: 503, json: async () => ({ ok: false }) }
+        }
+      }
+      if (target.startsWith('http://127.0.0.1:5123/')) {
+        if (target.endsWith('/api/media/retry') && init?.method === 'POST') {
+          return { ok: true, status: 200, json: async () => statusOf('ready', true, 2) }
+        }
+        if (target.endsWith('/api/media/status')) {
+          return { ok: true, status: 200, json: async () => statusOf('ready', true, 2) }
+        }
+        if (target.endsWith('/api/media')) {
+          return { ok: true, status: 200, json: async () => ({
+            ok: true,
+            version: '0.3.33',
+            count: 2,
+            media: mediaOf(['dashboard-01.mp4', 'dashboard-02.mp4']),
+            status: statusOf('ready', true, 2),
+          }) }
+        }
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false }) }
+    })
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch
+    ;(globalThis as { fetch?: unknown }).fetch = fetchMock
+    try {
+      const mounted = mountDock(execute)
+      await resetRoot()
+      renderVideoView(mounted)
+      await flush(80)
+      const page = find('.dsh-sd-video-page')
+      expect(page.getAttribute('data-media-phase')).toBe('offline')
+      const card = page.querySelector('.dsh-sd-video-provision')
+      expect(card?.textContent).toContain('部分视频待缓存')
+      expect(card?.textContent).not.toContain('视频尚未缓存')
+      serverDead = true
+      const retry = card?.querySelector<HTMLButtonElement>('button.dsh-sd-video-retry')
+      expect(retry).not.toBeNull()
+      React.act(() => { retry!.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+      await flush(120)
+      expect(execute.mock.calls.length).toBeGreaterThanOrEqual(2)
+      const recovered = find('.dsh-sd-video-page')
+      expect(recovered.getAttribute('data-media-phase')).toBe('ready')
+      expect(recovered.getAttribute('data-video-count')).toBe('2')
+      expect(find<HTMLVideoElement>('video.dsh-sd-video').src).toBe('http://127.0.0.1:5123/media/dashboard-01.mp4')
+      expect(recovered.querySelector('.dsh-sd-video-provision')).toBeNull()
+      expect(recovered.textContent || '').not.toContain('无法连接本地媒体服务')
+      expect(recovered.textContent || '').not.toContain('视频尚未缓存')
+    } finally {
+      ;(globalThis as { fetch?: unknown }).fetch = originalFetch
+    }
+  })
+
+  it('0.3.33: one transient /api/media failure during first open retries before showing any error', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
+    let mediaCalls = 0
+    const status = {
+      ok: true,
+      schema: 'scidata-wallpaper-status/v1',
+      version: '1.1.0',
+      phase: 'downloading',
+      ready: false,
+      cacheHit: false,
+      count: 0,
+      totalCount: 15,
+      readyCount: 0,
+      downloadedBytes: 100,
+      totalBytes: 200,
+      percent: 10,
+      current: 'dashboard-01.mp4',
+      error: '',
+      errorCode: null,
+      offline: false,
+      retryable: true,
+      source: 'download',
+      streaming: true,
+      streamingName: 'dashboard-01.mp4',
+      items: [],
+    }
+    const fetchMock = vi.fn(async (url: string) => {
+      const target = String(url)
+      if (target.endsWith('/api/media')) {
+        mediaCalls += 1
+        if (mediaCalls === 1) throw new Error('temporary local hiccup')
+        return { ok: true, status: 200, json: async () => ({
+          ok: true,
+          version: '0.3.33',
+          count: 1,
+          media: [{ name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4', streaming: true }],
+          status,
+        }) }
+      }
+      if (target.endsWith('/api/media/status')) return { ok: true, status: 200, json: async () => status }
+      return { ok: false, status: 404, json: async () => ({ ok: false }) }
+    })
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch
+    ;(globalThis as { fetch?: unknown }).fetch = fetchMock
+    try {
+      const mounted = mountDock(execute)
+      await resetRoot()
+      renderVideoView(mounted)
+      await flush(700)
+      const page = find('.dsh-sd-video-page')
+      expect(mediaCalls).toBeGreaterThanOrEqual(2)
+      expect(page.getAttribute('data-media-phase')).toBe('downloading')
+      expect(find<HTMLVideoElement>('video.dsh-sd-video').src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
+      expect(page.textContent || '').not.toContain('无法连接本地媒体服务')
+      expect(page.textContent || '').not.toContain('视频尚未缓存')
     } finally {
       ;(globalThis as { fetch?: unknown }).fetch = originalFetch
     }
@@ -1627,7 +1871,7 @@ describe('client.js video data panel (0.3.14)', () => {
     expect(generated).not.toContain('formatWallpaperBytes')
     expect(videoLayerSource).toContain('bottom: clamp(48px, 7vh, 72px)')
     expect(videoLayerSource).toContain('width: min(330px, 100%)')
-    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.32'")
+    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.33'")
   })
 
   it('0.3.28: wallpaper/resource layer stays decoupled from cleaning, audit and derived-result logic', () => {

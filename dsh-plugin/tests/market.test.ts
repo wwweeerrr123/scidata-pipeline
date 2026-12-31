@@ -21,7 +21,7 @@ describe('marketplace presentation (0.3.18)', () => {
     const en = await readJson('locale/en.json') as { meta: { description: string } }
     const zh = await readJson('locale/zh.json') as { meta: { description: string } }
 
-    expect(pkg.version).toBe('0.3.32')
+    expect(pkg.version).toBe('0.3.33')
     expect(PLUGIN_VERSION).toBe(pkg.version)
     const description = String(pkg.description)
     expect(description).not.toContain('\n')

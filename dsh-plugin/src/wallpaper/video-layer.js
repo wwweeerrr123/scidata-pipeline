@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SciData wallpaper / video background layer (0.3.32)
+// SciData wallpaper / video background layer (0.3.33)
 //
 // Independent presentation + playback controller for the DSH 「数据面板」
 // video-only tab. All media protocol/caching lives in media-client.js and the
@@ -9,7 +9,13 @@
 //   - first-video-first playback (streaming primary clip while the remaining
 //     clips download silently), random instant switching once all are ready,
 //     and smooth replay of ready clips while the rest are still caching;
-//   - visibility/IntersectionObserver pause; offline/error retry UI.
+//   - visibility/IntersectionObserver pause; offline/error retry UI;
+//   - 0.3.33: self-healing the local media connection. If the detached
+//     loopback server stops or moves (window closed, plugin reload, restart),
+//     a single transient /api/media failure no longer sticks the panel in a
+//     false "local media service unavailable / videos not cached" state: the
+//     layer asks the host bridge to ensure/restart the server, adopts the new
+//     loopback URL and resumes playback/background caching automatically.
 // It has no dependency on cleaning rules, audit snapshots, charts or derived
 // result management. Regenerated into client.js by scripts/build-client.mjs.
 // ---------------------------------------------------------------------------
@@ -53,7 +59,7 @@ function createSciDataWallpaperLayer(React) {
   // its own CSS, so removing or upgrading cleaning/audit UI code can never
   // leave the video background unstyled (and this module works standalone).
   const WALLPAPER_STYLES_ID = 'dsh-sd-wallpaper-styles'
-  const WALLPAPER_STYLES_VERSION = '0.3.32'
+  const WALLPAPER_STYLES_VERSION = '0.3.33'
   function ensureWallpaperStyles() {
     if (typeof document === 'undefined' || !document.head) return undefined
     try {
@@ -136,6 +142,7 @@ function createSciDataWallpaperLayer(React) {
     const [mediaStatus, setMediaStatus] = useState(null)
     const [provisioning, setProvisioning] = useState(false)
     const [retrying, setRetrying] = useState(false)
+    const [serviceDown, setServiceDown] = useState(false)
     const [managedMedia, setManagedMedia] = useState(false)
     const [firstFrameReady, setFirstFrameReady] = useState(false)
     const [pollEpoch, setPollEpoch] = useState(0)
@@ -163,6 +170,10 @@ function createSciDataWallpaperLayer(React) {
     const managedMediaRef = useRef(false)
     const firstFrameReadyRef = useRef(false)
     const retryTimerRef = useRef(null)
+    const localServiceDownRef = useRef(false)
+    const recoveryTimerRef = useRef(null)
+    const recoveryAttemptRef = useRef(0)
+    const recoveryInFlightRef = useRef(null)
 
     useEffect(() => {
       sessionRef.current = sessionId
@@ -194,9 +205,24 @@ function createSciDataWallpaperLayer(React) {
         retryTimerRef.current = null
       }
     }, [])
+    const clearRecoveryTimer = useCallback(() => {
+      if (recoveryTimerRef.current) {
+        clearTimeout(recoveryTimerRef.current)
+        recoveryTimerRef.current = null
+      }
+    }, [])
+    const markLocalServiceHealthy = useCallback(() => {
+      localServiceDownRef.current = false
+      recoveryAttemptRef.current = 0
+      clearRecoveryTimer()
+      setServiceDown(false)
+    }, [clearRecoveryTimer])
 
     const enterFallback = useCallback(() => {
       clearRetryTimer()
+      clearRecoveryTimer()
+      localServiceDownRef.current = false
+      recoveryAttemptRef.current = 0
       mediaSeqRef.current += 1
       baseUrlRef.current = ''
       playlistRef.current = []
@@ -208,11 +234,12 @@ function createSciDataWallpaperLayer(React) {
       setVideoState('fallback')
       setBaseUrl('')
       setMediaStatus(null)
+      setServiceDown(false)
       setManagedMediaFlag(false)
       setFirstFrameReadyFlag(false)
       setProvisioningFlag(false)
       setRetryingFlag(false)
-    }, [clearRetryTimer, setFirstFrameReadyFlag, setManagedMediaFlag, setProvisioningFlag, setRetryingFlag])
+    }, [clearRecoveryTimer, clearRetryTimer, setFirstFrameReadyFlag, setManagedMediaFlag, setProvisioningFlag, setRetryingFlag])
 
     const applyPlaylistPayload = useCallback((result, base) => {
       if (!result) return
@@ -275,33 +302,156 @@ function createSciDataWallpaperLayer(React) {
       }
     }, [setFirstFrameReadyFlag, setManagedMediaFlag, setProvisioningFlag, setRetryingFlag])
 
-    const refreshPlaylistForBase = useCallback((base, client) => {
-      if (!base || !client) return Promise.resolve()
-      const seq = ++mediaSeqRef.current
-      return Promise.resolve()
-        .then(() => client.fetchMedia())
-        .then((result) => {
-          if (!mountedRef.current || seq !== mediaSeqRef.current || baseUrlRef.current !== base) return
-          if (!result) {
-            probePendingRef.current = false
-            if (provisioningRef.current) {
-              setMediaStatus((prev) => Object.assign({}, prev || {}, {
-                phase: 'offline',
-                offline: true,
-                retryable: true,
-                error: '无法连接本地媒体服务，请重试',
-              }))
-            }
-            return
-          }
+    const adoptOpenedBase = useCallback((base) => {
+      const previousBase = baseUrlRef.current
+      const baseChanged = previousBase !== base
+      const staticPlaylist = dashboardVideoPlaylist(base)
+      const first = staticPlaylist[0] || dashboardVideoSource(base)
+      baseUrlRef.current = base
+      setBaseUrl(base)
+      const alreadyProvisioning = provisioningRef.current && !baseChanged
+      if (!alreadyProvisioning && (baseChanged || !currentSrcRef.current)) {
+        failedRef.current = new Set()
+        playlistRef.current = staticPlaylist.length ? staticPlaylist : [first]
+        setPlaylistCount(staticPlaylist.length || 1)
+        setVideoSrc(first)
+        setVideoState('loading')
+        if (baseChanged) {
+          setMediaStatus(null)
+          setServiceDown(false)
+          setProvisioningFlag(false)
+          setRetryingFlag(false)
+          setManagedMediaFlag(false)
+          setFirstFrameReadyFlag(false)
+          probePendingRef.current = true
+        }
+      }
+      return baseChanged
+    }, [setFirstFrameReadyFlag, setManagedMediaFlag, setProvisioningFlag, setRetryingFlag])
+
+    // 0.3.33: ask the host bridge to ensure/restart the detached local media
+    // server and adopt whatever loopback URL it reports. Used both by the retry
+    // button and by the background watchdog when the old port stops answering.
+    const recoverLocalService = useCallback((reason) => {
+      if (!mountedRef.current) return Promise.resolve(false)
+      if (recoveryInFlightRef.current) return recoveryInFlightRef.current
+      const open = openRef.current
+      const sid = sessionRef.current
+      if (!open || !sid) return Promise.resolve(false)
+      const task = (async () => {
+        try {
+          let opened = null
+          try { opened = await open(sid) } catch (error) { opened = null }
+          if (!mountedRef.current) return false
+          const status = parseFloatingStatusText(opened && opened.text)
+          if (!status.url) return false
+          const base = status.url
+          adoptOpenedBase(base)
+          const client = createSciDataWallpaperMediaClient(base)
+          mediaClientRef.current = client
+          let result = null
+          try { result = await client.fetchMedia() } catch (error) { result = null }
+          if (!mountedRef.current || baseUrlRef.current !== base) return false
+          if (!result) return false
+          markLocalServiceHealthy()
           lastMediaFetchRef.current = (typeof Date !== 'undefined' && Date.now) ? Date.now() : 0
           applyPlaylistPayload(result, base)
-        })
-        .catch(() => {
-          if (!mountedRef.current || seq !== mediaSeqRef.current) return
-          probePendingRef.current = false
-        })
-    }, [applyPlaylistPayload])
+          setPollEpoch((value) => value + 1)
+          if (typeof setTimeout === 'function') {
+            setTimeout(() => {
+              const video = videoRef.current
+              if (!video || !video.error || !mountedRef.current) return
+              try {
+                if (typeof video.load === 'function') video.load()
+                if (typeof video.play === 'function') {
+                  const played = video.play()
+                  if (played && typeof played.catch === 'function') played.catch(() => {})
+                }
+              } catch (error) { /* media API unavailable */ }
+            }, 60)
+          }
+          return true
+        } finally {
+          recoveryInFlightRef.current = null
+        }
+      })()
+      recoveryInFlightRef.current = task
+      return task
+    }, [adoptOpenedBase, applyPlaylistPayload, markLocalServiceHealthy])
+
+    const scheduleRecovery = useCallback((delayMs) => {
+      if (!mountedRef.current) return
+      if (recoveryTimerRef.current || recoveryInFlightRef.current) return
+      const run = async () => {
+        recoveryTimerRef.current = null
+        if (!mountedRef.current) return
+        const ok = await recoverLocalService('recovery')
+        if (!mountedRef.current || ok) return
+        recoveryAttemptRef.current += 1
+        localServiceDownRef.current = true
+        setServiceDown(true)
+        setMediaStatus((prev) => Object.assign({}, prev || {}, {
+          phase: 'offline',
+          offline: true,
+          retryable: true,
+          error: '无法连接本地媒体服务，请重试',
+        }))
+        setProvisioningFlag(true)
+        setRetryingFlag(false)
+        const next = Math.min(10000, 1800 * Math.pow(2, Math.min(recoveryAttemptRef.current - 1, 3)))
+        recoveryTimerRef.current = setTimeout(() => {
+          recoveryTimerRef.current = null
+          void run()
+        }, next)
+      }
+      if (!delayMs) { void run(); return }
+      recoveryTimerRef.current = setTimeout(() => {
+        recoveryTimerRef.current = null
+        void run()
+      }, delayMs)
+    }, [recoverLocalService, setProvisioningFlag, setRetryingFlag])
+
+    const refreshPlaylistForBase = useCallback(async (base, client) => {
+      if (!base || !client) return null
+      const seq = ++mediaSeqRef.current
+      let result = null
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (!mountedRef.current || seq !== mediaSeqRef.current || baseUrlRef.current !== base) return null
+        try { result = await client.fetchMedia() } catch (error) { result = null }
+        if (result) break
+        // The first probe has produced an answer (even a failure): stop
+        // holding optimistic static-URL error events hostage while the short
+        // retry below runs.
+        probePendingRef.current = false
+        if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 420))
+      }
+      if (!mountedRef.current || seq !== mediaSeqRef.current || baseUrlRef.current !== base) return null
+      if (!result) {
+        probePendingRef.current = false
+        // 0.3.33: for a managed session never stick the panel on a false
+        // offline error after one failed probe. Mark the local service as
+        // reconnecting and let the host-backed recovery watchdog restart /
+        // re-discover the loopback server. Hosts without a managed /api/media
+        // keep the legacy static-playlist fallback behavior untouched.
+        if (provisioningRef.current || managedMediaRef.current) {
+          localServiceDownRef.current = true
+          setServiceDown(true)
+          setProvisioningFlag(true)
+          setMediaStatus((prev) => Object.assign({}, prev || {}, {
+            phase: 'checking',
+            offline: false,
+            retryable: false,
+            error: '',
+          }))
+          scheduleRecovery(0)
+        }
+        return null
+      }
+      markLocalServiceHealthy()
+      lastMediaFetchRef.current = (typeof Date !== 'undefined' && Date.now) ? Date.now() : 0
+      applyPlaylistPayload(result, base)
+      return result
+    }, [applyPlaylistPayload, markLocalServiceHealthy, scheduleRecovery, setProvisioningFlag])
 
     const requestOpen = useCallback((reason) => {
       const open = openRef.current
@@ -321,29 +471,7 @@ function createSciDataWallpaperLayer(React) {
         const status = parseFloatingStatusText(result && result.text)
         if (status.url) {
           const base = status.url
-          const baseChanged = baseUrlRef.current !== base
-          const staticPlaylist = dashboardVideoPlaylist(base)
-          const first = staticPlaylist[0] || dashboardVideoSource(base)
-          setBaseUrl(base)
-          const alreadyProvisioning = provisioningRef.current && !baseChanged
-          if (!alreadyProvisioning) {
-            if (baseChanged || !currentSrcRef.current) {
-              baseUrlRef.current = base
-              failedRef.current = new Set()
-              playlistRef.current = staticPlaylist.length ? staticPlaylist : [first]
-              setPlaylistCount(staticPlaylist.length || 1)
-              setVideoSrc(first)
-              setVideoState('loading')
-              if (baseChanged) {
-                setMediaStatus(null)
-                setProvisioningFlag(false)
-                setRetryingFlag(false)
-                setManagedMediaFlag(false)
-                setFirstFrameReadyFlag(false)
-                probePendingRef.current = true
-              }
-            }
-          }
+          const baseChanged = adoptOpenedBase(base)
           const nowMedia = (typeof Date !== 'undefined' && Date.now) ? Date.now() : 0
           const shouldFetchMedia = baseChanged || lastMediaFetchRef.current === 0 || (nowMedia - lastMediaFetchRef.current > 30000) || provisioningRef.current || Boolean(mediaStatusRef.current && (mediaStatusRef.current.phase === 'offline' || mediaStatusRef.current.phase === 'error'))
           if (shouldFetchMedia && typeof fetch === 'function') {
@@ -362,7 +490,7 @@ function createSciDataWallpaperLayer(React) {
       }).then(() => {
         inFlightRef.current = false
       })
-    }, [enterFallback, refreshPlaylistForBase, setFirstFrameReadyFlag, setManagedMediaFlag, setProvisioningFlag, setRetryingFlag])
+    }, [adoptOpenedBase, enterFallback, refreshPlaylistForBase])
 
     // Opening the tab mounts this view: start/restore the system floating window.
     useEffect(() => {
@@ -375,8 +503,9 @@ function createSciDataWallpaperLayer(React) {
         mediaSeqRef.current += 1
         inFlightRef.current = false
         clearRetryTimer()
+        clearRecoveryTimer()
       }
-    }, [requestOpen, sessionId, clearRetryTimer])
+    }, [requestOpen, sessionId, clearRetryTimer, clearRecoveryTimer])
 
     // Clicking the already-active 「数据面板」 tab asks the host to open/restore.
     useEffect(() => {
@@ -430,21 +559,28 @@ function createSciDataWallpaperLayer(React) {
           if (!status || (status.version === 'legacy' && !status.totalCount)) {
             failures += 1
             if (failures >= 3) {
-              setMediaStatus((prev) => Object.assign({}, prev || {}, {
-                phase: 'offline',
-                offline: true,
-                retryable: true,
-                error: '无法读取本地媒体缓存状态，请重试',
-              }))
+              // 0.3.33: the loopback server stopped answering or moved to a
+              // new port (window exited, plugin reloaded). Ask the host to
+              // revive/re-discover it instead of declaring the service dead.
+              localServiceDownRef.current = true
+              setServiceDown(true)
               setProvisioningFlag(true)
+              setMediaStatus((prev) => Object.assign({}, prev || {}, {
+                phase: 'checking',
+                offline: false,
+                retryable: false,
+                error: '',
+              }))
               busy = false
+              scheduleRecovery(0)
               return
             }
             busy = false
-            schedule(700)
+            schedule(500 + failures * 300)
             return
           }
           failures = 0
+          markLocalServiceHealthy()
           const previous = mediaStatusRef.current
           const previousReady = previous ? Number(previous.readyCount) || 0 : -1
           const previousPhase = previous ? String(previous.phase || '') : ''
@@ -474,33 +610,69 @@ function createSciDataWallpaperLayer(React) {
         cancelled = true
         if (timer) clearTimeout(timer)
       }
-    }, [shouldPoll, baseUrl, pollEpoch, refreshPlaylistForBase, setProvisioningFlag])
+    }, [shouldPoll, baseUrl, pollEpoch, refreshPlaylistForBase, scheduleRecovery, markLocalServiceHealthy, setProvisioningFlag])
 
     const handleRetry = useCallback(async () => {
-      const base = baseUrlRef.current
-      if (!base || retryingRef.current) return
-      const client = mediaClientRef.current || createSciDataWallpaperMediaClient(base)
-      mediaClientRef.current = client
+      if (retryingRef.current) return
+      clearRecoveryTimer()
+      recoveryAttemptRef.current = 0
       setRetryingFlag(true)
+      setProvisioningFlag(true)
       setMediaStatus((prev) => Object.assign({}, prev || {}, {
         phase: 'checking',
         offline: false,
         retryable: false,
         error: '',
       }))
+      const base = baseUrlRef.current
+      let client = base ? (mediaClientRef.current || createSciDataWallpaperMediaClient(base)) : null
+      if (client) mediaClientRef.current = client
       let status = null
-      try { status = await client.retry() } catch (error) { status = null }
+      if (client && base) {
+        try { status = await client.retry() } catch (error) { status = null }
+      }
       if (!mountedRef.current) return
       if (status) {
+        markLocalServiceHealthy()
         setMediaStatus(status)
         if (!status.ready) setProvisioningFlag(true)
+        lastMediaFetchRef.current = 0
+        let result = null
+        try { result = await client.fetchMedia() } catch (error) { result = null }
+        if (!mountedRef.current) return
+        if (result) {
+          markLocalServiceHealthy()
+          lastMediaFetchRef.current = (typeof Date !== 'undefined' && Date.now) ? Date.now() : 0
+          applyPlaylistPayload(result, base)
+          setRetryingFlag(false)
+          setPollEpoch((value) => value + 1)
+          return
+        }
       }
-      lastMediaFetchRef.current = 0
-      await refreshPlaylistForBase(base, client)
+      // 0.3.33: the stale loopback URL no longer answers (for example the
+      // detached server was stopped or replaced). Ask the host bridge to
+      // ensure/restart the local server and adopt the fresh URL before
+      // deciding anything failed; retrying the dead port forever was the
+      // cause of the false "无法连接本地媒体服务，请重试" card.
+      const recovered = await recoverLocalService('retry')
       if (!mountedRef.current) return
+      if (recovered) {
+        setRetryingFlag(false)
+        setPollEpoch((value) => value + 1)
+        return
+      }
+      localServiceDownRef.current = true
+      setServiceDown(true)
+      setMediaStatus((prev) => Object.assign({}, prev || {}, {
+        phase: 'offline',
+        offline: true,
+        retryable: true,
+        error: '无法连接本地媒体服务，请重试',
+      }))
+      setProvisioningFlag(true)
       setRetryingFlag(false)
-      setPollEpoch((value) => value + 1)
-    }, [refreshPlaylistForBase, setProvisioningFlag, setRetryingFlag])
+      scheduleRecovery(2500)
+    }, [applyPlaylistPayload, clearRecoveryTimer, markLocalServiceHealthy, recoverLocalService, scheduleRecovery, setProvisioningFlag, setRetryingFlag])
 
     // Keep the video page at its normal size/position when the task panel overlays it.
     useEffect(() => {
@@ -701,6 +873,8 @@ function createSciDataWallpaperLayer(React) {
         ? String((mediaStatus && mediaStatus.phase) || 'checking')
         : (mediaStatus && mediaStatus.phase === 'ready' ? 'ready' : (baseUrl ? 'legacy' : 'idle')))
     const phaseFailed = showProvisionCard && (phase === 'offline' || phase === 'error')
+    const reconnecting = Boolean(serviceDown && !phaseFailed && phase === 'checking')
+    const hasPlayable = Boolean(videoSrc && playlistCount > 0)
     const percent = activeStatus ? Math.max(0, Math.min(100, Number(activeStatus.percent) || 0)) : 0
     let stateText = t(videoState === 'playing' ? 'dashboardVideoStatusReady' : 'dashboardVideoStatusFallback')
     if ((managedMedia || provisioning) && mediaStatus && !mediaStatus.ready) {
@@ -712,25 +886,35 @@ function createSciDataWallpaperLayer(React) {
       stateText = t(key)
       if (phase === 'downloading') stateText = stateText.replace('{percent}', String(Math.round(percent)))
     }
-    const phaseTitle = phase === 'downloading'
-      ? t('dashboardVideoProvisionDownloading').replace('{percent}', String(Math.round(percent)))
-      : phase === 'verifying'
-        ? t('dashboardVideoProvisionVerifying')
-        : phase === 'offline'
-          ? t('dashboardVideoProvisionOffline')
-          : phase === 'error'
-            ? t('dashboardVideoProvisionError')
-            : t('dashboardVideoProvisionChecking')
-    const phaseDetail = phase === 'downloading'
-      ? ''
-      : phase === 'verifying'
-        ? '校验 SHA-256 完整性'
-        : phaseFailed
-          ? ((mediaStatus && mediaStatus.error) || t('dashboardVideoProvisionOfflineHint'))
-          : t('dashboardVideoProvisionCheckingHint')
+    if (reconnecting) stateText = t('dashboardVideoProvisionReconnecting')
+    const phaseTitle = reconnecting
+      ? t('dashboardVideoProvisionReconnecting')
+      : phase === 'downloading'
+        ? t('dashboardVideoProvisionDownloading').replace('{percent}', String(Math.round(percent)))
+        : phase === 'verifying'
+          ? t('dashboardVideoProvisionVerifying')
+          : phase === 'offline'
+            ? (hasPlayable
+                ? (serviceDown ? t('dashboardVideoProvisionServiceOffline') : t('dashboardVideoProvisionPartialOffline'))
+                : t('dashboardVideoProvisionOffline'))
+            : phase === 'error'
+              ? (hasPlayable ? t('dashboardVideoProvisionPartialOffline') : t('dashboardVideoProvisionError'))
+              : t('dashboardVideoProvisionChecking')
+    const phaseDetail = reconnecting
+      ? t('dashboardVideoProvisionReconnectingHint')
+      : phase === 'downloading'
+        ? ''
+        : phase === 'verifying'
+          ? '校验 SHA-256 完整性'
+          : phaseFailed
+            ? (serviceDown
+                ? (hasPlayable ? t('dashboardVideoProvisionPartialOfflineHint') : t('dashboardVideoProvisionServiceOfflineHint'))
+                : ((mediaStatus && mediaStatus.error) || (hasPlayable ? t('dashboardVideoProvisionPartialOfflineHint') : t('dashboardVideoProvisionOfflineHint'))))
+            : t('dashboardVideoProvisionCheckingHint')
     const progressMeta = activeStatus && activeStatus.totalCount
       ? String(activeStatus.readyCount || 0) + '/' + String(activeStatus.totalCount) + ' 个视频'
       : Math.round(percent) + '%'
+    const showProgress = !phaseFailed && !reconnecting
     const provisioningNode = showProvisionCard ? h('div', {
       className: 'dsh-sd-video-provision',
       'data-role': 'video-provision',
@@ -741,14 +925,14 @@ function createSciDataWallpaperLayer(React) {
       h('div', { className: 'dsh-sd-video-provision-card' },
         h('b', { className: 'dsh-sd-video-provision-title' }, phaseTitle),
         phaseDetail ? h('span', { className: 'dsh-sd-video-provision-detail' }, phaseDetail) : null,
-        !phaseFailed ? h('div', {
+        showProgress ? h('div', {
           className: 'dsh-sd-video-provision-track',
           role: 'progressbar',
           'aria-valuemin': 0,
           'aria-valuemax': 100,
           'aria-valuenow': Math.round(percent),
         }, h('span', { className: 'dsh-sd-video-provision-bar', style: { width: percent + '%' } })) : null,
-        !phaseFailed ? h('span', { className: 'dsh-sd-video-provision-meta' }, progressMeta) : null,
+        showProgress ? h('span', { className: 'dsh-sd-video-provision-meta' }, progressMeta) : null,
         phaseFailed ? h('button', {
           type: 'button',
           className: 'dsh-sd-video-retry',

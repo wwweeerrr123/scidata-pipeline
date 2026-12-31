@@ -191,7 +191,6 @@ namespace SciDataFloating
         private string lastShowToken = "";
         private bool hidden;
         private bool exiting;
-        private bool serverShutdownNotified;
         private bool balloonShown;
         private bool webReady;
         private bool initialized;
@@ -530,38 +529,16 @@ namespace SciDataFloating
             if (wasHidden) Log("restore-from-tray reason=" + reason);
         }
 
-        private void NotifyServerShutdown()
-        {
-            if (serverShutdownNotified) return;
-            serverShutdownNotified = true;
-            try
-            {
-                if (string.IsNullOrEmpty(args.Url)) return;
-                string target = args.Url.TrimEnd('/') + "/api/shutdown";
-                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(target);
-                request.Method = "POST";
-                request.Timeout = 800;
-                request.ReadWriteTimeout = 800;
-                request.ContentLength = 0;
-                request.Proxy = null;
-                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-                {
-                    Log("shutdown request status=" + (int)response.StatusCode);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log("shutdown request skipped: " + ex.Message);
-            }
-        }
-
         private void ExitFromTray()
         {
             exiting = true;
             try { if (showTimer != null) { showTimer.Stop(); showTimer.Dispose(); showTimer = null; } } catch { }
             try { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } } catch { }
             try { if (trayMenu != null) { trayMenu.Dispose(); trayMenu = null; } } catch { }
-            NotifyServerShutdown();
+            // 0.3.33: the detached loopback media server is shared with the
+            // in-tab 「数据面板」. Closing only the native floating window must
+            // not shut it down; the plugin host owns the server lifetime and
+            // stops it on plugin unload / explicit close.
             try { PersistState(); } catch { }
             try { Close(); } catch { }
             try { Application.Exit(); } catch { }
@@ -681,7 +658,6 @@ namespace SciDataFloating
             }
             try { if (showTimer != null) { showTimer.Stop(); showTimer.Dispose(); showTimer = null; } } catch { }
             try { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } } catch { }
-            NotifyServerShutdown();
             PersistState();
             base.OnFormClosing(e);
         }

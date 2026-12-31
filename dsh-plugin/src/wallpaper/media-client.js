@@ -1,13 +1,15 @@
 // ---------------------------------------------------------------------------
-// SciData wallpaper resource layer — client protocol helpers (0.3.32)
+// SciData wallpaper resource layer — client protocol helpers (0.3.33)
 //
 // Pure resource/playlist logic: URL resolution, /api/media + /api/media/status
 // parsing, download progress normalization and random clip selection. It knows
 // nothing about cleaning rules, audit data or derived results. 0.3.32 exposes
 // the primary clip as soon as it is playable (streaming over HTTP Range while
-// the remaining clips keep downloading in the background). Regenerated into
-// client.js by scripts/build-client.mjs; edit this file (not client.js) to
-// change wallpaper resource behavior.
+// the remaining clips keep downloading in the background). 0.3.33 gives the
+// first /api/media probe a wider timeout so a large already-cached set can be
+// integrity-checked before the server answers. Regenerated into client.js by
+// scripts/build-client.mjs; edit this file (not client.js) to change wallpaper
+// resource behavior.
 // ---------------------------------------------------------------------------
 const FLOATING_RESULT_PREFIX = 'SCIDATA_FLOATING_RESULT '
 
@@ -161,7 +163,7 @@ function createSciDataWallpaperMediaClient(baseUrl) {
     baseUrl: base,
     staticPlaylist: () => dashboardVideoPlaylist(base),
     async fetchMedia() {
-      const payload = await requestJson(dashboardMediaListUrl(base), { method: 'GET' }, 8000)
+      const payload = await requestJson(dashboardMediaListUrl(base), { method: 'GET' }, 15000)
       if (!payload) return null
       return parseDashboardMediaPayload(payload, base)
     },
