@@ -1,0 +1,63 @@
+{
+  "schema": "scidata-package-stats/v1",
+  "pluginVersion": "0.3.31",
+  "generatedAt": "2026-12-31T03:15:04.501Z",
+  "source": "published npm tarball built by publish-version.ps1 from main commit a43bdf270e97a86980619d4ebb5a830b2d0eda60 (merge of PR #83); independently verified via npm pack dsh-scidata-plugin@0.3.31",
+  "tarballBytes": 8351360,
+  "unpackedBytes": 10139039,
+  "files": 40,
+  "sha256": "277EDC13A407BC5A1CBC4E5C689274BC130809AB2643E2536EACD64688DDE6E2",
+  "shasum": "11a36c18c7f871140130702f3bcd0fd07d650934",
+  "integrity": "sha512-A3zfHXcSCKFlZV5z/xC7AO5ooRYE3ANivjVezC2Rcg1reMRzofDR+ZGaTvojWOIAHvUg9Il91Cfw5zcRhc2tlA==",
+  "externalMedia": {
+    "releaseTag": "media-v1.1.0",
+    "previousReleaseTag": "media-v1.0.0",
+    "repository": "wwweeerrr123/scidata-pipeline",
+    "clips": 15,
+    "newClips": 8,
+    "totalBytes": 729311640,
+    "newClipBytes": 657096497,
+    "manifestBytes": 5349,
+    "manifestVersion": "1.1.0"
+  },
+  "previous": {
+    "version": "0.3.30",
+    "tarballBytes": 8348379,
+    "unpackedBytes": 10130020,
+    "files": 40,
+    "serverBytes": 264140,
+    "appJsBytes": 174192,
+    "appCssBytes": 89301,
+    "indexBytes": 204415,
+    "clientBytes": 101996
+  },
+  "delta": {
+    "tarballBytes": 2981,
+    "unpackedBytes": 9019,
+    "tarballPercent": 0.04,
+    "unpackedPercent": 0.09,
+    "files": 0,
+    "serverDeltaBytes": 0,
+    "appJsDeltaBytes": 0,
+    "appCssDeltaBytes": 0,
+    "indexDeltaBytes": 0,
+    "clientDeltaBytes": -519
+  },
+  "libFiles": {
+    "floating-server.js": 264140,
+    "floating-app.js": 174192,
+    "floating-app.css": 89301,
+    "index.js": 204415,
+    "client.js": 101477
+  },
+  "note": "Registry-verified published 0.3.31 tarball. UI-only change to the wallpaper video cache/loading prompt: removed byte-size numbers/filename and switched to a compact bottom-centered card; external media pack, download/cache/SHA-256/offline/retry logic, video playback visuals, decoupling, read-only audit, confirm-before-clean, 36-row raw.csv, derived delete, scroll retention, no chart zoom controls and Python core 1.0.4 unchanged. No MP4 files shipped (40 files, 0 mp4). Bench manifests are not part of npm files.",
+  "registryVerification": {
+    "version": "0.3.31",
+    "time": "2026-12-31T03:13:15.141Z",
+    "latest": "0.3.31",
+    "fileCount": 40,
+    "unpackedSize": 10139039,
+    "tarball": "https://registry.npmjs.org/dsh-scidata-plugin/-/dsh-scidata-plugin-0.3.31.tgz",
+    "independentNpmPackSha256": "277EDC13A407BC5A1CBC4E5C689274BC130809AB2643E2536EAC6D64688DDE6E2"
+  }
+}
