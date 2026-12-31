@@ -258,7 +258,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // unstyled (raw text / broken layout / missing video). Always refresh the
     // stylesheet when its content or version changed.
     const STYLES_ID = 'dsh-sd-styles';
-    const STYLES_VERSION = '0.3.31';
+    const STYLES_VERSION = '0.3.32';
     function ensureStyles() {
       if (typeof document === 'undefined' || !document.head) return undefined;
       const existing = document.getElementById(STYLES_ID);

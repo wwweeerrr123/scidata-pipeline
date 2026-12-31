@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.32 — 2026-12-31
+
+- **首视频优先 + 边下边播**：`src/floating/media/cache.ts` / `contract.ts` 改为先下载 `manifest.items[0]`（`dashboard-01.mp4`），下载中的 `.partial` 以 `streaming: true` 条目暴露（`playable()` / `resolvePlayable()` / `status().streaming/streamingName`），其余 14 段继续后台顺序下载并在 SHA-256 校验通过后加入 `list()`/播放列表；`src/floating/server.ts` 的 `/api/media` 返回 streaming 主片（只读取 verified 的 `/api/health` 不触发下载），`/media/<name>` 新增 `Range` 解析（206/`Content-Range`/416）、`HEAD` 与 async generator `streamRange` 对已落盘字节分块输出/等待下载推进（含背压与断连销毁）；离线/失败仅通过显式 `/api/media/retry` 重试，避免状态轮询自动重启下载。
+- **客户端首帧占位与平滑切换**：`src/wallpaper/video-layer.js` / `media-client.js` 新增 `data-first-frame`（`pending`/`ready`）与 `data-media-streaming`，首次 `playing` 前保留 fallback 并隐藏视频层，`playing` 后移除；首视频可播且后台仍在缓存时隐藏提示卡并后台轮询刷新播放列表；仅当前一段就绪时 `ended` 重播当前段（`currentTime=0; play()`），播放列表增长后恢复随机瞬时切换；下载中 `error` 对同一 URL 短延迟重试，离线/失败显示紧凑重试卡片；缓存提示沿用 0.3.31 底部紧凑卡片（无任何 MB/KB/GB/B 体积数字）。壁纸/视频层与规则面板、数据审计、派生列表保持解耦。
+- **版本与验证**：`package.json` / `src/version.ts` / 前端 `STYLES_VERSION` 与 `WALLPAPER_STYLES_VERSION` / 浮窗 fallback 统一升至 **0.3.32**；`client.js` 重建为 107,187 B；`npm run check` 通过（10 文件、TS **330/330**，新增 media-layer 首片流式/Range、server 206/416、client 首帧占位/单片段重播/离线保留已就绪片段测试）；`npm run audit -- --check` **23/23**（`bench/audit-0.3.32.json`）；`bench/dashboard-data-0.3.32.json` 继承 0.3.31 seed 仅更新 `pluginVersion`；无新增运行依赖（仅 `yaml@2.9.1`）；Python 核心 1.0.4 未改。真实隔离 DSH 0.4.0-rc.2（`tmp/dsh-home-0332`）确定性慢速 origin UAT：冷缓存 776 ms 显示紧凑卡片（无体积数字）、2,039 ms 首片 `playing`（`phase=downloading/ready=false/readyCount=0/streaming=true/count=1`）、4,067 ms `readyCount=2` 仍播放且无提示卡、26,591 ms 15/15 后随机瞬切 `11→07→13`（4K、`readyState=4`、`transition=0s`），0 异常/控制台错误/失败请求；真实悬浮窗回归 `v0.3.32` 12 卡/6 KPI/36 行、滚动保持 260、图表缩放控件 0。说明：本机真实 GitHub Release 链路首片下载停滞在 31,717 B，故确定性 UAT 在隔离 fixture 仅将 manifest URL 指向本地慢速 origin（15 段真实文件字节/SHA-256 不变）。真实截图与探针 JSON 见 `tmp/uat-0332/`，发布回执见 `publish/release-0.3.32-receipt.md`。
+
 ## 0.3.31 — 2026-12-31
 
 - **壁纸视频缓存提示界面精简**：删除缓存提示中的壁纸文件名、已下载/总大小、内存/磁盘占用等所有 `MB / KB / GB / B` 体积数字与 `formatWallpaperBytes` 逻辑；缓存/加载提示由全屏居中大卡片改为视频区域底部居中的紧凑小卡片（`width: min(330px, 100%)`、`bottom: clamp(48px, 7vh, 72px)`、圆角 12px、76% 背景、无 `backdrop-filter`、无全屏遮罩），标题显示「正在缓存壁纸视频 N%」，下方仅保留 4px 进度条与右侧「已就绪/总数 个视频」计数；下载阶段不再拼接文件名/大小明细，校验阶段显示「校验 SHA-256 完整性」，离线/失败仍保留原有错误提示与「重试下载」。

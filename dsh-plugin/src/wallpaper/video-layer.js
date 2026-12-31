@@ -1,14 +1,15 @@
 // ---------------------------------------------------------------------------
-// SciData wallpaper / video background layer (0.3.28)
+// SciData wallpaper / video background layer (0.3.32)
 //
 // Independent presentation + playback controller for the DSH 「数据面板」
 // video-only tab. All media protocol/caching lives in media-client.js and the
 // server-side floating/media layer; this file owns only:
 //   - the wallpaper/video CSS (full-stage 16:9, feathered edges, animated
-//     fallback backdrop, unobtrusive first-run download/retry card);
-//   - random instant clip switching, visibility/IntersectionObserver pause;
-//   - download progress / offline / retry UI while the out-of-package clips
-//     are being fetched & verified on first open.
+//     first-frame placeholder, unobtrusive compact cache prompt);
+//   - first-video-first playback (streaming primary clip while the remaining
+//     clips download silently), random instant switching once all are ready,
+//     and smooth replay of ready clips while the rest are still caching;
+//   - visibility/IntersectionObserver pause; offline/error retry UI.
 // It has no dependency on cleaning rules, audit snapshots, charts or derived
 // result management. Regenerated into client.js by scripts/build-client.mjs.
 // ---------------------------------------------------------------------------
@@ -28,6 +29,7 @@ function createSciDataWallpaperLayer(React) {
     .dsh-sd-video-stage { position: relative; flex: 1 1 auto; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; isolation: isolate; container-type: size; border-radius: 0; background: transparent; box-shadow: none; }
     .dsh-sd-video-fit { position: absolute; left: 50%; top: 50%; z-index: 1; transform: translate(-50%, -50%); width: min(100cqw, 177.778cqh); height: min(100cqh, 56.25cqw); max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; border-radius: 0; overflow: visible; background: transparent; box-shadow: none; --dsh-sd-video-feather: 18px; }
     .dsh-sd-video { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%; object-fit: contain; object-position: 50% 50%; pointer-events: none; user-select: none; background: transparent; -webkit-mask-image: linear-gradient(to right, transparent 0, black var(--dsh-sd-video-feather), black calc(100% - var(--dsh-sd-video-feather)), transparent 100%), linear-gradient(to bottom, transparent 0, black var(--dsh-sd-video-feather), black calc(100% - var(--dsh-sd-video-feather)), transparent 100%); -webkit-mask-composite: source-in; -webkit-mask-repeat: no-repeat; mask-image: linear-gradient(to right, transparent 0, black var(--dsh-sd-video-feather), black calc(100% - var(--dsh-sd-video-feather)), transparent 100%), linear-gradient(to bottom, transparent 0, black var(--dsh-sd-video-feather), black calc(100% - var(--dsh-sd-video-feather)), transparent 100%); mask-composite: intersect; mask-repeat: no-repeat; }
+    .dsh-sd-video-page[data-first-frame="pending"] .dsh-sd-video { opacity: 0; }
     @supports (width: 1cqw) { .dsh-sd-video-fit { --dsh-sd-video-feather: clamp(10px, 2.6cqmin, 24px); } }
     @supports not (width: 1cqw) { .dsh-sd-video-fit { inset: 0; margin: auto; transform: none; width: 100%; height: 100%; } }
     @keyframes dsh-sd-orb { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(5%, -4%, 0) scale(1.1); } }
@@ -51,7 +53,7 @@ function createSciDataWallpaperLayer(React) {
   // its own CSS, so removing or upgrading cleaning/audit UI code can never
   // leave the video background unstyled (and this module works standalone).
   const WALLPAPER_STYLES_ID = 'dsh-sd-wallpaper-styles'
-  const WALLPAPER_STYLES_VERSION = '0.3.31'
+  const WALLPAPER_STYLES_VERSION = '0.3.32'
   function ensureWallpaperStyles() {
     if (typeof document === 'undefined' || !document.head) return undefined
     try {
@@ -134,6 +136,8 @@ function createSciDataWallpaperLayer(React) {
     const [mediaStatus, setMediaStatus] = useState(null)
     const [provisioning, setProvisioning] = useState(false)
     const [retrying, setRetrying] = useState(false)
+    const [managedMedia, setManagedMedia] = useState(false)
+    const [firstFrameReady, setFirstFrameReady] = useState(false)
     const [pollEpoch, setPollEpoch] = useState(0)
     const pageRef = useRef(null)
     const videoRef = useRef(null)
@@ -156,6 +160,9 @@ function createSciDataWallpaperLayer(React) {
     const mediaStatusRef = useRef(null)
     const mediaClientRef = useRef(null)
     const managedServerRef = useRef(false)
+    const managedMediaRef = useRef(false)
+    const firstFrameReadyRef = useRef(false)
+    const retryTimerRef = useRef(null)
 
     useEffect(() => {
       sessionRef.current = sessionId
@@ -173,8 +180,23 @@ function createSciDataWallpaperLayer(React) {
       retryingRef.current = value
       setRetrying(value)
     }, [])
+    const setManagedMediaFlag = useCallback((value) => {
+      managedMediaRef.current = value
+      setManagedMedia(value)
+    }, [])
+    const setFirstFrameReadyFlag = useCallback((value) => {
+      firstFrameReadyRef.current = value
+      setFirstFrameReady(value)
+    }, [])
+    const clearRetryTimer = useCallback(() => {
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current)
+        retryTimerRef.current = null
+      }
+    }, [])
 
     const enterFallback = useCallback(() => {
+      clearRetryTimer()
       mediaSeqRef.current += 1
       baseUrlRef.current = ''
       playlistRef.current = []
@@ -186,47 +208,72 @@ function createSciDataWallpaperLayer(React) {
       setVideoState('fallback')
       setBaseUrl('')
       setMediaStatus(null)
+      setManagedMediaFlag(false)
+      setFirstFrameReadyFlag(false)
       setProvisioningFlag(false)
       setRetryingFlag(false)
-    }, [setProvisioningFlag, setRetryingFlag])
+    }, [clearRetryTimer, setFirstFrameReadyFlag, setManagedMediaFlag, setProvisioningFlag, setRetryingFlag])
 
     const applyPlaylistPayload = useCallback((result, base) => {
       if (!result) return
-      if (result.managed && result.status && !result.status.ready) {
-        // First open on a cold (or partially cached) store: the remaining
-        // clips are still downloading + verifying in the background. Show the
-        // progress/retry card and wait for the full verified playlist so the
-        // finished playback always has all 15 clips. Any optimistic static src
-        // is cleared so it cannot loop on 404 responses.
-        const total = result.status.totalCount || DASHBOARD_VIDEO_FILES.length
+      const status = result.status || null
+      const urls = Array.isArray(result.urls) ? result.urls : []
+      const managed = Boolean(result.managed)
+      const phaseFailed = Boolean(status && (status.phase === 'offline' || status.phase === 'error'))
+      setManagedMediaFlag(managed)
+      setMediaStatus(status)
+      if (managed) {
+        if (urls.length > 0) {
+          playlistRef.current = urls
+          setPlaylistCount(urls.length)
+          failedRef.current = new Set()
+          probePendingRef.current = false
+          if (phaseFailed) {
+            // 0.3.32: some clips are still playable while remaining downloads
+            // failed — keep playing and expose the compact retry card.
+            setProvisioningFlag(true)
+            setRetryingFlag(false)
+            setVideoSrc((previous) => (previous && urls.indexOf(previous) >= 0) ? previous : urls[0])
+            setVideoState((previous) => (currentSrcRef.current ? previous : 'loading'))
+            return
+          }
+          // 0.3.32: first-video-first. Start the primary clip as soon as
+          // /api/media offers it (verified or streaming); remaining clips join
+          // the playlist asynchronously via background status polling.
+          setProvisioningFlag(false)
+          setRetryingFlag(false)
+          setVideoSrc((previous) => {
+            if (previous && urls.indexOf(previous) >= 0) return previous
+            return urls[0] || ''
+          })
+          setVideoState((previous) => (currentSrcRef.current ? previous : 'loading'))
+          return
+        }
+        // No playable clip yet: cold-start first-frame placeholder + compact
+        // progress/offline card (no byte sizes).
         playlistRef.current = []
-        setPlaylistCount(total)
-        setMediaStatus(result.status)
+        setPlaylistCount(status && status.totalCount ? status.totalCount : DASHBOARD_VIDEO_FILES.length)
         setProvisioningFlag(true)
         setRetryingFlag(false)
         setVideoSrc('')
         setVideoState('loading')
+        setFirstFrameReadyFlag(false)
         failedRef.current = new Set()
         probePendingRef.current = false
         return
       }
-      if (result.urls.length > 0) {
-        const urls = result.urls
-        playlistRef.current = urls
-        setPlaylistCount(urls.length)
-        setMediaStatus(result.status || null)
-        setProvisioningFlag(false)
-        setRetryingFlag(false)
-        probePendingRef.current = false
-        setVideoSrc((previous) => previous || urls[0] || '')
-        setVideoState((previous) => (currentSrcRef.current ? previous : 'loading'))
-        return
-      }
       // Legacy server with an empty playlist: keep the static fallback path so
       // existing behavior (try static clips → animated backdrop) is preserved.
-      setMediaStatus(result.status || null)
+      setProvisioningFlag(false)
+      setRetryingFlag(false)
       probePendingRef.current = false
-    }, [setProvisioningFlag, setRetryingFlag])
+      if (urls.length > 0) {
+        playlistRef.current = urls
+        setPlaylistCount(urls.length)
+        setVideoSrc((previous) => previous || urls[0] || '')
+        setVideoState((previous) => (currentSrcRef.current ? previous : 'loading'))
+      }
+    }, [setFirstFrameReadyFlag, setManagedMediaFlag, setProvisioningFlag, setRetryingFlag])
 
     const refreshPlaylistForBase = useCallback((base, client) => {
       if (!base || !client) return Promise.resolve()
@@ -291,6 +338,8 @@ function createSciDataWallpaperLayer(React) {
                 setMediaStatus(null)
                 setProvisioningFlag(false)
                 setRetryingFlag(false)
+                setManagedMediaFlag(false)
+                setFirstFrameReadyFlag(false)
                 probePendingRef.current = true
               }
             }
@@ -313,7 +362,7 @@ function createSciDataWallpaperLayer(React) {
       }).then(() => {
         inFlightRef.current = false
       })
-    }, [enterFallback, refreshPlaylistForBase, setProvisioningFlag, setRetryingFlag])
+    }, [enterFallback, refreshPlaylistForBase, setFirstFrameReadyFlag, setManagedMediaFlag, setProvisioningFlag, setRetryingFlag])
 
     // Opening the tab mounts this view: start/restore the system floating window.
     useEffect(() => {
@@ -325,8 +374,9 @@ function createSciDataWallpaperLayer(React) {
         seqRef.current += 1
         mediaSeqRef.current += 1
         inFlightRef.current = false
+        clearRetryTimer()
       }
-    }, [requestOpen, sessionId])
+    }, [requestOpen, sessionId, clearRetryTimer])
 
     // Clicking the already-active 「数据面板」 tab asks the host to open/restore.
     useEffect(() => {
@@ -351,9 +401,16 @@ function createSciDataWallpaperLayer(React) {
       }
     }, [requestOpen, t])
 
-    // Poll /api/media/status only while the first-run download/verify is active.
+    // 0.3.32: keep polling while any managed clip is still caching — even after
+    // the first video is already playing — so newly verified clips join the
+    // playlist silently in the background and offline/error states surface.
+    const managedPending = Boolean(managedMedia && mediaStatus && !mediaStatus.ready && mediaStatus.phase !== 'ready')
+    const shouldPoll = Boolean(
+      baseUrl && managedMedia && mediaStatus && !mediaStatus.ready &&
+      mediaStatus.phase !== 'offline' && mediaStatus.phase !== 'error' && mediaStatus.phase !== 'ready'
+    )
     useEffect(() => {
-      if (!provisioning || !baseUrl) return undefined
+      if (!shouldPoll || !baseUrl) return undefined
       const client = mediaClientRef.current || createSciDataWallpaperMediaClient(baseUrl)
       mediaClientRef.current = client
       let cancelled = false
@@ -379,6 +436,7 @@ function createSciDataWallpaperLayer(React) {
                 retryable: true,
                 error: '无法读取本地媒体缓存状态，请重试',
               }))
+              setProvisioningFlag(true)
               busy = false
               return
             }
@@ -387,6 +445,9 @@ function createSciDataWallpaperLayer(React) {
             return
           }
           failures = 0
+          const previous = mediaStatusRef.current
+          const previousReady = previous ? Number(previous.readyCount) || 0 : -1
+          const previousPhase = previous ? String(previous.phase || '') : ''
           setMediaStatus(status)
           if (status.ready || (status.totalCount > 0 && status.readyCount >= status.totalCount)) {
             busy = false
@@ -394,11 +455,15 @@ function createSciDataWallpaperLayer(React) {
             return
           }
           if (status.phase === 'offline' || status.phase === 'error') {
+            setProvisioningFlag(true)
             busy = false
+            await refreshPlaylistForBase(baseUrl, client)
             return
           }
+          const needsRefresh = status.readyCount !== previousReady || status.phase !== previousPhase || currentSrcRef.current === ''
           busy = false
-          schedule(420)
+          if (needsRefresh) await refreshPlaylistForBase(baseUrl, client)
+          if (!cancelled) schedule(420)
         } catch (error) {
           busy = false
           schedule(900)
@@ -409,7 +474,7 @@ function createSciDataWallpaperLayer(React) {
         cancelled = true
         if (timer) clearTimeout(timer)
       }
-    }, [provisioning, baseUrl, pollEpoch, refreshPlaylistForBase])
+    }, [shouldPoll, baseUrl, pollEpoch, refreshPlaylistForBase, setProvisioningFlag])
 
     const handleRetry = useCallback(async () => {
       const base = baseUrlRef.current
@@ -428,19 +493,13 @@ function createSciDataWallpaperLayer(React) {
       if (!mountedRef.current) return
       if (status) {
         setMediaStatus(status)
-        if (status.ready) {
-          lastMediaFetchRef.current = 0
-          await refreshPlaylistForBase(base, client)
-        } else {
-          setProvisioningFlag(true)
-          setPollEpoch((value) => value + 1)
-        }
-      } else {
-        lastMediaFetchRef.current = 0
-        await refreshPlaylistForBase(base, client)
-        setPollEpoch((value) => value + 1)
+        if (!status.ready) setProvisioningFlag(true)
       }
+      lastMediaFetchRef.current = 0
+      await refreshPlaylistForBase(base, client)
+      if (!mountedRef.current) return
       setRetryingFlag(false)
+      setPollEpoch((value) => value + 1)
     }, [refreshPlaylistForBase, setProvisioningFlag, setRetryingFlag])
 
     // Keep the video page at its normal size/position when the task panel overlays it.
@@ -489,6 +548,7 @@ function createSciDataWallpaperLayer(React) {
     // 0.3.13: when videoSrc changes after the initial mount (ended → random next
     // clip, or an error → next playable clip), reload and start immediately.
     useEffect(() => {
+      clearRetryTimer()
       const video = videoRef.current
       if (!video || !videoSrc) {
         loadedSrcRef.current = ''
@@ -504,7 +564,7 @@ function createSciDataWallpaperLayer(React) {
           if (played && typeof played.catch === 'function') played.catch(() => {})
         }
       } catch (error) { /* media API unavailable */ }
-    }, [videoSrc])
+    }, [videoSrc, clearRetryTimer])
 
     // Pause decoding while hidden / scrolled offscreen / frozen; resume when visible.
     useEffect(() => {
@@ -553,7 +613,10 @@ function createSciDataWallpaperLayer(React) {
       }
     }, [videoSrc])
 
-    const handlePlaying = useCallback(() => { setVideoState('playing') }, [])
+    const handlePlaying = useCallback(() => {
+      setVideoState('playing')
+      if (!firstFrameReadyRef.current) setFirstFrameReadyFlag(true)
+    }, [setFirstFrameReadyFlag])
     const handleEnded = useCallback(() => {
       const video = videoRef.current
       const current = currentSrcRef.current
@@ -565,6 +628,8 @@ function createSciDataWallpaperLayer(React) {
       }
       const next = pickDashboardNextVideo(alive, current, null)
       if (!next) {
+        // 0.3.32: only the clip that just ended is ready so far — replay it
+        // seamlessly while the remaining clips keep caching in the background.
         try {
           if (video) {
             video.currentTime = 0
@@ -587,6 +652,31 @@ function createSciDataWallpaperLayer(React) {
       if (probePendingRef.current) return
       if (provisioningRef.current) return
       const current = currentSrcRef.current
+      const status = mediaStatusRef.current
+      const activeManaged = Boolean(
+        managedMediaRef.current && status && !status.ready &&
+        status.phase !== 'offline' && status.phase !== 'error' && status.phase !== 'ready'
+      )
+      if (activeManaged) {
+        // 0.3.32: the primary clip may still be buffering over the growing
+        // stream; retry the same URL shortly instead of marking it failed or
+        // dropping to the animated fallback while the download continues.
+        clearRetryTimer()
+        retryTimerRef.current = setTimeout(() => {
+          retryTimerRef.current = null
+          if (!mountedRef.current) return
+          const video = videoRef.current
+          if (!video || currentSrcRef.current !== current) return
+          try {
+            if (typeof video.load === 'function') video.load()
+            if (typeof video.play === 'function') {
+              const played = video.play()
+              if (played && typeof played.catch === 'function') played.catch(() => {})
+            }
+          } catch (error) { /* media API unavailable */ }
+        }, 650)
+        return
+      }
       const failed = failedRef.current
       if (current) failed.add(current)
       const next = pickDashboardNextVideo(playlistRef.current || [], current, failed)
@@ -596,19 +686,28 @@ function createSciDataWallpaperLayer(React) {
         return
       }
       enterFallback()
-    }, [enterFallback])
+    }, [clearRetryTimer, enterFallback])
     const handleContextMenu = useCallback((event) => {
       if (event && typeof event.preventDefault === 'function') event.preventDefault()
     }, [])
 
-    const activeStatus = provisioning ? mediaStatus : (mediaStatus && mediaStatus.phase === 'ready' ? mediaStatus : null)
-    const phase = provisioning
-      ? String((mediaStatus && mediaStatus.phase) || 'checking')
-      : (mediaStatus && mediaStatus.phase === 'ready' ? 'ready' : (baseUrl ? 'legacy' : 'idle'))
-    const phaseFailed = provisioning && (phase === 'offline' || phase === 'error')
+    const showProvisionCard = Boolean(provisioning || (!firstFrameReady && managedPending))
+    const activeStatus = ((managedMedia || provisioning) && mediaStatus)
+      ? mediaStatus
+      : (mediaStatus && mediaStatus.phase === 'ready' ? mediaStatus : null)
+    const phase = managedMedia && mediaStatus
+      ? String(mediaStatus.phase || 'checking')
+      : (provisioning
+        ? String((mediaStatus && mediaStatus.phase) || 'checking')
+        : (mediaStatus && mediaStatus.phase === 'ready' ? 'ready' : (baseUrl ? 'legacy' : 'idle')))
+    const phaseFailed = showProvisionCard && (phase === 'offline' || phase === 'error')
     const percent = activeStatus ? Math.max(0, Math.min(100, Number(activeStatus.percent) || 0)) : 0
     let stateText = t(videoState === 'playing' ? 'dashboardVideoStatusReady' : 'dashboardVideoStatusFallback')
-    if (provisioning) {
+    if ((managedMedia || provisioning) && mediaStatus && !mediaStatus.ready) {
+      const key = MEDIA_STATUS_TEXT_KEYS[phase] || 'dashboardVideoStatusChecking'
+      stateText = t(key)
+      if (phase === 'downloading') stateText = stateText.replace('{percent}', String(Math.round(percent)))
+    } else if (provisioning) {
       const key = MEDIA_STATUS_TEXT_KEYS[phase] || 'dashboardVideoStatusChecking'
       stateText = t(key)
       if (phase === 'downloading') stateText = stateText.replace('{percent}', String(Math.round(percent)))
@@ -625,14 +724,14 @@ function createSciDataWallpaperLayer(React) {
     const phaseDetail = phase === 'downloading'
       ? ''
       : phase === 'verifying'
-        ? (activeStatus && activeStatus.current ? activeStatus.current + ' · ' : '') + '校验 SHA-256 完整性'
+        ? '校验 SHA-256 完整性'
         : phaseFailed
           ? ((mediaStatus && mediaStatus.error) || t('dashboardVideoProvisionOfflineHint'))
           : t('dashboardVideoProvisionCheckingHint')
     const progressMeta = activeStatus && activeStatus.totalCount
       ? String(activeStatus.readyCount || 0) + '/' + String(activeStatus.totalCount) + ' 个视频'
       : Math.round(percent) + '%'
-    const provisioningNode = provisioning ? h('div', {
+    const provisioningNode = showProvisionCard ? h('div', {
       className: 'dsh-sd-video-provision',
       'data-role': 'video-provision',
       'data-phase': phase,
@@ -673,17 +772,19 @@ function createSciDataWallpaperLayer(React) {
           'aria-label': t('dashboardVideoLabel') || t('dashboardEntry'),
           'data-video-state': videoState,
           'data-video-src': videoSrc ? 'ready' : 'none',
+          'data-first-frame': firstFrameReady ? 'ready' : 'pending',
+          'data-media-streaming': mediaStatus && mediaStatus.streaming ? 'true' : 'false',
           'data-video-count': String(videoSrc ? (playlistCount || 1) : 0),
           'data-video-status': stateText,
           'data-media-phase': phase,
           'data-media-progress': String(Math.round(percent)),
         },
-          videoSrc ? null : h('div', { className: 'dsh-sd-video-fallback', 'aria-hidden': 'true' },
+          (!firstFrameReady || !videoSrc) ? h('div', { className: 'dsh-sd-video-fallback', 'aria-hidden': 'true' },
             h('span', { className: 'dsh-sd-video-orb is-a' }),
             h('span', { className: 'dsh-sd-video-orb is-b' }),
             h('span', { className: 'dsh-sd-video-orb is-c' }),
             h('span', { className: 'dsh-sd-video-grid' })
-          ),
+          ) : null,
           videoSrc ? h('div', { className: 'dsh-sd-video-stage' },
             h('div', { className: 'dsh-sd-video-fit' },
               h('video', {

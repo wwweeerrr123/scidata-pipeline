@@ -877,11 +877,14 @@ describe('client.js video data panel (0.3.14)', () => {
     expect(page.querySelector('video.dsh-sd-video-ambient')).toBeNull()
     expect(stage?.querySelectorAll('video')).toHaveLength(1)
     expect(page.querySelectorAll('video')).toHaveLength(1)
-    // 0.3.14: no animated fallback backdrop behind the real video, so the
-    // feathered edges fade into the flat panel background only.
-    expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
-    expect(page.querySelector('.dsh-sd-video-orb')).toBeNull()
-    expect(page.querySelector('.dsh-sd-video-grid')).toBeNull()
+    // 0.3.32: first-frame placeholder stays behind the video until the first
+    // `playing` event so a slow/cold stream never flashes a black surface;
+    // once playing it is removed so feathered edges fade into the flat panel
+    // background only.
+    expect(page.getAttribute('data-first-frame')).toBe('pending')
+    expect(page.querySelector('.dsh-sd-video-fallback')).not.toBeNull()
+    expect(page.querySelectorAll('.dsh-sd-video-orb')).toHaveLength(3)
+    expect(page.querySelector('.dsh-sd-video-grid')).not.toBeNull()
     expect(video.loop).toBe(false)
     expect(video.muted).toBe(true)
     expect(video.autoplay).toBe(true)
@@ -895,6 +898,10 @@ describe('client.js video data panel (0.3.14)', () => {
     React.act(() => { video.dispatchEvent(new Event('playing')) })
     expect(page.getAttribute('data-video-state')).toBe('playing')
     expect(page.getAttribute('data-video-status')).toBe('视频已就绪')
+    expect(page.getAttribute('data-first-frame')).toBe('ready')
+    expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
+    expect(page.querySelector('.dsh-sd-video-orb')).toBeNull()
+    expect(page.querySelector('.dsh-sd-video-grid')).toBeNull()
     // 0.3.14: a failed clip is skipped for the next playable clip; only when
     // every bundled clip fails does the page degrade to the CSS fallback.
     for (let index = 0; index < 15; index += 1) {
@@ -921,6 +928,7 @@ describe('client.js video data panel (0.3.14)', () => {
     const firstSrc = first.src
     expect(firstSrc).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
     expect(first.loop).toBe(false)
+    React.act(() => { first.dispatchEvent(new Event('playing')) })
     const random = vi.spyOn(Math, 'random')
     random.mockReturnValueOnce(0.99).mockReturnValueOnce(0.4)
     const load = vi.fn()
@@ -1130,7 +1138,7 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush()
       const style = document.getElementById('dsh-sd-styles')!
       expect(style).toBe(stale)
-      expect(style.getAttribute('data-version')).toBe('0.3.31')
+      expect(style.getAttribute('data-version')).toBe('0.3.32')
       expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
       expect(style.textContent).toContain('.dsh-sd-dashboard-main')
       expect(style.textContent).toContain('.dsh-sd-video-page')
@@ -1242,7 +1250,7 @@ describe('client.js video data panel (0.3.14)', () => {
     expect(source).toContain('dsh-sd-video-stage')
     expect(source).toContain('dsh-sd-video-fit')
     // 0.3.14: fallback backdrop only renders when videoSrc is missing.
-    expect(source).toContain("videoSrc ? null : h('div', { className: 'dsh-sd-video-fallback'")
+    expect(source).toContain("(!firstFrameReady || !videoSrc) ? h('div', { className: 'dsh-sd-video-fallback'")
     expect(source).not.toContain('dsh-sd-video-ambient')
     expect(source).not.toContain('filter: blur(52px) saturate(')
     expect(source).not.toContain('backdrop-filter: blur')
@@ -1423,7 +1431,195 @@ describe('client.js video data panel (0.3.14)', () => {
     }
   })
 
-  it('0.3.31: wallpaper cache prompt hides byte-size numbers and uses a compact, unobtrusive card', () => {
+  it('0.3.32: plays the streaming primary clip first, replays it if ended alone, hides the card after first frame, then adopts background clips and instant random switching', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
+    let readyCount = 0
+    let ready = false
+    let phase = 'downloading'
+    let mediaCount = 1
+    let statusCalls = 0
+    const mediaItems = (count: number, streamingFirst: boolean) => Array.from({ length: count }, (_, i) => ({
+      name: `dashboard-${String(i + 1).padStart(2, '0')}.mp4`,
+      url: `/media/dashboard-${String(i + 1).padStart(2, '0')}.mp4`,
+      ...(i === 0 ? { streaming: streamingFirst } : {}),
+    }))
+    const statusOf = () => ({
+      ok: true,
+      schema: 'scidata-wallpaper-status/v1',
+      version: '1.0.0',
+      phase,
+      ready,
+      cacheHit: false,
+      count: ready ? 15 : 0,
+      totalCount: 15,
+      readyCount,
+      downloadedBytes: 0,
+      totalBytes: 7000,
+      percent: ready ? 100 : 12,
+      current: ready ? '' : 'dashboard-01.mp4',
+      error: '',
+      errorCode: null,
+      offline: false,
+      retryable: true,
+      source: 'download',
+      streaming: !ready && phase === 'downloading',
+      streamingName: !ready && phase === 'downloading' ? 'dashboard-01.mp4' : '',
+      items: [],
+    })
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/media/status')) {
+        statusCalls += 1
+        return { ok: true, status: 200, json: async () => statusOf() }
+      }
+      if (url.endsWith('/api/media')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, version: '0.3.32', count: mediaCount, media: mediaItems(mediaCount, !ready), status: statusOf() }) }
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false }) }
+    })
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch
+    ;(globalThis as { fetch?: unknown }).fetch = fetchMock
+    try {
+      const mounted = mountDock(execute)
+      await resetRoot()
+      renderVideoView(mounted)
+      await flush(60)
+      const page = find('.dsh-sd-video-page')
+      const video = find<HTMLVideoElement>('video.dsh-sd-video')
+      expect(video.src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
+      expect(page.getAttribute('data-video-src')).toBe('ready')
+      expect(page.getAttribute('data-video-count')).toBe('1')
+      expect(page.getAttribute('data-first-frame')).toBe('pending')
+      expect(page.getAttribute('data-media-phase')).toBe('downloading')
+      expect(page.getAttribute('data-media-streaming')).toBe('true')
+      const coldCard = page.querySelector('.dsh-sd-video-provision')
+      expect(coldCard).not.toBeNull()
+      expect(coldCard?.textContent).not.toMatch(/\b\d+(?:\.\d+)?\s*(?:MB|KB|GB|B)\b/i)
+      expect(page.querySelector('.dsh-sd-video-fallback')).not.toBeNull()
+
+      // First frame is in: the placeholder and the progress card disappear while
+      // the remaining clips keep caching silently in the background.
+      React.act(() => { video.dispatchEvent(new Event('playing')) })
+      expect(page.getAttribute('data-video-state')).toBe('playing')
+      expect(page.getAttribute('data-first-frame')).toBe('ready')
+      expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
+      expect(page.querySelector('.dsh-sd-video-provision')).toBeNull()
+      expect(page.getAttribute('data-video-count')).toBe('1')
+
+      // Playlist still has only the primary clip: ending it replays smoothly
+      // instead of throwing/falling back or switching to an unready URL.
+      const play = vi.fn(() => Promise.resolve())
+      Object.defineProperty(video, 'play', { configurable: true, value: play })
+      Object.defineProperty(video, 'currentTime', { configurable: true, writable: true, value: 12 })
+      Object.defineProperty(video, 'load', { configurable: true, value: vi.fn() })
+      React.act(() => { video.dispatchEvent(new Event('ended')) })
+      await flush(10)
+      expect(play).toHaveBeenCalled()
+      expect(video.currentTime).toBe(0)
+      expect(video.src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
+      expect(page.getAttribute('data-video-state')).toBe('playing')
+      expect(page.getAttribute('data-video-count')).toBe('1')
+      expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
+
+      // Background cache progress refreshes the playlist without reviving the card.
+      readyCount = 1
+      statusCalls = 0
+      await flush(700)
+      expect(statusCalls).toBeGreaterThan(0)
+      expect(page.querySelector('.dsh-sd-video-provision')).toBeNull()
+
+      readyCount = 15
+      mediaCount = 15
+      ready = true
+      phase = 'ready'
+      await flush(900)
+      expect(page.getAttribute('data-media-phase')).toBe('ready')
+      expect(page.getAttribute('data-video-count')).toBe('15')
+      expect(page.getAttribute('data-first-frame')).toBe('ready')
+      expect(page.querySelector('.dsh-sd-video-provision')).toBeNull()
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0.99)
+      React.act(() => { find<HTMLVideoElement>('video.dsh-sd-video').dispatchEvent(new Event('ended')) })
+      await flush(30)
+      const switched = find<HTMLVideoElement>('video.dsh-sd-video')
+      expect(switched.src).not.toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
+      expect(switched.src).toMatch(/\/media\/dashboard-(?:0[2-9]|1[0-5])\.mp4$/)
+      expect(page.getAttribute('data-first-frame')).toBe('ready')
+      expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
+      random.mockRestore()
+    } finally {
+      ;(globalThis as { fetch?: unknown }).fetch = originalFetch
+    }
+  })
+
+  it('0.3.32: keeps the ready clip playing and shows the compact retry card if later clips fail while offline', async () => {
+    const execute = vi.fn().mockResolvedValue({ ok: true, value: { result: { kind: 'success', text: FLOATING_RESULT } } })
+    let offline = false
+    const statusOf = () => ({
+      ok: true,
+      schema: 'scidata-wallpaper-status/v1',
+      version: '1.0.0',
+      phase: offline ? 'offline' : 'downloading',
+      ready: false,
+      cacheHit: false,
+      count: 0,
+      totalCount: 15,
+      readyCount: 1,
+      downloadedBytes: 100,
+      totalBytes: 7000,
+      percent: offline ? 0 : 12,
+      current: offline ? '' : 'dashboard-02.mp4',
+      error: offline ? '断网或无法连接资源服务器' : '',
+      errorCode: offline ? 'offline' : null,
+      offline,
+      retryable: true,
+      source: 'download',
+      streaming: !offline,
+      streamingName: offline ? '' : 'dashboard-01.mp4',
+      items: [],
+    })
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/api/media/status')) return { ok: true, status: 200, json: async () => statusOf() }
+      if (url.endsWith('/api/media')) {
+        return { ok: true, status: 200, json: async () => ({
+          ok: true,
+          version: '0.3.32',
+          count: 1,
+          media: [{ name: 'dashboard-01.mp4', url: '/media/dashboard-01.mp4', streaming: !offline }],
+          status: statusOf(),
+        }) }
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false }) }
+    })
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch
+    ;(globalThis as { fetch?: unknown }).fetch = fetchMock
+    try {
+      const mounted = mountDock(execute)
+      await resetRoot()
+      renderVideoView(mounted)
+      await flush(60)
+      const page = find('.dsh-sd-video-page')
+      const video = find<HTMLVideoElement>('video.dsh-sd-video')
+      React.act(() => { video.dispatchEvent(new Event('playing')) })
+      expect(page.querySelector('.dsh-sd-video-provision')).toBeNull()
+      offline = true
+      await flush(800)
+      expect(page.getAttribute('data-media-phase')).toBe('offline')
+      expect(page.getAttribute('data-video-src')).toBe('ready')
+      expect(page.getAttribute('data-video-count')).toBe('1')
+      expect(page.getAttribute('data-video-state')).toBe('playing')
+      const stillVideo = find<HTMLVideoElement>('video.dsh-sd-video')
+      expect(stillVideo.src).toBe('http://127.0.0.1:4321/media/dashboard-01.mp4')
+      const card = page.querySelector('.dsh-sd-video-provision')
+      expect(card).not.toBeNull()
+      expect(card?.textContent).toContain('网络不可用')
+      expect(card?.textContent).not.toMatch(/\b\d+(?:\.\d+)?\s*(?:MB|KB|GB|B)\b/i)
+      expect(card?.querySelector('button.dsh-sd-video-retry')).not.toBeNull()
+      expect(page.querySelector('.dsh-sd-video-fallback')).toBeNull()
+    } finally {
+      ;(globalThis as { fetch?: unknown }).fetch = originalFetch
+    }
+  })
+
+  it('0.3.31/0.3.32: wallpaper cache prompt hides byte-size numbers and uses a compact, unobtrusive card', () => {
     const videoLayerSource = readFileSync(resolve(process.cwd(), 'src', 'wallpaper', 'video-layer.js'), 'utf8')
     const generated = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
     expect(videoLayerSource).not.toContain('formatWallpaperBytes')
@@ -1431,7 +1627,7 @@ describe('client.js video data panel (0.3.14)', () => {
     expect(generated).not.toContain('formatWallpaperBytes')
     expect(videoLayerSource).toContain('bottom: clamp(48px, 7vh, 72px)')
     expect(videoLayerSource).toContain('width: min(330px, 100%)')
-    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.31'")
+    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.32'")
   })
 
   it('0.3.28: wallpaper/resource layer stays decoupled from cleaning, audit and derived-result logic', () => {
