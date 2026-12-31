@@ -66,6 +66,12 @@ export interface FloatingServerOptions {
   readonly runPython?: PythonRunnerImpl
   /** 0.3.25: when true (standalone CLI), `/api/shutdown` exits the process after closing the server. */
   readonly exitOnClose?: boolean
+  /** 0.3.34: start background Range chunk cache immediately after listen (DSH auto-prewarm). */
+  readonly mediaPrewarm?: boolean
+  /** 0.3.34: parent DSH host pid; the detached prewarm server exits gracefully if it disappears. */
+  readonly parentPid?: number | null
+  /** 0.3.34: lower the detached prewarm process priority so downloads stay silent background work. */
+  readonly lowPriority?: boolean
 }
 
 export interface FloatingServerHandle {
@@ -926,10 +932,12 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     version,
     auditDir: options.auditDir ?? env.SCIDATA_AUDIT_DIR ?? null,
     projectRoot: options.projectRoot ?? null,
+    parentPid: options.parentPid ?? null,
   }
   await writeFileAtomic(join(stateDir, SERVER_JSON), JSON.stringify(info, null, 2))
 
   let closed = false
+  let parentWatch: ReturnType<typeof setInterval> | null = null
   const handle: FloatingServerHandle = {
     server,
     port,
@@ -942,6 +950,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     close: async () => {
       if (closed) return
       closed = true
+      if (parentWatch) { clearInterval(parentWatch); parentWatch = null }
       clearInterval(heartbeat)
       for (const client of sseClients) {
         try { client.end() } catch { /* gone */ }
@@ -980,6 +989,39 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       }
     },
   }
+  // 0.3.34: silent DSH-startup prewarm — start background range downloads as
+  // soon as the detached loopback server is listening; never opens a window,
+  // never blocks the HTTP server, and reports progress only via /api/media*.
+  if (options.mediaPrewarm === true && mediaLayer.managed) {
+    const timer = setTimeout(() => { if (!closed) mediaLayer.start() }, 25)
+    timer.unref?.()
+  }
+  if (options.lowPriority === true) {
+    try {
+      const os = await import('node:os')
+      const priority = (os.constants as { priority?: Record<string, number> }).priority
+      if (priority && typeof os.setPriority === 'function') {
+        os.setPriority(0, priority.PRIORITY_BELOW_NORMAL ?? 10)
+      }
+    } catch { /* best effort: priority hint must never fail the server */ }
+  }
+  // If the DSH host that spawned this detached prewarm server exits (including
+  // an abrupt kill where plugin unload never ran), pause promptly: close the
+  // media layer so completed chunks/partial progress are flushed to disk, then
+  // exit. The next DSH start resumes from those Range breakpoints.
+  if (typeof options.parentPid === 'number' && options.parentPid > 0) {
+    const parentPid = options.parentPid
+    parentWatch = setInterval(() => {
+      let alive = false
+      try { process.kill(parentPid, 0); alive = true } catch { alive = false }
+      if (alive || closed) return
+      if (parentWatch) { clearInterval(parentWatch); parentWatch = null }
+      void handle.close().finally(() => {
+        if (options.exitOnClose === true) process.exit(0)
+      })
+    }, 1500)
+    parentWatch.unref?.()
+  }
   return handle
 }
 
@@ -997,10 +1039,24 @@ interface CliArgs {
   mediaManifest: string | null
   mediaFile: string | null
   pythonPath: string | null
+  mediaPrewarm?: boolean
+  parentPid?: number | null
+  lowPriority?: boolean
 }
 
 export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
-  const out: CliArgs = { stateDir: null, auditDir: null, projectRoot: null, port: 0, seedFile: null, assetsDir: null, mediaDir: null, mediaManifest: null, mediaFile: null, pythonPath: null }
+  const out: CliArgs = {
+    stateDir: null,
+    auditDir: null,
+    projectRoot: null,
+    port: 0,
+    seedFile: null,
+    assetsDir: null,
+    mediaDir: null,
+    mediaManifest: null,
+    mediaFile: null,
+    pythonPath: null,
+  }
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]
     const next = (): string | null => (i + 1 < argv.length ? argv[i + 1] ?? null : null)
@@ -1017,6 +1073,13 @@ export function parseFloatingServerArgs(argv: readonly string[]): CliArgs {
     else if (flag === '--media-manifest') { out.mediaManifest = next(); i += 1 }
     else if (flag === '--media') { out.mediaFile = next(); i += 1 }
     else if (flag === '--python') { out.pythonPath = next(); i += 1 }
+    else if (flag === '--media-prewarm') out.mediaPrewarm = true
+    else if (flag === '--low-priority') out.lowPriority = true
+    else if (flag === '--parent-pid') {
+      const parsed = Number(next())
+      out.parentPid = Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null
+      i += 1
+    }
   }
   return out
 }
@@ -1043,6 +1106,9 @@ export async function runFloatingServerMain(argv: readonly string[]): Promise<Fl
     port: parsed.port,
     pythonPath: parsed.pythonPath,
     exitOnClose: true,
+    mediaPrewarm: parsed.mediaPrewarm === true,
+    parentPid: parsed.parentPid ?? null,
+    lowPriority: parsed.lowPriority === true,
   })
   process.stdout.write(`floating-server listening on ${handle.url}\n`)
   let shuttingDown = false

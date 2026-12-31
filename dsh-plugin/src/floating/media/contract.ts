@@ -58,6 +58,11 @@ export interface MediaStatus {
   readonly streamingName: string | null
   readonly updatedAt: string
   readonly items: readonly MediaItemStatus[]
+  /** 0.3.34: transfer diagnostics for the background Range chunk downloader (never shown as sizes in the UI). */
+  readonly rangeSupported?: boolean | null
+  readonly downloadMode?: 'parallel-range' | 'single-stream' | 'cache' | 'none'
+  readonly concurrency?: number
+  readonly chunkSizeBytes?: number
 }
 
 export const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/

@@ -643,3 +643,320 @@ describe('floating server managed media cache (0.3.28)', () => {
     }
   })
 })
+
+describe('0.3.34 — multi-connection Range cache and silent prewarm', () => {
+  function patternedBody(size: number): Buffer {
+    const body = Buffer.alloc(size)
+    for (let index = 0; index < size; index += 1) body[index] = (index * 13 + 7) % 251
+    return body
+  }
+
+  async function startRangeOrigin(
+    files: Record<string, Buffer>,
+    options: { delayMs?: number; ignoreRange?: boolean; breakContentRange?: boolean; chunk200AfterFirst?: boolean } = {},
+  ): Promise<{
+    url: string
+    requests: Array<{ url: string; range: string | null }>
+    maxConcurrent: () => number
+    close: () => Promise<void>
+  }> {
+    const requests: Array<{ url: string; range: string | null }> = []
+    let active = 0
+    let maxActive = 0
+    let requestCount = 0
+    const server = createServer((req, res) => {
+      const key = String(req.url ?? '').replace(/^\//, '')
+      const body = files[key]
+      const range = typeof req.headers.range === 'string' ? req.headers.range : null
+      requests.push({ url: key, range })
+      requestCount += 1
+      if (!body) {
+        res.writeHead(404)
+        res.end('missing')
+        return
+      }
+      if (!range || options.ignoreRange) {
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(body.length) })
+        res.end(body)
+        return
+      }
+      const match = /^bytes=(\d+)-(\d+)$/.exec(range)
+      if (!match) {
+        res.writeHead(416, { 'content-range': `bytes */${body.length}` })
+        res.end()
+        return
+      }
+      if (options.chunk200AfterFirst && requestCount > 1) {
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(body.length) })
+        res.end(body)
+        return
+      }
+      const start = Number(match[1])
+      const end = Math.min(body.length - 1, Number(match[2]))
+      if (start > end || start >= body.length) {
+        res.writeHead(416, { 'content-range': `bytes */${body.length}` })
+        res.end()
+        return
+      }
+      const part = body.subarray(start, end + 1)
+      if (options.breakContentRange) {
+        res.writeHead(206, {
+          'content-type': 'video/mp4',
+          'content-length': String(body.length),
+          'content-range': `bytes 0-${body.length - 1}/${body.length}`,
+        })
+        res.end(body)
+        return
+      }
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      res.writeHead(206, {
+        'content-type': 'video/mp4',
+        'content-length': String(part.length),
+        'content-range': `bytes ${start}-${end}/${body.length}`,
+      })
+      try { res.flushHeaders?.() } catch { /* best effort */ }
+      const finish = (): void => {
+        active -= 1
+        try { res.end(part) } catch { res.destroy() }
+      }
+      if (options.delayMs && options.delayMs > 0) setTimeout(finish, options.delayMs)
+      else finish()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('no origin port')
+    return {
+      url: `http://127.0.0.1:${address.port}`,
+      requests,
+      maxConcurrent: () => maxActive,
+      close: async () => { await new Promise<void>((resolve) => server.close(() => resolve())) },
+    }
+  }
+
+  it('downloads fixed-size Range chunks concurrently (bounded), verifies SHA-256 and records parallel diagnostics', async () => {
+    const cacheDir = await tempDir()
+    const body = patternedBody(4 * 65536 + 1234)
+    const origin = await startRangeOrigin({ 'dashboard-01.mp4': body }, { delayMs: 60 })
+    try {
+      const localManifest = manifest([asset('dashboard-01.mp4', body, `${origin.url}/dashboard-01.mp4`)])
+      const localLayer = createMediaLayer({
+        cacheDir,
+        manifest: localManifest,
+        chunkSizeBytes: 65536,
+        downloadConcurrency: 3,
+        retryDelayMs: 1,
+      })
+      try {
+        const final = await localLayer.ensure()
+        expect(final.phase).toBe('ready')
+        expect(final.readyCount).toBe(1)
+        expect(final.rangeSupported).toBe(true)
+        expect(final.downloadMode).toBe('parallel-range')
+        expect(final.concurrency).toBe(3)
+        expect(final.chunkSizeBytes).toBe(65536)
+        expect(origin.maxConcurrent()).toBeGreaterThanOrEqual(2)
+        expect(origin.maxConcurrent()).toBeLessThanOrEqual(3)
+        const starts = origin.requests
+          .map((item) => /^bytes=(\d+)-(\d+)$/.exec(item.range ?? '')?.[1])
+          .filter((value): value is string => value !== undefined)
+          .map(Number)
+          .sort((a, b) => a - b)
+        expect(starts).toEqual([0, 65536, 131072, 196608, 262144])
+        expect(origin.requests.every((item) => item.range !== null)).toBe(true)
+        expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(body)
+        expect(existsSync(join(cacheDir, '.dashboard-01.mp4.partial'))).toBe(false)
+        expect(existsSync(join(cacheDir, '.dashboard-01.mp4.partial.json'))).toBe(false)
+      } finally {
+        await localLayer.close()
+      }
+    } finally {
+      await origin.close()
+    }
+  })
+
+  it('resumes from verified chunk sidecar, re-fetches a bad chunk, and skips already-complete chunks', async () => {
+    const cacheDir = await tempDir()
+    const chunkSize = 65536
+    const body = patternedBody(4 * chunkSize + 1000)
+    const m = manifest([asset('dashboard-01.mp4', body, 'https://resume.test/dashboard-01.mp4')])
+    const origin = await startRangeOrigin({ 'dashboard-01.mp4': body })
+    try {
+      const localManifest = manifest([asset('dashboard-01.mp4', body, `${origin.url}/dashboard-01.mp4`)])
+      // Seed a partial file with two full chunks. Chunk 0's sidecar hash is
+      // correct; chunk 1's recorded hash is deliberately wrong (bad chunk).
+      const partialPath = join(cacheDir, '.dashboard-01.mp4.partial')
+      await writeFile(partialPath, body.subarray(0, 2 * chunkSize))
+      const statePath = join(cacheDir, '.dashboard-01.mp4.partial.json')
+      await writeFile(statePath, JSON.stringify({
+        schema: 'scidata-wallpaper-partial/v1',
+        name: 'dashboard-01.mp4',
+        bytes: body.length,
+        sha256: sha256(body),
+        chunkSize,
+        updatedAt: new Date().toISOString(),
+        completed: [
+          { index: 0, bytes: chunkSize, sha256: sha256(body.subarray(0, chunkSize)) },
+          { index: 1, bytes: chunkSize, sha256: '0'.repeat(64) },
+        ],
+      }))
+      const layer = createMediaLayer({ cacheDir, manifest: localManifest, chunkSizeBytes: chunkSize, downloadConcurrency: 3, retryDelayMs: 1 })
+      try {
+        const initial = await layer.status()
+        // Bad chunk 1 is rejected at load time; verified chunk 0 is reused.
+        expect(initial.items[0]?.partialBytes).toBeGreaterThanOrEqual(chunkSize)
+        const final = await layer.ensure()
+        expect(final.phase).toBe('ready')
+        expect(final.rangeSupported).toBe(true)
+        const starts = origin.requests
+          .map((item) => /^bytes=(\d+)-(\d+)$/.exec(item.range ?? '')?.[1])
+          .filter((value): value is string => value !== undefined)
+          .map(Number)
+          .sort((a, b) => a - b)
+        // Chunk 0 was verified locally and never requested again; the bad
+        // chunk 1 plus chunks 2-4 are fetched by Range.
+        expect(starts).toEqual([chunkSize, 2 * chunkSize, 3 * chunkSize, 4 * chunkSize])
+        expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(body)
+      } finally {
+        await layer.close()
+      }
+    } finally {
+      await origin.close()
+    }
+  })
+
+  it('degrades to single-stream sequential download when the server ignores Range or returns invalid Content-Range', async () => {
+    const body = patternedBody(3 * 65536 + 321)
+    const m = manifest([asset('dashboard-01.mp4', body, 'https://norange.test/dashboard-01.mp4')])
+    // (a) server always ignores Range with 200.
+    const cacheA = await tempDir()
+    const callsA: Array<{ range: string | null }> = []
+    const ignoreOrigin = await startRangeOrigin({ 'dashboard-01.mp4': body }, { ignoreRange: true })
+    try {
+      const layer = createMediaLayer({
+        cacheDir: cacheA,
+        manifest: manifest([asset('dashboard-01.mp4', body, `${ignoreOrigin.url}/dashboard-01.mp4`)]),
+        chunkSizeBytes: 65536,
+        fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+          callsA.push({ range: new Headers(init?.headers).get('range') })
+          return await fetch(url, init)
+        }) as typeof fetch,
+        retryDelayMs: 1,
+      })
+      try {
+        const final = await layer.ensure()
+        expect(final.phase).toBe('ready')
+        expect(final.rangeSupported).toBe(false)
+        expect(final.downloadMode).toBe('single-stream')
+        expect(callsA[0]?.range).toBe(`bytes=0-${65536 - 1}`)
+        expect(await readFile(join(cacheA, 'dashboard-01.mp4'))).toEqual(body)
+      } finally {
+        await layer.close()
+      }
+    } finally {
+      await ignoreOrigin.close()
+    }
+    // (b) server answers 206 with a malformed/oversized Content-Range; layer
+    // cancels that body and falls back to a no-Range sequential GET.
+    const cacheB = await tempDir()
+    const brokenOrigin = await startRangeOrigin({ 'dashboard-01.mp4': body }, { breakContentRange: true })
+    try {
+      const layer = createMediaLayer({
+        cacheDir: cacheB,
+        manifest: manifest([asset('dashboard-01.mp4', body, `${brokenOrigin.url}/dashboard-01.mp4`)]),
+        chunkSizeBytes: 65536,
+        retryDelayMs: 1,
+      })
+      try {
+        const final = await layer.ensure()
+        expect(final.phase).toBe('ready')
+        expect(final.rangeSupported).toBe(false)
+        expect(final.downloadMode).toBe('single-stream')
+        expect(brokenOrigin.requests.length).toBeGreaterThanOrEqual(2)
+        expect(brokenOrigin.requests[0]?.range).toBe(`bytes=0-${65536 - 1}`)
+        expect(brokenOrigin.requests[1]?.range).toBeNull()
+        expect(await readFile(join(cacheB, 'dashboard-01.mp4'))).toEqual(body)
+      } finally {
+        await layer.close()
+      }
+    } finally {
+      await brokenOrigin.close()
+    }
+  })
+
+  it('falls back to single-stream if a chunk request unexpectedly receives 200 after the probe', async () => {
+    const cacheDir = await tempDir()
+    const body = patternedBody(3 * 65536 + 55)
+    const origin = await startRangeOrigin({ 'dashboard-01.mp4': body }, { chunk200AfterFirst: true })
+    try {
+      const layer = createMediaLayer({
+        cacheDir,
+        manifest: manifest([asset('dashboard-01.mp4', body, `${origin.url}/dashboard-01.mp4`)]),
+        chunkSizeBytes: 65536,
+        downloadConcurrency: 2,
+        retryDelayMs: 1,
+      })
+      try {
+        const final = await layer.ensure()
+        expect(final.phase).toBe('ready')
+        expect(final.downloadMode).toBe('single-stream')
+        expect(await readFile(join(cacheDir, 'dashboard-01.mp4'))).toEqual(body)
+      } finally {
+        await layer.close()
+      }
+    } finally {
+      await origin.close()
+    }
+  })
+
+  it('mediaPrewarm starts downloading immediately at server startup without opening the panel', async () => {
+    const stateDir = await tempDir()
+    const cacheDir = join(stateDir, 'media')
+    const body = patternedBody(2 * 65536 + 17)
+    const origin = await startRangeOrigin({ 'dashboard-01.mp4': body })
+    const manifestPath = join(stateDir, 'prewarm-manifest.json')
+    await writeFile(manifestPath, JSON.stringify(manifest([asset('dashboard-01.mp4', body, `${origin.url}/dashboard-01.mp4`)])))
+    const server = await createFloatingServer({
+      stateDir,
+      embedded: undefined,
+      assets: { js: '', css: '' },
+      version: '0.3.34',
+      mediaDir: cacheDir,
+      mediaManifest: manifestPath,
+      mediaPrewarm: true,
+      lowPriority: true,
+    })
+    try {
+      const ready = await waitFor(async () => {
+        if (!existsSync(join(cacheDir, 'dashboard-01.mp4'))) return false
+        const health = await (await fetch(`${server.url}api/health`)).json() as Record<string, any>
+        return health.mediaPhase === 'ready' && health.mediaReady === true
+      }, 6000)
+      expect(ready).toBe(true)
+      const health = await (await fetch(`${server.url}api/health`)).json() as Record<string, any>
+      expect(health.mediaStatus.rangeSupported).toBe(true)
+      expect(health.mediaStatus.downloadMode).toBe('parallel-range')
+    } finally {
+      await server.close()
+      await origin.close()
+    }
+  })
+
+  it('parent watchdog closes a runtime when its parent pid disappears', async () => {
+    const stateDir = await tempDir()
+    const server = await createFloatingServer({
+      stateDir,
+      embedded: undefined,
+      assets: { js: '', css: '' },
+      version: '0.3.34',
+      parentPid: 2147483640,
+    })
+    try {
+      const closed = await waitFor(() => !existsSync(join(stateDir, 'server.json')), 5000)
+      expect(closed).toBe(true)
+      await server.close()
+    } finally {
+      await server.close()
+    }
+  })
+})

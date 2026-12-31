@@ -235,6 +235,11 @@ describe('floating server (detached loopback)', () => {
     expect(parseFloatingServerArgs(['--port', 'oops']).mediaFile).toBeNull()
     expect(parseFloatingServerArgs(['--port', 'oops']).mediaDir).toBeNull()
     expect(parseFloatingServerArgs(['--port', 'oops']).mediaManifest).toBeNull()
+    const prewarmArgs = parseFloatingServerArgs(['--state-dir', 'C:\\x', '--media-prewarm', '--low-priority', '--parent-pid', '4321'])
+    expect(prewarmArgs.mediaPrewarm).toBe(true)
+    expect(prewarmArgs.lowPriority).toBe(true)
+    expect(prewarmArgs.parentPid).toBe(4321)
+    expect(parseFloatingServerArgs(['--state-dir', 'C:\\x']).mediaPrewarm).toBeUndefined()
     const dir3 = await mkdtemp(join(tmpdir(), 'scidata-floating-close-'))
     const s = await createFloatingServer({ stateDir: dir3, embedded: realData, assets: { js: '', css: '' }, version: '0.3.4' })
     expect(existsSync(join(dir3, 'server.json'))).toBe(true)
@@ -415,6 +420,10 @@ describe('floating host helpers', () => {
     expect(source).toContain("'--media-dir'")
     expect(source).toContain('stageFloatingRuntime')
     expect(source).toContain('shutdownActiveFloatingRuntime')
+    expect(source).toContain('startBackgroundMediaPrewarm')
+    expect(source).toContain("'--media-prewarm'")
+    expect(source).toContain("'--low-priority'")
+    expect(source).toContain("'--parent-pid'")
     expect(source).toContain('cwd: runtimePaths.runtimeDir')
     expect(source).not.toContain('dashboard-loop.mp4')
   })
@@ -636,7 +645,7 @@ describe('floating host helpers', () => {
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.33')
+      expect(snapshot.pluginVersion).toBe('0.3.34')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)

@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useMemo, useRef, useState } = React;
     // ===== BEGIN GENERATED: isolated wallpaper / video layer (edit src/wallpaper/*.js) =====
 // ---------------------------------------------------------------------------
-// SciData wallpaper resource layer — client protocol helpers (0.3.33)
+// SciData wallpaper resource layer — client protocol helpers (0.3.34)
 //
 // Pure resource/playlist logic: URL resolution, /api/media + /api/media/status
 // parsing, download progress normalization and random clip selection. It knows
@@ -189,7 +189,7 @@ function createSciDataWallpaperMediaClient(baseUrl) {
 }
 
 // ---------------------------------------------------------------------------
-// SciData wallpaper / video background layer (0.3.33)
+// SciData wallpaper / video background layer (0.3.34)
 //
 // Independent presentation + playback controller for the DSH 「数据面板」
 // video-only tab. All media protocol/caching lives in media-client.js and the
@@ -249,7 +249,7 @@ function createSciDataWallpaperLayer(React) {
   // its own CSS, so removing or upgrading cleaning/audit UI code can never
   // leave the video background unstyled (and this module works standalone).
   const WALLPAPER_STYLES_ID = 'dsh-sd-wallpaper-styles'
-  const WALLPAPER_STYLES_VERSION = '0.3.33'
+  const WALLPAPER_STYLES_VERSION = '0.3.34'
   function ensureWallpaperStyles() {
     if (typeof document === 'undefined' || !document.head) return undefined
     try {
@@ -1454,7 +1454,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // unstyled (raw text / broken layout / missing video). Always refresh the
     // stylesheet when its content or version changed.
     const STYLES_ID = 'dsh-sd-styles';
-    const STYLES_VERSION = '0.3.33';
+    const STYLES_VERSION = '0.3.34';
     function ensureStyles() {
       if (typeof document === 'undefined' || !document.head) return undefined;
       const existing = document.getElementById(STYLES_ID);
