@@ -1130,7 +1130,7 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush()
       const style = document.getElementById('dsh-sd-styles')!
       expect(style).toBe(stale)
-      expect(style.getAttribute('data-version')).toBe('0.3.30')
+      expect(style.getAttribute('data-version')).toBe('0.3.31')
       expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
       expect(style.textContent).toContain('.dsh-sd-dashboard-main')
       expect(style.textContent).toContain('.dsh-sd-video-page')
@@ -1330,6 +1330,8 @@ describe('client.js video data panel (0.3.14)', () => {
       const provision = page.querySelector('.dsh-sd-video-provision')
       expect(provision).not.toBeNull()
       expect(provision?.textContent).toContain('正在缓存壁纸视频 43%')
+      expect(provision?.textContent).not.toMatch(/\b\d+(?:\.\d+)?\s*(?:MB|KB|GB|B)\b/i)
+      expect(provision?.textContent).toContain('1/7 个视频')
       expect(provision?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('43')
       expect(provision?.querySelector('button')).toBeNull()
       expect(page.querySelectorAll('button, a, input, [role="button"]')).toHaveLength(0)
@@ -1419,6 +1421,17 @@ describe('client.js video data panel (0.3.14)', () => {
     } finally {
       ;(globalThis as { fetch?: unknown }).fetch = originalFetch
     }
+  })
+
+  it('0.3.31: wallpaper cache prompt hides byte-size numbers and uses a compact, unobtrusive card', () => {
+    const videoLayerSource = readFileSync(resolve(process.cwd(), 'src', 'wallpaper', 'video-layer.js'), 'utf8')
+    const generated = readFileSync(resolve(process.cwd(), 'client.js'), 'utf8')
+    expect(videoLayerSource).not.toContain('formatWallpaperBytes')
+    expect(videoLayerSource).not.toMatch(/\b\d+(?:\.\d+)?\s*(?:MB|KB|GB)\b/i)
+    expect(generated).not.toContain('formatWallpaperBytes')
+    expect(videoLayerSource).toContain('bottom: clamp(48px, 7vh, 72px)')
+    expect(videoLayerSource).toContain('width: min(330px, 100%)')
+    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.31'")
   })
 
   it('0.3.28: wallpaper/resource layer stays decoupled from cleaning, audit and derived-result logic', () => {
