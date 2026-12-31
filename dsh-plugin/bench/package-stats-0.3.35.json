@@ -1,0 +1,63 @@
+{
+  "schema": "scidata-package-stats/v1",
+  "pluginVersion": "0.3.35",
+  "generatedAt": "2026-12-31T09:56:00.000Z",
+  "source": "published npm tarball built by publish-version.ps1 from main commit 4ab1563b9d7f8a22c3993b8137f919109c03db5d (merge of PR #91); independently verified via npm pack dsh-scidata-plugin@0.3.35",
+  "tarballBytes": 8389947,
+  "unpackedBytes": 10289462,
+  "files": 40,
+  "sha256": "37D7CBBCA4EB7D5CDFBC683AE2D1D4B294D2B70072E5CFDCFEE239354519C932",
+  "shasum": "8feac5b9761b4460dc5534f4bf08d5544bc79309",
+  "integrity": "sha512-t3ukAbq9qfzMsGxBBFLWfh0N5rT5hUTbMPeXyY8YAadfHi1lpzjuZe19mz2XJ/TDQFdnLKfGbdSmYi+brIPz8w==",
+  "externalMedia": {
+    "releaseTag": "media-v1.1.0",
+    "previousReleaseTag": "media-v1.1.0",
+    "repository": "wwweeerrr123/scidata-pipeline",
+    "clips": 15,
+    "newClips": 0,
+    "totalBytes": 729311640,
+    "newClipBytes": 0,
+    "manifestBytes": 5349,
+    "manifestVersion": "1.1.0"
+  },
+  "previous": {
+    "version": "0.3.34",
+    "tarballBytes": 8381718,
+    "unpackedBytes": 10258445,
+    "files": 40,
+    "serverBytes": 284188,
+    "appJsBytes": 174192,
+    "appCssBytes": 89301,
+    "indexBytes": 247000,
+    "clientBytes": 117280
+  },
+  "delta": {
+    "tarballBytes": 8229,
+    "unpackedBytes": 31017,
+    "tarballPercent": 0.1,
+    "unpackedPercent": 0.3,
+    "files": 0,
+    "serverDeltaBytes": 6301,
+    "appJsDeltaBytes": 0,
+    "appCssDeltaBytes": 0,
+    "indexDeltaBytes": 11424,
+    "clientDeltaBytes": 548
+  },
+  "libFiles": {
+    "floating-server.js": 290489,
+    "floating-app.js": 174192,
+    "floating-app.css": 89301,
+    "index.js": 258424,
+    "client.js": 117828
+  },
+  "note": "Registry-verified published 0.3.35 tarball. Change: fixes repeated wallpaper clip failures (e.g. dashboard-11.mp4 abort) by normalizing AbortError/timeouts away from offline network errors, isolating per-asset failures so one clip cannot stop other downloads, and silently self-healing via exponential backoff retries with resume, adaptive concurrency/chunk reduction (floor 16 KiB, progress rechunking), and configurable multi-source/mirror/fallback URLs (SCIDATA_MEDIA_MIRRORS / SCIDATA_MEDIA_MIRROR_BASES). Status keeps downloading/offline=false/error=null while any playable clip exists; client never shows the central partial-cache/offline card while a playable video is loaded and keeps polling until automatic recovery. External media unchanged (15 clips, 729,311,640 B, manifest v1.1.0, 5,349 B), 0 MP4 files shipped; video playback, no-byte-size cache prompt, wallpaper-layer decoupling, read-only audit, confirm-before-clean, raw input protection, 36-row raw.csv, derived delete, scroll retention, chart cards without zoom/scrollbar, and Python core 1.0.4 unchanged. Bench manifests are not part of npm files.",
+  "registryVerification": {
+    "version": "0.3.35",
+    "time": "2026-12-31T09:49:29.000Z",
+    "latest": "0.3.35",
+    "fileCount": 40,
+    "unpackedSize": 10289462,
+    "tarball": "https://registry.npmjs.org/dsh-scidata-plugin/-/dsh-scidata-plugin-0.3.35.tgz",
+    "independentNpmPackSha256": "37D7CBBCA4EB7D5CDFBC683AE2D1D4B294D2B70072E5CFDCFEE239354519C932"
+  }
+}
