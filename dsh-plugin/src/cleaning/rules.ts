@@ -256,3 +256,90 @@ export function cleaningRuleSummary(rules: CleaningRules): string {
   const fill = rules.fillStrategy === 'constant' ? `constant=${rules.fillValue}` : rules.fillStrategy
   return `${rules.valueColumns.join(', ')} · 填充 ${fill} · 异常 ${method}`
 }
+
+/**
+ * 0.3.38: single source of truth for numeric rule parameter bounds. Both the
+ * range slider and the number input render min/max/step from this table and
+ * write through the same draft path, so the displayed value, rule summary and
+ * confirmed run can never diverge (e.g. slider 0.1 vs summary k=1.5).
+ */
+export interface CleaningRuleParamSpec {
+  readonly min: number
+  readonly max: number
+  readonly step: number
+  readonly digits: number
+}
+
+export const CLEANING_RULE_PARAM_SPECS = {
+  iqrK: { min: 0.1, max: 10, step: 0.05, digits: 2 },
+  madK: { min: 0.1, max: 10, step: 0.05, digits: 2 },
+  zscoreK: { min: 0.1, max: 10, step: 0.05, digits: 2 },
+  percentileLow: { min: 0, max: 100, step: 0.5, digits: 1 },
+  percentileHigh: { min: 0, max: 100, step: 0.5, digits: 1 },
+} as const satisfies Record<string, CleaningRuleParamSpec>
+
+export type CleaningNumericParam = keyof typeof CLEANING_RULE_PARAM_SPECS
+
+export function roundCleaningParam(key: CleaningNumericParam, value: number): number {
+  const spec = CLEANING_RULE_PARAM_SPECS[key]
+  const factor = 10 ** spec.digits
+  return Math.round(value * factor) / factor
+}
+
+const FILL_DIFF_LABELS: Record<FillStrategy, string> = {
+  median: '中位数 median',
+  mean: '均值 mean',
+  ffill: '前向 ffill',
+  bfill: '后向 bfill',
+  constant: '常数 constant',
+}
+
+const OUTLIER_DIFF_LABELS: Record<OutlierMethod, string> = {
+  iqr: 'IQR',
+  mad: 'MAD',
+  zscore: 'Z-score',
+  percentile: '分位数缩尾',
+}
+
+function ruleNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100)
+}
+
+/**
+ * 0.3.38: plain-language description of what each target-column checkbox does
+ * in Python Core 1.0.4: value columns are numericized + filled + outlier
+ * clipped; the cost column is only numericized + filled/aggregated, never
+ * clipped.
+ */
+export function cleaningRuleColumnAction(column: string, rules: CleaningRules): string {
+  if (rules.valueColumns.includes(column)) {
+    const method = rules.outlierMethod === 'iqr'
+      ? 'IQR截断'
+      : rules.outlierMethod === 'mad'
+        ? 'MAD截断'
+        : rules.outlierMethod === 'zscore'
+          ? 'Z-score截断'
+          : '分位数缩尾'
+    return `数值化+填充+${method}`
+  }
+  if (rules.costColumn === column) return '仅数值化/填充统计、不截断'
+  return '未纳入清洗'
+}
+
+/** 0.3.38: concrete diffs between the last confirmed (or default) rules and the draft. */
+export function diffCleaningRules(base: CleaningRules, draft: CleaningRules): string[] {
+  const out: string[] = []
+  const valuesEqual = sameList(base.valueColumns, draft.valueColumns)
+  if (!valuesEqual) out.push(`目标列：${base.valueColumns.join(', ') || '—'} → ${draft.valueColumns.join(', ') || '—'}`)
+  if (base.costColumn !== draft.costColumn) out.push(`成本列：${base.costColumn || '—'} → ${draft.costColumn || '—'}`)
+  if (!sameList(base.idColumns, draft.idColumns)) out.push(`ID 列：${base.idColumns.join(', ') || '—'} → ${draft.idColumns.join(', ') || '—'}`)
+  if (base.fillStrategy !== draft.fillStrategy) out.push(`填充策略：${FILL_DIFF_LABELS[base.fillStrategy]} → ${FILL_DIFF_LABELS[draft.fillStrategy]}`)
+  if (base.fillValue !== draft.fillValue) out.push(`常数填充值：${ruleNumber(base.fillValue)} → ${ruleNumber(draft.fillValue)}`)
+  if (base.outlierMethod !== draft.outlierMethod) out.push(`异常方法：${OUTLIER_DIFF_LABELS[base.outlierMethod]} → ${OUTLIER_DIFF_LABELS[draft.outlierMethod]}`)
+  if (base.iqrK !== draft.iqrK) out.push(`IQR 系数 k：${ruleNumber(base.iqrK)} → ${ruleNumber(draft.iqrK)}`)
+  if (base.madK !== draft.madK) out.push(`MAD 系数 k：${ruleNumber(base.madK)} → ${ruleNumber(draft.madK)}`)
+  if (base.zscoreK !== draft.zscoreK) out.push(`Z-score 系数 k：${ruleNumber(base.zscoreK)} → ${ruleNumber(draft.zscoreK)}`)
+  if (base.percentileLow !== draft.percentileLow) out.push(`分位下界 low：${ruleNumber(base.percentileLow)}% → ${ruleNumber(draft.percentileLow)}%`)
+  if (base.percentileHigh !== draft.percentileHigh) out.push(`分位上界 high：${ruleNumber(base.percentileHigh)}% → ${ruleNumber(draft.percentileHigh)}%`)
+  return out
+}

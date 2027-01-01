@@ -24,11 +24,15 @@ import {
   type JsonRecord,
 } from './types.ts'
 import {
+  CLEANING_RULE_PARAM_SPECS,
   FILL_STRATEGIES,
   OUTLIER_METHODS,
+  cleaningRuleColumnAction,
   cleaningRuleSummary,
+  diffCleaningRules,
   parseCleaningRules,
   sameCleaningRules,
+  type CleaningNumericParam,
   type CleaningRules,
 } from '../cleaning/rules.ts'
 import type { CleaningRunRecord, CleaningStatePayload, ConversationDataFile, ConversationScopeInfo } from './cleaning.ts'
@@ -229,8 +233,9 @@ let cleaningSourcePath = ''
 let cleaningSourceBusy = false
 // 0.3.23: derived-result deletion controls (raw inputs are never selectable/deletable).
 let derivedChecked = new Set<string>()
-let derivedDeleteDialog: { open: boolean; paths: string[]; names: string[]; busy: boolean; error: string | null } = {
+let derivedDeleteDialog: { open: boolean; mode: 'selected' | 'all'; paths: string[]; names: string[]; busy: boolean; error: string | null } = {
   open: false,
+  mode: 'selected',
   paths: [],
   names: [],
   busy: false,
@@ -251,6 +256,10 @@ let sourceSearch = ''
 let sourceFilter: 'all' | 'raw' | 'derived' = 'all'
 let sourceSort: 'time' | 'name' | 'rows' = 'time'
 const collapsedSourceGroups = new Set<string>()
+// 0.3.38: current-conversation derived results are collapsed by default; the
+// section header shows the count and expands on demand (search/filter still
+// force-expand matching derived rows).
+let derivedSectionExpanded = false
 let presetDialog: { mode: 'rename' | 'export' | 'import' | null; title: string; value: string; error: string | null; busy: boolean } = {
   mode: null, title: '', value: '', error: null, busy: false,
 }
@@ -320,11 +329,11 @@ function snapshot(): FloatingSnapshot | null {
   return state.snapshot
 }
 
-function flash(text: string): void {
+function flash(text: string, tone: 'ok' | 'fail' | 'info' | 'warn' = 'info'): void {
   state.flash = text
   state.flashUntil = Date.now() + 1800
   renderStatusbar()
-  toast(text, 'info')
+  toast(text, tone)
   window.setTimeout(() => {
     if (Date.now() >= state.flashUntil) { state.flash = null; renderStatusbar() }
   }, 1900)
@@ -374,7 +383,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.37')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.38')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -473,47 +482,57 @@ function gatesBody(snap: FloatingSnapshot): string {
       <i class="dot dot-${tone}"></i><span>${esc(key)}</span><b>${esc(text)}</b></button>`
   }
   const pass = Math.max(0, Math.min(1, num(drift.checked) > 0 ? num(drift.passed) / num(drift.checked) : 0))
-  const baselineNA = drift.baselineApplicable === false
+  const stateBaseline = rec(cleaningState?.baseline)
+  const stateBaselineStatus = String(stateBaseline.status ?? '')
+  const stateBaselineApplicable = stateBaseline.applicable
+  const stateOverallGate = String(rec(rec(rec(cleaningState?.lastRun).results).gates).overall ?? '')
+  const baselineNA = stateBaselineApplicable === false || drift.baselineApplicable === false || stateOverallGate === 'CROSS_DATASET'
   const pending = rec(rec(snap.live).cleaning).pending === true
-  const baselineReady = !baselineNA && pending
-  const baselineStatus = String(drift.baselineStatus ?? '')
-  const baselineLabel = baselineStatus === 'missing' ? '无基线' : baselineStatus === 'stale' ? '基线过期' : '跨数据集'
+  const baselineAwaiting = !baselineNA && pending
+  const baselineStatus = stateBaselineApplicable === false && stateBaselineStatus
+    ? stateBaselineStatus
+    : String(drift.baselineStatus ?? stateBaselineStatus ?? '')
+  const baselineLabel = baselineStatus === 'missing' ? '无基线' : baselineStatus === 'stale' ? '基线过期' : baselineStatus === 'cross-dataset' ? '跨数据集' : '基线已就绪'
   const baselineSaved = cleaningState?.baseline?.applicable === true
   const baselineSavedSinceRun = baselineNA && baselineSaved
-  const contract = rec(rec(snap.live).contract)
   const baselineSource = String(drift.baselineSource ?? cleaningState?.baseline?.source ?? '—')
   const baselineRows = drift.baselineRows === null || drift.baselineRows === undefined
     ? (cleaningState?.baseline?.rows ?? null)
     : drift.baselineRows
+  const lastRunNeedsRecheck = cleaningState?.lastRunNeedsRecheck === true
+  const overallText = String(gates.overall ?? '—')
+  // 0.3.38: direct CROSS_DATASET / rebuild-baseline copy with an inline one-step
+  // button (save this raw file's own baseline + read-only re-validate → PASS/FAIL).
   const contractLine = baselineNA
     ? baselineSavedSinceRun
-      ? `当前数据基线已保存（${esc(baselineSource)}，${baselineRows === null ? '—' : fmtInt(baselineRows)} 行）；最近一次清洗结果尚未按新基线复验，请再次点击「确认并清洗」获得 PASS/FAIL（不会自动清洗）`
-      : `${baselineLabel} / 需重建 baseline：${esc(String(drift.message ?? '当前数据源与已有基线不是同一数据集，已跳过旧基线漂移比对（不误报 FAIL）'))}`
-    : baselineReady
-      ? `当前数据基线已保存（${esc(baselineSource)}，${baselineRows === null ? '—' : fmtInt(baselineRows)} 行）· 确认清洗后按基线校验并给出 PASS/FAIL（不自动修改数据）`
-      : `契约基线：${esc(shortHash(contract.sha256, 18))} · 只读校验，不自动修改数据`
+      ? `当前原始文件独立基线已保存（${esc(baselineSource)}，${baselineRows === null ? '—' : fmtInt(baselineRows)} 行）；尚无当前文件的已确认清洗结果，点击「确认并清洗」后直接按此基线给出 PASS/FAIL（不会自动清洗、不修改原始文件）。`
+      : baselineStatus === 'stale'
+        ? `基线过期（STALE_BASELINE）· 需重建 baseline：当前原始文件 SHA-256 已变化。点击下方「设为当前数据基线并复验」为当前文件独立保存基线并只读复验，直接给出 PASS/FAIL；不自动清洗、不修改原始文件。`
+        : baselineStatus === 'missing'
+          ? `无基线（NO_BASELINE）· 需重建 baseline：当前原始文件尚未保存独立基线。点击下方「设为当前数据基线并复验」只读保存并复验，直接给出 PASS/FAIL；不自动清洗、不修改原始文件。`
+          : `跨数据集（CROSS_DATASET）· 需重建 baseline：当前数据与已有基线不是同一数据集，已跳过旧基线比对。点击下方「设为当前数据基线并复验」为当前原始文件独立保存基线并只读复验，直接给出 PASS/FAIL；不自动清洗、不修改原始文件。`
+    : baselineAwaiting
+      ? lastRunNeedsRecheck
+        ? `当前原始文件独立基线已保存（${esc(baselineSource)}，${baselineRows === null ? '—' : fmtInt(baselineRows)} 行）· 最近一次确认结果尚未按新基线判定，点击下方按钮只读复验给出 PASS/FAIL（不会重新清洗、不修改原始文件）。`
+        : `当前原始文件独立基线已保存（${esc(baselineSource)}，${baselineRows === null ? '—' : fmtInt(baselineRows)} 行）· 确认清洗后按基线校验并给出 PASS/FAIL（不自动修改数据）。`
+      : `当前原始文件独立基线已保存（${esc(baselineSource)}，${baselineRows === null ? '—' : fmtInt(baselineRows)} 行）· 最近一次只读复验 ${esc(overallText)} · 只读校验，不自动修改数据`
   const baselineBusy = cleaningBaselineBusy || cleaningBusy || cleaningState?.running === true
   const baselineCanRebuild = Boolean(cleaningState?.baselineCanRebuild) && !baselineBusy
-  const lastRunNeedsRecheck = cleaningState?.lastRunNeedsRecheck === true
-  const recheckAction = lastRunNeedsRecheck && !baselineBusy
-    ? `<button type="button" class="btn-baseline btn-recheck" data-act="baseline-recheck" title="按已保存的当前数据基线重新确认清洗并给出 PASS/FAIL（不会修改原始文件）">重新校验门禁</button>`
-    : ''
   const baselineAction = `<div class="baseline-actions">
-      <button type="button" class="btn-baseline" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="为当前绑定数据生成只读 baseline contract（写入插件派生目录，不修改原始文件，不自动清洗）">${cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'}</button>
-      ${recheckAction}
-      <span class="baseline-state">${baselineReady || (baselineSaved && !baselineNA) ? (lastRunNeedsRecheck ? '基线已保存 · 待重新校验' : '基线已就绪') : baselineSavedSinceRun ? '基线已保存 · 待重新确认' : (cleaningState?.baselineManaged ? '已保存当前数据基线' : '当前为 ' + baselineLabel)}</span>
+      <button type="button" class="btn-baseline" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="按当前原始文件独立保存只读基线并立即只读复验 PASS/FAIL（不重新清洗、不修改原始文件）">${cleaningBaselineBusy ? '正在保存基线并复验…' : '设为当前数据基线并复验'}</button>
+      <span class="baseline-state">${baselineNA ? (baselineSavedSinceRun ? '基线已保存 · 待确认清洗' : `${baselineLabel} · 需重建 baseline`) : lastRunNeedsRecheck ? '基线已就绪 · 待只读复验' : baselineAwaiting ? '基线已就绪' : `基线已就绪 · ${overallText}`}</span>
     </div>`
   return `<div class="gates-layout">
     <div class="gates">${gateItem('schema', String(gates.schema ?? '—'))}${gateItem('quality', String(gates.quality ?? '—'))}${gateItem('drift', String(gates.drift ?? '—'))}${gateItem('overall', String(gates.overall ?? '—'))}</div>
     <div class="drift-line"><div class="drift-ring">${ringSvg(pass, 56, 6, baselineNA ? 'info' : (num(drift.failed) > 0 ? 'fail' : 'ok'))}</div>
       <div class="drift-facts">
-        <div class="fact"><b>${baselineNA ? (baselineSavedSinceRun ? '待复验' : '—') : baselineReady ? '—' : `${fmtInt(drift.passed)}/${fmtInt(drift.checked)}`}</b><span>${baselineNA ? baselineLabel : baselineReady ? '待判定' : '列通过'}</span></div>
-        <div class="fact"><b>${drift.maxPsi === null || drift.maxPsi === undefined || baselineReady ? '—' : num(drift.maxPsi).toFixed(3)}</b><span>max PSI</span></div>
-        <div class="fact"><b>${baselineNA ? (baselineSavedSinceRun ? '已保存' : '需重建') : baselineReady ? '基线就绪' : `${fmtInt(drift.warned)} / ${fmtInt(drift.failed)}`}</b><span>${baselineNA ? 'baseline' : baselineReady ? '待清洗' : '告警/失败'}</span></div>
+        <div class="fact"><b>${baselineNA ? (baselineSavedSinceRun ? '待复验' : '—') : baselineAwaiting ? '—' : `${fmtInt(drift.passed)}/${fmtInt(drift.checked)}`}</b><span>${baselineNA ? (baselineSavedSinceRun ? '待确认清洗' : '需重建 baseline') : baselineAwaiting ? '待判定' : '列通过'}</span></div>
+        <div class="fact"><b>${drift.maxPsi === null || drift.maxPsi === undefined || baselineAwaiting ? '—' : num(drift.maxPsi).toFixed(3)}</b><span>max PSI</span></div>
+        <div class="fact"><b>${baselineNA ? (baselineSavedSinceRun ? '已保存' : '需重建') : baselineAwaiting ? '基线就绪' : `${fmtInt(drift.warned)} / ${fmtInt(drift.failed)}`}</b><span>${baselineNA ? 'baseline' : baselineAwaiting ? '待清洗/复验' : '告警/失败'}</span></div>
       </div>
     </div>
     <div class="baseline-panel" data-role="gate-baseline-panel">
-      <div class="baseline-head"><b>漂移基线</b><span class="baseline-pill">${baselineNA ? (baselineSavedSinceRun ? '已保存 · 待复验' : baselineLabel) : baselineReady ? '基线已就绪' : '只读校验'}</span></div>
+      <div class="baseline-head"><b>漂移基线（按原始文件独立）</b><span class="baseline-pill">${baselineNA ? (baselineSavedSinceRun ? '已保存' : `${baselineLabel} · 需重建`) : baselineAwaiting ? '待确认清洗' : '基线已就绪'}</span></div>
       <div class="hint-line">${contractLine}</div>
       ${baselineAction}
     </div>
@@ -673,15 +692,36 @@ function benchBody(snap: FloatingSnapshot): string {
 
 // --- 0.3.4 visual cards: pie / treemap / line / bubble / comparison -------
 
-/** 0.3.27: chart actions keep PNG/CSV export only (zoom controls and scrollbars removed). */
+/**
+ * 0.3.27: chart actions keep PNG/CSV export only (zoom controls and scrollbars
+ * removed). 0.3.38: exports live in a compact per-card menu/dropdown instead of
+ * permanently occupying button slots on the card.
+ */
 function chartTools(id: string, label: string, opts: { csv?: boolean } = {}): string {
   const csv = opts.csv !== false
   return `<div class="chart-tools" data-role="chart-tools">
-    <div class="chart-export-group">
-      <button type="button" class="chart-tool chart-tool-text" data-act="chart-act" data-chart-act="export-png" data-chart-id="${esc(id)}" title="导出${esc(label)}为 PNG 图片">PNG</button>
-      ${csv ? `<button type="button" class="chart-tool chart-tool-text" data-act="chart-act" data-chart-act="export-csv" data-chart-id="${esc(id)}" title="导出${esc(label)}数据为 CSV">CSV</button>` : ''}
+    <button type="button" class="chart-tool chart-menu-trigger" data-act="chart-menu-toggle" data-chart-id="${esc(id)}" aria-haspopup="menu" aria-expanded="false" title="图表导出菜单（PNG / CSV）">导出 ▾</button>
+    <div class="chart-menu" data-chart-menu="${esc(id)}" role="menu" aria-label="${esc(label)}导出菜单" hidden>
+      <button type="button" class="chart-tool chart-tool-text" role="menuitem" data-act="chart-act" data-chart-act="export-png" data-chart-id="${esc(id)}" title="导出${esc(label)}为 PNG 图片">PNG</button>
+      ${csv ? `<button type="button" class="chart-tool chart-tool-text" role="menuitem" data-act="chart-act" data-chart-act="export-csv" data-chart-id="${esc(id)}" title="导出${esc(label)}数据为 CSV">CSV</button>` : ''}
     </div>
   </div>`
+}
+
+function closeChartMenus(): void {
+  root?.querySelectorAll<HTMLElement>('[data-chart-menu]').forEach((menu) => { menu.hidden = true })
+  root?.querySelectorAll<HTMLElement>('[data-act="chart-menu-toggle"]').forEach((button) => { button.setAttribute('aria-expanded', 'false') })
+}
+
+function toggleChartMenu(chartId: string): void {
+  if (!root || !chartId) return
+  const menu = root.querySelector<HTMLElement>(`[data-chart-menu="${chartId}"]`)
+  const trigger = root.querySelector<HTMLElement>(`[data-act="chart-menu-toggle"][data-chart-id="${chartId}"]`)
+  if (!menu || !trigger) return
+  const opening = menu.hidden
+  closeChartMenus()
+  menu.hidden = !opening
+  trigger.setAttribute('aria-expanded', String(opening))
 }
 
 function chartShell(
@@ -771,6 +811,314 @@ function exportChartPng(chartId: string): void {
     img.src = url
   } catch {
     toast('PNG 导出失败', 'fail')
+  }
+}
+
+/**
+ * 0.3.38: one-click read-only audit summary + Markdown/JSON report. Built from
+ * the current snapshot and cleaning state only; never triggers cleaning or
+ * modifies any data.
+ */
+function collectReadonlyAuditData(
+  snap: FloatingSnapshot | null,
+  st: CleaningStatePayload | null,
+  generatedAt: string,
+): AnyRec {
+  const live = rec(snap?.live)
+  const cleaning = rec(live.cleaning)
+  const gates = rec(live.gates)
+  const drift = rec(live.drift)
+  const input = rec(live.input)
+  const sourceInfo = rec(st?.source)
+  const baseline = rec(st?.baseline)
+  const rules = st?.draft ?? null
+  const confirmedRules = st?.lastRun?.rules ?? null
+  const baseRules = confirmedRules ?? st?.defaults ?? null
+  const dirty = Boolean(rules && baseRules && !sameCleaningRules(rules, baseRules))
+  const diffs = rules && baseRules ? diffCleaningRules(baseRules, rules) : []
+  const sourceSha = String(sourceInfo.sha256 ?? st?.input?.sha256 ?? input.sha256 ?? '')
+  const fingerprint = String(live.fingerprint ?? st?.lastRun?.results?.fingerprint ?? '')
+  const pending = cleaning.pending === true
+  const pythonCore = String(snap?.pythonVersion ?? live.version ?? '1.0.4')
+  const pluginVersion = String(snap?.pluginVersion ?? snap?.floating?.version ?? '')
+  const sourceKind = String(sourceInfo.kind ?? 'empty')
+  const sourceMode = String(sourceInfo.mode ?? st?.sourceMode ?? '')
+  return {
+    schema: 'scidata-readonly-audit-report/v1',
+    generatedAt,
+    readonly: true,
+    note: '只读审计，不修改原始数据；仅在用户确认后才清洗；未自动清洗、未自动改数。',
+    versions: {
+      plugin: pluginVersion,
+      pythonCore,
+      pythonRuntime: String(rec(live.runtime).python ?? ''),
+      pandas: String(rec(live.runtime).pandas ?? ''),
+    },
+    source: {
+      name: String(st?.input?.name ?? input.name ?? sourceInfo.label ?? '—'),
+      path: String(st?.input?.path ?? sourceInfo.path ?? input.path ?? ''),
+      kind: sourceKind,
+      mode: sourceMode,
+      label: String(sourceInfo.label ?? ''),
+      role: String(sourceInfo.role ?? (sourceInfo.derived === true ? 'derived-output' : 'raw-input')),
+      derived: sourceInfo.derived === true,
+      exists: Boolean(st?.input?.exists ?? input.path),
+      format: String(st?.format ?? ''),
+      rowCount: Number.isFinite(Number(st?.rowCount)) ? Number(st?.rowCount) : num(live.rows),
+      sha256: sourceSha || null,
+      inputSha256: String(st?.input?.sha256 ?? input.sha256 ?? '') || null,
+    },
+    rules: {
+      summary: rules ? cleaningRuleSummary(rules) : '',
+      current: rules,
+      confirmedSummary: confirmedRules ? cleaningRuleSummary(confirmedRules) : null,
+      confirmed: confirmedRules,
+      dirty,
+      diffs,
+      presetId: st?.draftPresetId ?? null,
+    },
+    cleaning: {
+      pending,
+      stateLabel: pending ? '原始只读画像（待确认清洗）' : '已确认清洗只读结果',
+      rowsIn: num(cleaning.rowsIn),
+      rowsOut: num(cleaning.rowsOut),
+      rowsDropped: num(cleaning.rowsDropped),
+      missingCells: num(cleaning.missingCells),
+      missingRate: num(cleaning.missingRate),
+      retainedRatio: num(cleaning.retainedRatio),
+      filled: num(cleaning.filled),
+      clipped: num(cleaning.clipped),
+      outlierCandidates: num(cleaning.outlierCandidates),
+      fillStrategy: cleaning.fillStrategy ?? null,
+      outlierMethod: cleaning.outlierMethod ?? null,
+    },
+    lastRun: st?.lastRun ? {
+      id: st.lastRun.id,
+      createdAt: st.lastRun.createdAt,
+      presetId: st.lastRun.presetId,
+      presetName: st.lastRun.presetName,
+      rules: st.lastRun.rules,
+      results: st.lastRun.results,
+    } : null,
+    gates: {
+      schema: String(gates.schema ?? '—'),
+      quality: String(gates.quality ?? '—'),
+      drift: String(gates.drift ?? '—'),
+      overall: String(gates.overall ?? '—'),
+    },
+    baseline: {
+      status: String(baseline.status ?? drift.baselineStatus ?? '—'),
+      applicable: baseline.applicable === true,
+      managed: baseline.managed === true,
+      source: String(baseline.source ?? drift.baselineSource ?? ''),
+      rows: baseline.rows ?? drift.baselineRows ?? null,
+      createdAt: baseline.createdAt ?? null,
+      inputSha256: baseline.inputSha256 ?? null,
+      contractSha256: baseline.contractSha256 ?? null,
+      message: String(baseline.message ?? drift.message ?? ''),
+      lastRunNeedsRecheck: st?.lastRunNeedsRecheck === true,
+    },
+    fingerprint: {
+      run: fingerprint || null,
+      sourceSha256: sourceSha || null,
+    },
+    provenance: String(snap?.provenance ?? ''),
+  }
+}
+
+export function buildReadonlyAuditSummary(
+  snap: FloatingSnapshot | null,
+  st: CleaningStatePayload | null,
+  generatedAt = new Date().toISOString(),
+): string {
+  const data = collectReadonlyAuditData(snap, st, generatedAt)
+  const src = rec(data.source)
+  const rules = rec(data.rules)
+  const cl = rec(data.cleaning)
+  const gates = rec(data.gates)
+  const base = rec(data.baseline)
+  const fp = rec(data.fingerprint)
+  const versions = rec(data.versions)
+  const srcKindLabel = src.kind === 'auto' ? '当前对话最新原始输入' : src.derived === true ? '当前对话派生结果' : src.kind === 'file' ? '当前对话历史原始输入' : '当前对话暂无数据'
+  const pending = cl.pending === true
+  const ruleStatus = rules.dirty === true ? '有未确认修改（不会自动清洗）' : rules.confirmed ? '已确认' : '默认规则（尚未确认清洗）'
+  const diffs = arr<string>(rules.diffs)
+  const lines = [
+    `SciData 只读审计摘要（插件 v${String(versions.plugin || '—')}）`,
+    `数据源：${String(src.name || '—')}（${srcKindLabel} · ${String(src.role || '—')} · ${String(src.format || '—')} · ${fmtInt(src.rowCount)} 行）`,
+    `规则：${String(rules.summary || '—')}（${ruleStatus}）`,
+  ]
+  if (diffs.length > 0) lines.push(`未确认差异：${diffs.join('；')}`)
+  lines.push(
+    `清洗结果：${pending ? '待确认清洗' : '已确认清洗'} · 保留 ${fmtInt(cl.rowsOut)}/${fmtInt(cl.rowsIn)} 行 · 缺失 ${fmtInt(cl.missingCells)} 格（填充 ${fmtInt(cl.filled)}）· 异常${pending ? '候选' : '截断'} ${fmtInt(pending ? cl.outlierCandidates : cl.clipped)} 处`,
+    `门禁/基线：门禁 ${String(gates.overall || '—')}（schema=${String(gates.schema || '—')} · quality=${String(gates.quality || '—')} · drift=${String(gates.drift || '—')}）· 基线 ${String(base.status || '—')}${base.applicable === true ? ' · 已就绪' : ' · 需重建/未就绪'} · 当前原始文件独立基线 ${base.managed === true ? '已保存' : '未保存'}`,
+    `SHA-256 指纹：数据文件 ${String(fp.sourceSha256 || '—')} · 运行指纹 ${String(fp.run || '—')}`,
+    `版本：Python 核心 ${String(versions.pythonCore || '—')} · 插件 v${String(versions.plugin || '—')}`,
+    '只读声明：只读审计，不修改原始数据；仅在点击确认后才清洗；未自动改数。',
+  )
+  return lines.join('\n')
+}
+
+function mdCell(value: unknown): string {
+  return String(value ?? '—').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+}
+
+export function buildReadonlyAuditReportMarkdown(
+  snap: FloatingSnapshot | null,
+  st: CleaningStatePayload | null,
+  generatedAt = new Date().toISOString(),
+): string {
+  const data = collectReadonlyAuditData(snap, st, generatedAt)
+  const src = rec(data.source)
+  const rules = rec(data.rules)
+  const cl = rec(data.cleaning)
+  const gates = rec(data.gates)
+  const base = rec(data.baseline)
+  const fp = rec(data.fingerprint)
+  const versions = rec(data.versions)
+  const pending = cl.pending === true
+  const diffs = arr<string>(rules.diffs)
+  const lines = [
+    '# SciData 只读审计报告',
+    '',
+    `> 只读审计，不修改原始数据；仅在用户确认后才清洗；未自动改数。`,
+    '',
+    `- 生成时间：${generatedAt}`,
+    `- 插件版本：v${String(versions.plugin || '—')}`,
+    `- Python 核心：${String(versions.pythonCore || '—')}`,
+    '',
+    '## 数据源',
+    '',
+    '- 名称：' + mdCell(src.name),
+    '- 路径：' + mdCell(src.path),
+    '- 来源：' + mdCell(`${src.kind || '—'} / ${src.mode || '—'} · ${src.role || '—'}${src.derived === true ? '（派生结果）' : '（原始输入）'}`),
+    `- 行数：${fmtInt(src.rowCount)} · 格式：${mdCell(src.format || '—')}`,
+    `- 数据文件 SHA-256：${mdCell(fp.sourceSha256 || '—')}`,
+    '',
+    '## 清洗规则',
+    '',
+    '- 当前规则：' + mdCell(rules.summary || '—'),
+    '- 规则状态：' + (rules.dirty === true ? '有未确认修改（不会自动清洗）' : rules.confirmed ? '已确认' : '默认规则（尚未确认清洗）'),
+    '- 已确认规则：' + mdCell(rules.confirmedSummary || '—'),
+  ]
+  if (diffs.length > 0) {
+    lines.push('- 未确认差异：')
+    for (const item of diffs) lines.push(`  - ${mdCell(item)}`)
+  }
+  lines.push(
+    '',
+    '## 只读审计指标',
+    '',
+    `- 状态：${pending ? '待确认清洗（原始只读画像）' : '已确认清洗只读结果'}`,
+    `- 保留行：${fmtInt(cl.rowsOut)} / ${fmtInt(cl.rowsIn)}（丢弃 ${fmtInt(cl.rowsDropped)}，保留率 ${fmtPct(cl.retainedRatio, 1)}）`,
+    `- 缺失：${fmtInt(cl.missingCells)} 格（${fmtPct(cl.missingRate, 3)}），已填充 ${fmtInt(cl.filled)} 格`,
+    `- 异常：${pending ? '候选' : '截断'} ${fmtInt(pending ? cl.outlierCandidates : cl.clipped)} 处`,
+    `- 填充策略：${mdCell(cl.fillStrategy ?? '—')} · 异常方法：${mdCell(cl.outlierMethod ?? '—')}`,
+    '',
+    '## 质量门禁与基线',
+    '',
+    `- 门禁：overall=${mdCell(gates.overall)} · schema=${mdCell(gates.schema)} · quality=${mdCell(gates.quality)} · drift=${mdCell(gates.drift)}`,
+    `- 基线：status=${mdCell(base.status)} · applicable=${base.applicable === true} · managed=${base.managed === true}`,
+    `- 当前原始文件独立基线：${base.managed === true ? '已保存' : '未保存'}${base.rows === null || base.rows === undefined ? '' : ` · ${fmtInt(base.rows)} 行`}`,
+    `- 基线来源：${mdCell(base.source || '—')}`,
+    `- 基线契约 SHA-256：${mdCell(base.contractSha256 || '—')}`,
+    `- 基线提示：${mdCell(base.message || '—')}`,
+    '',
+    '## 证据指纹与版本',
+    '',
+    `- 运行指纹：${mdCell(fp.run || '—')}`,
+    `- 数据文件 SHA-256：${mdCell(fp.sourceSha256 || '—')}`,
+    `- Python 核心：${String(versions.pythonCore || '—')}（运行时 ${mdCell(versions.pythonRuntime || '—')} · pandas ${mdCell(versions.pandas || '—')}）`,
+    `- 插件版本：v${String(versions.plugin || '—')}`,
+    '',
+    '## 只读声明',
+    '',
+    data.note,
+    '',
+  )
+  return lines.join('\n')
+}
+
+export function buildReadonlyAuditReportJson(
+  snap: FloatingSnapshot | null,
+  st: CleaningStatePayload | null,
+  generatedAt = new Date().toISOString(),
+): string {
+  return `${JSON.stringify(collectReadonlyAuditData(snap, st, generatedAt), null, 2)}\n`
+}
+
+function copyTextWithFallback(text: string): Promise<boolean> {
+  const attempt = async (): Promise<boolean> => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text)
+        return true
+      }
+    } catch { /* fall through to legacy copy */ }
+    try {
+      const area = document.createElement('textarea')
+      area.value = text
+      area.setAttribute('readonly', '')
+      area.style.position = 'fixed'
+      area.style.left = '-9999px'
+      area.style.opacity = '0'
+      document.body.appendChild(area)
+      area.select()
+      const ok = typeof document.execCommand === 'function' ? Boolean(document.execCommand('copy')) : false
+      area.remove()
+      return ok
+    } catch {
+      return false
+    }
+  }
+  return attempt()
+}
+
+async function copyReadonlyAuditSummaryAction(): Promise<void> {
+  const snap = snapshot()
+  if (!snap && !cleaningState) {
+    toast('暂无可复制的只读审计摘要', 'warn')
+    return
+  }
+  const text = buildReadonlyAuditSummary(snap, cleaningState)
+  const ok = await copyTextWithFallback(text)
+  if (ok) toast('已复制只读审计摘要', 'ok')
+  else toast('复制失败，请检查剪贴板权限', 'fail')
+}
+
+function downloadReportFile(filename: string, text: string, mime: string): void {
+  const blob = new Blob([text], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+}
+
+function exportReadonlyAuditReportAction(format: 'markdown' | 'json'): void {
+  const snap = snapshot()
+  if (!snap && !cleaningState) {
+    toast('暂无可导出的只读审计报告', 'warn')
+    return
+  }
+  try {
+    const generatedAt = new Date().toISOString()
+    const date = generatedAt.slice(0, 10)
+    if (format === 'json') {
+      const text = buildReadonlyAuditReportJson(snap, cleaningState, generatedAt)
+      downloadReportFile(`scidata-readonly-audit-${date}.json`, text, 'application/json;charset=utf-8')
+      toast('已导出只读审计报告（JSON）', 'ok')
+    } else {
+      const text = buildReadonlyAuditReportMarkdown(snap, cleaningState, generatedAt)
+      downloadReportFile(`scidata-readonly-audit-${date}.md`, text, 'text/markdown;charset=utf-8')
+      toast('已导出只读审计报告（Markdown）', 'ok')
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    toast(`导出只读审计报告失败：${message.slice(0, 120)}`, 'fail')
   }
 }
 
@@ -1257,7 +1605,7 @@ function cleanerIsDirty(st: CleaningStatePayload): boolean {
 
 function cleanerStatus(st: CleaningStatePayload): { text: string; tone: 'ok' | 'warn' | 'fail' | 'info' } {
   if (st.cancelling || st.phase === 'cancelling') return { text: '正在取消清洗 · 未生成派生结果', tone: 'warn' }
-  if (st.phase === 'baseline' || cleaningBaselineBusy) return { text: '正在生成基线 · 只读不修改原始文件', tone: 'info' }
+  if (st.phase === 'baseline' || cleaningBaselineBusy) return { text: '正在保存基线并只读复验 · 不修改原始文件', tone: 'info' }
   if (st.phase === 'validating') return { text: '正在校验门禁 · 请稍候', tone: 'warn' }
   if (st.running || cleaningBusy) return { text: '正在清洗 · 请稍候', tone: 'warn' }
   if (cleaningValidation?.tone === 'fail') return { text: '参数无效 · 请先修正规则', tone: 'fail' }
@@ -1287,15 +1635,21 @@ function renderCleanerRun(run: CleaningRunRecord | null): string {
   }
   const r = run.results
   const overall = String(r.gates?.overall ?? '—')
-  const tone = overall.toUpperCase() === 'PASS' ? 'ok' : overall === '—' ? 'info' : 'warn'
-  return `<div class="cl-run-grid">
-      <div><span>保留行</span><b>${fmtInt(r.rowsOut)} / ${fmtInt(r.rowsIn)}</b></div>
-      <div><span>填充缺失</span><b>${fmtInt(r.filled)}</b></div>
-      <div><span>异常截断</span><b>${fmtInt(r.clipped)}</b></div>
-      <div><span>质量门禁</span><b class="tone-${tone}">${esc(overall)}</b></div>
-    </div>
-    <div class="cl-run-rule">${esc(cleaningRuleSummary(run.rules))}</div>
-    <div class="cl-trace-line"><span class="${run.input.unchanged ? 'cl-ok' : 'cl-bad'}">${run.input.unchanged ? '原始文件未改动 · SHA 前后一致' : '警告：原始文件哈希变化'}</span></div>
+  const tone = overall.toUpperCase() === 'PASS' ? 'ok' : overall.toUpperCase() === 'FAIL' ? 'fail' : overall === '—' ? 'info' : 'warn'
+  // 0.3.38: one compact, clickable summary — no duplicated 4-card KPI block.
+  return `<button type="button" class="cl-run-summary" data-act="cleaning-run-detail" data-role="cleaner-run-summary" title="点击定位到右侧质量门禁与逐项详情">
+      <span class="cl-run-summary-main">
+        <b>保留 ${fmtInt(r.rowsOut)} / ${fmtInt(r.rowsIn)} 行</b>
+        <span>缺失 ${fmtInt(r.missingCells)}</span>
+        <span>${overall === 'PASS' || overall === 'FAIL' ? '截断' : '异常'} ${fmtInt(r.clipped)}</span>
+        <span class="cl-run-gate tone-${tone}">门禁 ${esc(overall)}</span>
+      </span>
+      <span class="cl-run-summary-rule">${esc(cleaningRuleSummary(run.rules))}</span>
+      <span class="cl-run-summary-foot">
+        <span class="${run.input.unchanged ? 'cl-ok' : 'cl-bad'}">${run.input.unchanged ? '原始文件未改动 · SHA 前后一致' : '警告：原始文件哈希变化'}</span>
+        <em>查看右侧详情 ›</em>
+      </span>
+    </button>
     <div class="cl-trace-path" title="${esc(run.artifacts.dir)}">run ${esc(run.id)} · ${esc(clockTime(run.createdAt))}<br>${esc(run.artifacts.dir)}</div>`
 }
 
@@ -1390,70 +1744,81 @@ function conversationBatchKey(file: ConversationDataFile): string {
   return file.runId ? `run:${file.runId}` : `batch:${file.batch}:${day}`
 }
 
-/** 0.3.26: filter/search/sort/collapse grouping for the current-conversation list (raw inputs never disappear silently). */
+/** 0.3.26/0.3.38: filter/search/sort/grouping for the current-conversation list; derived results default collapsed. */
 function renderConversationRows(conversation: ConversationScopeInfo): string {
-  const allRaw = (conversation.files ?? []).filter((file) => !(file.derived || file.role === 'derived-output'))
-  const allDerived = (conversation.files ?? []).filter((file) => file.derived || file.role === 'derived-output')
+  const allFiles = conversation.files ?? []
+  const isDerived = (file: ConversationDataFile): boolean => file.derived === true || file.role === 'derived-output'
+  const allRaw = allFiles.filter((file) => !isDerived(file))
+  const allDerived = allFiles.filter(isDerived)
   const query = sourceSearch.trim().toLowerCase()
   const matches = (file: ConversationDataFile): boolean => {
-    if (sourceFilter === 'raw' && (file.derived || file.role === 'derived-output')) return false
-    if (sourceFilter === 'derived' && !(file.derived || file.role === 'derived-output')) return false
+    if (sourceFilter === 'raw' && isDerived(file)) return false
+    if (sourceFilter === 'derived' && !isDerived(file)) return false
     if (!query) return true
     const hay = [file.name, file.relativePath, file.batch, file.formatLabel, file.sourceLabel, file.runId ?? '', file.latest ? '最新' : '历史', file.roleLabel].join(' ').toLowerCase()
     return hay.includes(query)
   }
-  const files = [...(conversation.files ?? [])].filter(matches).sort((a, b) => {
+  const sorted = (list: ConversationDataFile[]): ConversationDataFile[] => [...list].sort((a, b) => {
     if (sourceSort === 'name') return a.name.localeCompare(b.name, 'zh-Hans-CN') || a.path.localeCompare(b.path)
     if (sourceSort === 'rows') return (Number(b.rowCount) || 0) - (Number(a.rowCount) || 0) || conversationFileMs(b) - conversationFileMs(a)
     return (conversationFileMs(b) - conversationFileMs(a)) || a.path.localeCompare(b.path)
   })
-  if (files.length === 0) {
+  const rawFiles = sorted(allFiles.filter((file) => !isDerived(file) && matches(file)))
+  const derivedFiles = sorted(allFiles.filter((file) => isDerived(file) && matches(file)))
+  if (rawFiles.length === 0 && derivedFiles.length === 0) {
     return `<div class="cl-empty-inline cl-data-empty" data-role="cleaner-filter-empty">没有符合当前筛选/搜索的对话数据。<button type="button" class="cl-link-btn" data-act="source-filter-reset">清除筛选</button></div>`
   }
   const forceExpanded = query !== '' || sourceFilter !== 'all'
-  const batchInfo = new Map<string, { label: string; count: number }>()
-  for (const batch of conversation.batches ?? []) {
-    batchInfo.set(batch.id, { label: batch.label, count: batch.count })
-  }
-  // Keep per-batch counts accurate even against older server payloads without `batches`.
-  for (const file of allDerived) {
-    const key = conversationBatchKey(file)
-    const prev = batchInfo.get(key)
-    if (prev) prev.count = allDerived.filter((item) => conversationBatchKey(item) === key).length
-    else batchInfo.set(key, { label: `批次 ${file.runId ? file.runId.slice(-6) : file.batch} · ${cleanerFileTime(file.modifiedAt).slice(0, 10)}`, count: allDerived.filter((item) => conversationBatchKey(item) === key).length })
-  }
   const parts: string[] = []
-  let lastBatchKey: string | null = null
-  let rawHeaderShown = false
   const rawCollapsed = collapsedSourceGroups.has('group:raw')
-  for (const file of files) {
-    const derived = file.derived || file.role === 'derived-output'
-    if (!derived) {
-      if (!rawHeaderShown) {
-        rawHeaderShown = true
-        if (allDerived.length > 0) {
-          parts.push(`<button type="button" class="cl-group-head is-raw${rawCollapsed ? ' is-collapsed' : ''}" data-act="source-group-toggle" data-group-id="group:raw" aria-expanded="${!rawCollapsed}">
-            <span class="cl-group-chev">${rawCollapsed ? ICONS.chevronLeft : ICONS.chevron}</span><b>原始输入</b><em>${fmtInt(allRaw.length)} 个 · 只读受保护</em>
-          </button>`)
-        }
-      }
-      // 0.3.26 fix: collapsed groups must hide EVERY row in the group, not only the first one.
-      if (rawCollapsed && !forceExpanded) continue
-      parts.push(renderConversationItem(file))
-      continue
-    }
-    const key = conversationBatchKey(file)
-    const groupId = `batch:${key}`
-    const collapsed = collapsedSourceGroups.has(groupId)
-    if (key !== lastBatchKey) {
-      lastBatchKey = key
-      const info = batchInfo.get(key) ?? { label: `批次 ${file.runId ? file.runId.slice(-6) : file.batch}`, count: 1 }
-      parts.push(`<button type="button" class="cl-group-head is-derived${collapsed ? ' is-collapsed' : ''}" data-act="source-group-toggle" data-group-id="${esc(groupId)}" aria-expanded="${!collapsed}" title="点击折叠/展开该派生批次；可单删/批量删，原始输入不受影响">
-        <span class="cl-group-chev">${collapsed ? ICONS.chevronLeft : ICONS.chevron}</span><b>派生批次</b><em>${esc(info.label)} · ${fmtInt(info.count)} 个</em>
+  if (rawFiles.length > 0) {
+    if (allDerived.length > 0) {
+      parts.push(`<button type="button" class="cl-group-head is-raw${rawCollapsed ? ' is-collapsed' : ''}" data-act="source-group-toggle" data-group-id="group:raw" aria-expanded="${!rawCollapsed}">
+        <span class="cl-group-chev">${rawCollapsed ? ICONS.chevronLeft : ICONS.chevron}</span><b>原始输入</b><em>${fmtInt(allRaw.length)} 个 · 只读受保护</em>
       </button>`)
     }
-    if (collapsed && !forceExpanded) continue
-    parts.push(renderConversationItem(file))
+    if (!(rawCollapsed && !forceExpanded)) {
+      for (const file of rawFiles) parts.push(renderConversationItem(file))
+    }
+  }
+  if (derivedFiles.length > 0) {
+    const derivedCollapsed = !forceExpanded && !derivedSectionExpanded
+    const headerNote = forceExpanded
+      ? `当前匹配 ${fmtInt(derivedFiles.length)} 个 · 已按筛选展示`
+      : derivedCollapsed ? '默认折叠 · 点击展开' : '点击收起'
+    parts.push(`<button type="button" class="cl-group-head is-derived cl-derived-section-head${derivedCollapsed ? ' is-collapsed' : ''}" data-act="derived-section-toggle" data-role="derived-section-toggle" aria-expanded="${!derivedCollapsed}" title="当前对话派生结果默认折叠；点击展开/收起，原始输入只读受保护">
+      <span class="cl-group-chev">${derivedCollapsed ? ICONS.chevronLeft : ICONS.chevron}</span><b>派生结果</b><em>${fmtInt(allDerived.length)} 个 · ${headerNote}</em>
+    </button>`)
+    if (!derivedCollapsed) {
+      const batchInfo = new Map<string, { label: string; count: number }>()
+      for (const batch of conversation.batches ?? []) {
+        batchInfo.set(batch.id, { label: batch.label, count: batch.count })
+      }
+      // Keep per-batch counts accurate even against older server payloads without `batches`.
+      for (const file of allDerived) {
+        const key = conversationBatchKey(file)
+        const prev = batchInfo.get(key)
+        if (prev) prev.count = allDerived.filter((item) => conversationBatchKey(item) === key).length
+        else batchInfo.set(key, { label: `批次 ${file.runId ? file.runId.slice(-6) : file.batch} · ${cleanerFileTime(file.modifiedAt).slice(0, 10)}`, count: allDerived.filter((item) => conversationBatchKey(item) === key).length })
+      }
+      const batchOrder: string[] = []
+      const batchFiles = new Map<string, ConversationDataFile[]>()
+      for (const file of derivedFiles) {
+        const key = conversationBatchKey(file)
+        if (!batchFiles.has(key)) { batchFiles.set(key, []); batchOrder.push(key) }
+        batchFiles.get(key)!.push(file)
+      }
+      for (const key of batchOrder) {
+        const groupId = `batch:${key}`
+        const collapsed = collapsedSourceGroups.has(groupId)
+        const info = batchInfo.get(key) ?? { label: `批次 ${key.replace(/^.*?[:]/, '')}`, count: batchFiles.get(key)!.length }
+        parts.push(`<button type="button" class="cl-group-head is-derived${collapsed ? ' is-collapsed' : ''}" data-act="source-group-toggle" data-group-id="${esc(groupId)}" aria-expanded="${!collapsed}" title="点击折叠/展开该派生批次；可单删/批量删，原始输入不受影响">
+          <span class="cl-group-chev">${collapsed ? ICONS.chevronLeft : ICONS.chevron}</span><b>派生批次</b><em>${esc(info.label)} · ${fmtInt(info.count)} 个</em>
+        </button>`)
+        if (collapsed && !forceExpanded) continue
+        for (const file of batchFiles.get(key) ?? []) parts.push(renderConversationItem(file))
+      }
+    }
   }
   return `<div class="cl-history cl-conversation-list" data-role="cleaner-conversation-history">${parts.join('')}</div>`
 }
@@ -1485,11 +1850,12 @@ function renderConversationList(conversation: ConversationScopeInfo): string {
       ${derivedCount > 0 ? `<div class="cl-batch-actions">
         <label class="cl-select-all" title="勾选全部派生结果（绝不勾选原始输入）"><input type="checkbox" data-clean-field="derived-check-all"${selectAllChecked ? ' checked' : ''} aria-label="全选派生结果"><span>全选派生</span></label>
         <button type="button" class="cl-mini cl-danger" data-act="cleaning-derived-delete-selected"${activeChecked > 0 ? '' : ' disabled'} data-role="delete-selected-btn">删除所选（${activeChecked}）</button>
+        <button type="button" class="cl-mini cl-danger-ghost" data-act="cleaning-derived-clear-all" data-role="clear-all-derived-btn" title="清理当前对话全部派生结果与记录（保留原始输入，需二次确认；服务端仍校验原始输入保护）">清理全部派生（保留原始）</button>
         <span class="cl-batch-feedback" data-role="batch-selection-feedback">${activeChecked > 0 ? `已选 ${activeChecked}/${derivedCount} 个派生结果` : '未选择派生结果'}</span>
       </div>` : ''}
     </div>
     <div data-role="conversation-list-wrap">${renderConversationRows(conversation)}</div>
-    ${derivedCount > 0 ? '<div class="cl-hint cl-delete-hint">派生结果（cleaned.csv 等）可单条删除，或用顶部「全选派生 → 删除所选」批量删除（删除前二次确认）；原始输入文件只读且受保护，绝不会被删除或误选。</div>' : ''}
+    ${derivedCount > 0 ? '<div class="cl-hint cl-delete-hint">派生结果默认折叠（点击「派生结果」头部按需展开）；可单条删除、全选派生后删除所选，或「清理全部派生（保留原始）」，均需二次确认；原始输入文件只读且受保护，绝不会被删除或误选。</div>' : ''}
   </div>`
 }
 
@@ -1506,6 +1872,13 @@ function rerenderConversationRowsOnly(): void {
   const wrap = root?.querySelector<HTMLElement>('[data-role="conversation-list-wrap"]')
   if (wrap) wrap.innerHTML = renderConversationRows(conversation)
   syncDerivedToolbar()
+}
+
+/** 0.3.38: slider + number input share the same spec (min/max/step) and draft source. */
+function cleaningParamInputs(key: CleaningNumericParam, value: number, rangeAria: string, numberAria?: string): string {
+  const spec = CLEANING_RULE_PARAM_SPECS[key]
+  const attrs = `min="${spec.min}" max="${spec.max}" step="${spec.step}"`
+  return `<input class="cl-range" type="range" ${attrs} value="${esc(String(value))}" data-clean-range="${key}" aria-label="${esc(rangeAria)}"><input class="cl-input cl-num" type="number" ${attrs} data-clean-field="${key}" value="${esc(String(value))}"${numberAria ? ` aria-label="${esc(numberAria)}"` : ''}>`
 }
 
 function renderCleaner(): void {
@@ -1533,7 +1906,7 @@ function renderCleaner(): void {
   const disabled = cleaningBusy || st.running || !st.input.exists || cols.length === 0 || cleaningValidation?.tone === 'fail'
   const busyPhase = st.phase ?? null
   const confirmLabel = cleaningBusy || st.running
-    ? (busyPhase === 'baseline' ? '正在生成基线…' : busyPhase === 'validating' ? '正在校验门禁…' : busyPhase === 'cancelling' || st.cancelling ? '正在取消…' : '正在清洗…')
+    ? (busyPhase === 'baseline' ? '正在保存基线并复验…' : busyPhase === 'validating' ? '正在只读复验…' : busyPhase === 'cancelling' || st.cancelling ? '正在取消…' : '正在清洗…')
     : '确认并清洗'
   const baselineSuggestion = st.baselineSuggestion ?? null
   const sourceInfo: AnyRec = rec(st.source)
@@ -1559,12 +1932,20 @@ function renderCleaner(): void {
   const baselineBusy = cleaningBaselineBusy || cleaningBusy || st.running
   const baselineCanRebuild = Boolean(st.baselineCanRebuild) && !baselineBusy
   const baselineTitle = baselineReady
-    ? `已保存当前数据基线（${baseline?.managed ? '插件派生目录' : '同源契约'} · ${baseline?.rows ?? st.rowCount} 行）· 确认清洗后给出 PASS/FAIL`
+    ? `已保存当前原始文件独立基线（${baseline?.managed ? '插件派生目录' : '同源契约'} · ${baseline?.rows ?? st.rowCount} 行）· 复验或确认清洗后给出 PASS/FAIL`
     : baselineStatus === 'stale'
-      ? '已保存基线与当前输入 SHA-256 不一致（已过期）· 请重建/保存当前基线'
-      : '当前数据与已有基线不是同一数据集或缺少基线 · 重建/保存后确认清洗可给出 PASS/FAIL'
-  const baselineStateShort = baselineReady ? '基线已就绪' : baselineStatus === 'stale' ? '基线已过期' : baselineStatus === 'missing' ? '缺少基线' : '跨数据集'
-  const colChecks = cols.map((col) => `<label class="cl-check"><input type="checkbox" data-clean-field="column" value="${esc(col)}" ${draft.valueColumns.includes(col) ? 'checked' : ''}><span>${esc(col)}</span></label>`).join('')
+      ? '基线过期（STALE_BASELINE）· 需重建 baseline：原始文件 SHA-256 已变化，请为当前原始文件重新保存基线并复验；不会自动清洗、不修改原始文件。'
+      : baselineStatus === 'missing'
+        ? '无基线（NO_BASELINE）· 需重建 baseline：当前原始文件尚无独立基线；点击下方按钮只读保存并复验，直接给出 PASS/FAIL；不会自动清洗、不修改原始文件。'
+        : '跨数据集（CROSS_DATASET）· 需重建 baseline：当前原始文件尚无匹配基线（切换文件不串基线）；点击下方按钮为当前文件独立保存并只读复验，直接给出 PASS/FAIL；不会自动清洗、不修改原始文件。'
+  const baselineStateShort = baselineReady ? '基线已就绪' : baselineStatus === 'stale' ? '基线过期 / 需重建 baseline' : baselineStatus === 'missing' ? '无基线 / 需重建 baseline' : '跨数据集 / 需重建 baseline'
+  const ruleDiffBase = st.lastRun?.rules ?? st.defaults
+  const ruleDiffs = diffCleaningRules(ruleDiffBase, draft)
+  const colChecks = cols.map((col) => {
+    const action = cleaningRuleColumnAction(col, draft)
+    const checked = draft.valueColumns.includes(col)
+    return `<label class="cl-check${checked ? ' is-value' : draft.costColumn === col ? ' is-cost' : ''}"><input type="checkbox" data-clean-field="column" value="${esc(col)}" ${checked ? 'checked' : ''}><span class="cl-check-name">${esc(col)}</span><span class="cl-check-colon">：</span><em class="cl-check-act" data-col-act="${esc(col)}">${esc(action)}</em></label>`
+  }).join('')
   const fillOptions = FILL_STRATEGIES.map((strategy) => optionHtml(strategy, FILL_LABELS[strategy] ?? strategy, draft.fillStrategy === strategy)).join('')
   const outlierOptions = OUTLIER_METHODS.map((method) => optionHtml(method, OUTLIER_LABELS[method] ?? method, draft.outlierMethod === method)).join('')
   const paramHidden = (method: string): string => (draft.outlierMethod === method ? '' : ' hidden')
@@ -1586,8 +1967,11 @@ function renderCleaner(): void {
             <span class="cl-scope-tag">${esc(conversation.label)}</span>
             <span class="cl-scope-note">${esc(conversation.note)}</span>
           </div>
+          ${sourceKind === 'file' ? `<div class="cl-return-row" data-role="return-latest-bar">
+            <span class="cl-return-note">当前查看：${sourceInfo.derived === true ? '派生结果' : '历史原始输入'} · 只读</span>
+            <button type="button" class="cl-mini cl-return-btn" data-act="cleaning-source-default" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''} title="一键回到当前对话最新原始输入（只读审计，不自动清洗）">回到当前最新原始输入</button>
+          </div>` : ''}
           ${renderConversationList(conversation)}
-          ${sourceKind === 'file' ? `<div class="cl-source-actions"><button type="button" class="cl-mini" data-act="cleaning-source-default" ${cleaningSourceBusy || cleaningBusy || st.running ? 'disabled' : ''}>回到最新原始输入</button></div>` : ''}
           <details class="cl-advanced" data-role="cleaner-advanced">
             <summary>高级：按路径选择本对话文件</summary>
             <div class="cl-preset-row">
@@ -1626,7 +2010,7 @@ function renderCleaner(): void {
       </section>
 
       <section class="cl-sec">
-        <div class="cl-label">目标列 <span class="cl-hint">数值列 · 至少 1 个${st.input.exists ? ` · ${esc(st.input.name)}` : ' · 当前对话暂无数据'}</span></div>
+        <div class="cl-label">目标列 <span class="cl-hint">勾选=数值化+填充+异常截断；成本列仅数值化/填充统计、不截断 · 至少 1 个${st.input.exists ? ` · ${esc(st.input.name)}` : ' · 当前对话暂无数据'}</span></div>
         <div class="cl-checks" data-role="cleaner-columns">${colChecks || `<span class="cl-empty-inline" data-clean-no-columns="true">${esc(sourceHint || '当前对话暂无可用数值列：请先在当前对话生成或保存包含数值列的 CSV / JSONL / Parquet 数据（未使用内置 demo 顶替）')}</span>`}</div>
       </section>
 
@@ -1644,40 +2028,41 @@ function renderCleaner(): void {
           <select class="cl-select" data-clean-field="outlierMethod">${outlierOptions}</select>
         </label>
         <div class="cl-field cl-param" data-param-group="iqr"${paramHidden('iqr')}>
-          <span>IQR 系数 k <em class="cl-field-note">0.1 – 10 · 默认 1.5 · 越小越严格</em></span>
+          <span>IQR 系数 k <em class="cl-field-note">0.1 – 10 · 步长 0.05 · 默认 1.5 · 越小越严格</em></span>
           <div class="cl-slider-row">
-            <input class="cl-range" type="range" min="0.1" max="10" step="0.05" value="${esc(draft.iqrK)}" data-clean-range="iqrK" aria-label="IQR 系数滑杆">
-            <input class="cl-input cl-num" type="number" step="0.1" min="0.1" max="10" data-clean-field="iqrK" value="${esc(draft.iqrK)}">
+            ${cleaningParamInputs('iqrK', draft.iqrK, 'IQR 系数滑杆')}
           </div>
         </div>
         <div class="cl-field cl-param" data-param-group="mad"${paramHidden('mad')}>
-          <span>MAD 系数 k <em class="cl-field-note">0.1 – 10 · 默认 3 · 越小越严格</em></span>
+          <span>MAD 系数 k <em class="cl-field-note">0.1 – 10 · 步长 0.05 · 默认 3 · 越小越严格</em></span>
           <div class="cl-slider-row">
-            <input class="cl-range" type="range" min="0.1" max="10" step="0.05" value="${esc(draft.madK)}" data-clean-range="madK" aria-label="MAD 系数滑杆">
-            <input class="cl-input cl-num" type="number" step="0.1" min="0.1" max="10" data-clean-field="madK" value="${esc(draft.madK)}">
+            ${cleaningParamInputs('madK', draft.madK, 'MAD 系数滑杆')}
           </div>
         </div>
         <div class="cl-field cl-param" data-param-group="zscore"${paramHidden('zscore')}>
-          <span>Z-score 系数 k <em class="cl-field-note">0.1 – 10 · 默认 3 · 越小越严格</em></span>
+          <span>Z-score 系数 k <em class="cl-field-note">0.1 – 10 · 步长 0.05 · 默认 3 · 越小越严格</em></span>
           <div class="cl-slider-row">
-            <input class="cl-range" type="range" min="0.1" max="10" step="0.05" value="${esc(draft.zscoreK)}" data-clean-range="zscoreK" aria-label="Z-score 系数滑杆">
-            <input class="cl-input cl-num" type="number" step="0.1" min="0.1" max="10" data-clean-field="zscoreK" value="${esc(draft.zscoreK)}">
+            ${cleaningParamInputs('zscoreK', draft.zscoreK, 'Z-score 系数滑杆')}
           </div>
         </div>
         <div class="cl-field cl-percentile" data-param-group="percentile"${paramHidden('percentile')}>
-          <span>分位数范围 (%) <em class="cl-field-note">0 ≤ 低分位 &lt; 高分位 ≤ 100</em></span>
+          <span>分位数范围 (%) <em class="cl-field-note">0 ≤ 低分位 &lt; 高分位 ≤ 100 · 步长 0.5</em></span>
           <div class="cl-percentile-rows">
             <div class="cl-slider-row">
               <span class="cl-range-label">低</span>
-              <input class="cl-range" type="range" min="0" max="100" step="0.5" value="${esc(draft.percentileLow)}" data-clean-range="percentileLow" aria-label="低分位滑杆">
-              <input class="cl-input cl-num" type="number" step="0.5" min="0" max="100" data-clean-field="percentileLow" value="${esc(draft.percentileLow)}" aria-label="低分位">
+              ${cleaningParamInputs('percentileLow', draft.percentileLow, '低分位滑杆', '低分位')}
             </div>
             <div class="cl-slider-row">
               <span class="cl-range-label">高</span>
-              <input class="cl-range" type="range" min="0" max="100" step="0.5" value="${esc(draft.percentileHigh)}" data-clean-range="percentileHigh" aria-label="高分位滑杆">
-              <input class="cl-input cl-num" type="number" step="0.5" min="0" max="100" data-clean-field="percentileHigh" value="${esc(draft.percentileHigh)}" aria-label="高分位">
+              ${cleaningParamInputs('percentileHigh', draft.percentileHigh, '高分位滑杆', '高分位')}
             </div>
           </div>
+        </div>
+        <div class="cl-rule-live" data-role="cleaner-live-summary">当前规则：${esc(cleaningRuleSummary(draft))}</div>
+        <div class="cl-diff-box" data-role="rule-diff"${ruleDiffs.length > 0 ? '' : ' hidden'}>
+          <div class="cl-diff-title">未确认修改（不会自动清洗）</div>
+          <ul class="cl-diff-list">${ruleDiffs.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>
+          <button type="button" class="cl-mini cl-restore-btn" data-act="cleaning-restore-confirmed">${st.lastRun ? '恢复上次已确认规则' : '恢复默认规则'}</button>
         </div>
         <div class="cl-validation${cleaningValidation?.tone === 'fail' ? ' is-error' : ''}" data-role="cleaner-validation"${cleaningValidation ? '' : ' hidden'} role="status">${cleaningValidation ? esc(cleaningValidation.text) : ''}</div>
       </section>
@@ -1693,14 +2078,12 @@ function renderCleaner(): void {
         <span class="cl-sync" data-role="cleaner-sync">${dirty ? '未确认 · 结果未刷新' : '两侧面板规则同步'}</span>
       </div>
       <section class="cl-sec cl-baseline" data-role="cleaner-baseline">
-        <div class="cl-label">漂移基线 <span class="cl-hint">${esc(baselineStateShort)}</span></div>
+        <div class="cl-label">漂移基线（按原始文件独立） <span class="cl-hint">${esc(baselineStateShort)}</span></div>
         <div class="cl-baseline-box">
           <div class="cl-baseline-msg">${esc(baselineTitle)}</div>
           <div class="cl-baseline-row">
-            <button type="button" class="cl-mini cl-save" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="为当前绑定数据生成只读 baseline contract（写入插件派生目录，不修改原始文件，不自动清洗）">${cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'}</button>
-            ${!baselineReady && baselineSuggestion?.afterFirstRun ? `<button type="button" class="cl-mini cl-save cl-recheck" data-act="baseline-save-recheck" ${baselineBusy ? 'disabled' : ''} title="保存当前输入基线后，按上次已确认规则重新校验门禁（不修改原始文件）">保存基线并复验</button>` : ''}
-            ${st.lastRunNeedsRecheck ? `<button type="button" class="cl-mini cl-save cl-recheck" data-act="baseline-recheck" ${baselineBusy ? 'disabled' : ''} title="按已保存的当前输入基线重新确认清洗，得到 PASS/FAIL（不修改原始文件）">应用基线重新校验</button>` : ''}
-            <span class="cl-hint">${st.input.exists ? '只读生成 · 不修改原始文件 · 不自动清洗' : '当前对话暂无数据，无法保存基线'}</span>
+            <button type="button" class="cl-mini cl-save" data-act="baseline-rebuild" ${baselineCanRebuild ? '' : 'disabled'} title="按当前原始文件独立保存只读基线并立即只读复验 PASS/FAIL（不重新清洗、不修改原始文件）">${cleaningBaselineBusy ? '正在保存基线并复验…' : '设为当前数据基线并复验'}</button>
+            <span class="cl-hint">${st.input.exists ? '只读保存并复验 · 不自动清洗 · 不修改原始文件' : '当前对话暂无数据，无法保存基线'}</span>
           </div>
           ${baselineSuggestion?.needed ? `<div class="cl-baseline-suggest" data-role="baseline-suggestion">${esc(baselineSuggestion.message)}</div>` : ''}
         </div>
@@ -1735,6 +2118,39 @@ function cleaningRenderKey(st: CleaningStatePayload): string {
   })
 }
 
+function updateRuleDiffUi(host: HTMLElement, st: CleaningStatePayload): void {
+  const diffs = diffCleaningRules(st.lastRun?.rules ?? st.defaults, st.draft)
+  const box = host.querySelector<HTMLElement>('[data-role="rule-diff"]')
+  if (box) {
+    box.hidden = diffs.length === 0
+    if (diffs.length > 0) {
+      const items = diffs.map((item) => `<li>${esc(item)}</li>`).join('')
+      const label = st.lastRun ? '恢复上次已确认规则' : '恢复默认规则'
+      const nextHtml = `<div class="cl-diff-title">未确认修改（不会自动清洗）</div><ul class="cl-diff-list">${items}</ul><button type="button" class="cl-mini cl-restore-btn" data-act="cleaning-restore-confirmed">${label}</button>`
+      // Avoid rebuilding the button while it is focused/clicked; text-only update is enough otherwise.
+      if (box.innerHTML !== nextHtml) box.innerHTML = nextHtml
+    } else if (box.innerHTML !== '') {
+      box.innerHTML = ''
+    }
+  }
+  const liveSummary = host.querySelector<HTMLElement>('[data-role="cleaner-live-summary"]')
+  if (liveSummary) liveSummary.textContent = `当前规则：${cleaningRuleSummary(st.draft)}`
+  host.querySelectorAll<HTMLElement>('[data-col-act]').forEach((node) => {
+    const col = node.dataset.colAct ?? ''
+    if (!col) return
+    const action = cleaningRuleColumnAction(col, st.draft)
+    if (node.textContent !== action) node.textContent = action
+    const label = node.closest<HTMLElement>('.cl-check')
+    if (label) {
+      const checked = st.draft.valueColumns.includes(col)
+      label.classList.toggle('is-value', checked)
+      label.classList.toggle('is-cost', !checked && st.draft.costColumn === col)
+      const input = label.querySelector<HTMLInputElement>('input[data-clean-field="column"]')
+      if (input && input.checked !== checked) input.checked = checked
+    }
+  })
+}
+
 function updateCleanerMeta(): void {
   const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
   const st = cleaningState
@@ -1752,7 +2168,7 @@ function updateCleanerMeta(): void {
     confirm.disabled = cleaningBusy || st.running || !st.input.exists || st.availableColumns.length === 0 || cleaningValidation?.tone === 'fail'
     const phase = st.phase ?? null
     const label = cleaningBusy || st.running
-      ? (phase === 'baseline' ? '正在生成基线…' : phase === 'validating' ? '正在校验门禁…' : phase === 'cancelling' || st.cancelling ? '正在取消…' : '正在清洗…')
+      ? (phase === 'baseline' ? '正在保存基线并复验…' : phase === 'validating' ? '正在只读复验…' : phase === 'cancelling' || st.cancelling ? '正在取消…' : '正在清洗…')
       : '确认并清洗'
     confirm.classList.toggle('is-busy', cleaningBusy || st.running)
     confirm.innerHTML = cleaningBusy || st.running ? `<span class="cl-spinner cl-spinner-sm" aria-hidden="true"></span>${esc(label)}` : esc(label)
@@ -1760,25 +2176,27 @@ function updateCleanerMeta(): void {
   const baselineBusy = cleaningBaselineBusy || cleaningBusy || st.running
   host.querySelectorAll<HTMLButtonElement>('[data-act="baseline-rebuild"]').forEach((button) => {
     button.disabled = baselineBusy || !st.baselineCanRebuild
-    button.textContent = cleaningBaselineBusy ? '正在生成基线…' : '重建/保存当前基线'
+    const label = cleaningBaselineBusy ? '正在保存基线并复验…' : '设为当前数据基线并复验'
+    if (button.textContent !== label) button.textContent = label
+    button.title = '按当前原始文件独立保存只读基线并立即只读复验 PASS/FAIL（不重新清洗、不修改原始文件）'
   })
-  host.querySelectorAll<HTMLButtonElement>('[data-act="baseline-recheck"], [data-act="baseline-save-recheck"]').forEach((button) => {
-    button.disabled = baselineBusy
-  })
-  // 0.3.26: live preset preview + dirty badge follow every draft edit.
+  // 0.3.26/0.3.38: live preset preview + dirty badge + concrete diff + column actions
+  // follow every draft edit (single draft source keeps slider/number/summary in sync).
   const preview = host.querySelector<HTMLElement>('[data-role="cleaner-preset-preview"]')
   if (preview) {
-    const dirty = cleanerIsDirty(st)
-    preview.classList.toggle('is-dirty', dirty)
+    const selectedPreset = st.presets.find((preset) => preset.id === st.draftPresetId) ?? null
+    const presetDirty = selectedPreset ? !sameCleaningRules(st.draft, selectedPreset.rules) : !sameCleaningRules(st.draft, st.defaults)
+    preview.classList.toggle('is-dirty', presetDirty)
     const rule = preview.querySelector<HTMLElement>('.cl-preview-rule')
     if (rule) rule.textContent = cleaningRuleSummary(st.draft)
     const badge = preview.querySelector<HTMLElement>('.cl-dirty-badge, .cl-saved-badge')
     if (badge) {
-      badge.className = dirty ? 'cl-dirty-badge' : 'cl-saved-badge'
-      badge.setAttribute('data-role', dirty ? 'cleaner-dirty-badge' : 'cleaner-saved-badge')
-      badge.textContent = dirty ? '未保存修改' : '未改动'
+      badge.className = presetDirty ? 'cl-dirty-badge' : 'cl-saved-badge'
+      badge.setAttribute('data-role', presetDirty ? 'cleaner-dirty-badge' : 'cleaner-saved-badge')
+      badge.textContent = presetDirty ? '未保存修改' : '未改动'
     }
   }
+  updateRuleDiffUi(host, st)
   const val = host.querySelector<HTMLElement>('[data-role="cleaner-validation"]')
   if (val) {
     val.hidden = !cleaningValidation
@@ -1799,12 +2217,20 @@ function syncCleanerParamVisibility(): void {
   })
 }
 
-function applyCleaningState(next: CleaningStatePayload | null, options: { force?: boolean } = {}): void {
-  if (!next || next.ok !== true || !next.draft || !next.defaults) return
+function applyCleaningState(nextInput: CleaningStatePayload | null, options: { force?: boolean } = {}): void {
+  if (!nextInput || nextInput.ok !== true || !nextInput.draft || !nextInput.defaults) return
   const prev = cleaningState
-  const remoteDraft = next.draftClientId !== CLEANER_CLIENT_ID
+  // 0.3.38: never let a stale server/SSE response overwrite an in-flight local
+  // draft edit (debounce or request in flight). This is what previously could
+  // leave the slider at 0.1 while the rule summary/result reverted to k=1.5.
+  const hasPendingDraft = cleaningPendingRules !== null || cleaningDraftTimer !== null
+  const next = hasPendingDraft && prev
+    ? { ...nextInput, draft: prev.draft, draftPresetId: prev.draftPresetId, draftClientId: CLEANER_CLIENT_ID }
+    : nextInput
+  const remoteDraft = next.draftClientId !== CLEANER_CLIENT_ID && !hasPendingDraft
   const structural = !prev
     || remoteDraft
+    || !sameCleaningRules(next.draft, prev.draft)
     || next.draftPresetId !== prev.draftPresetId
     || next.running !== prev.running
     || next.error !== prev.error
@@ -1818,8 +2244,7 @@ function applyCleaningState(next: CleaningStatePayload | null, options: { force?
     || next.sourceMode !== prev.sourceMode
     || conversationSignature(next) !== conversationSignature(prev)
     || next.sourceHint !== prev.sourceHint
-    || next.lastRun?.id !== prev.lastRun?.id
-    || next.lastRun?.createdAt !== prev.lastRun?.createdAt
+    || JSON.stringify(next.lastRun ?? null) !== JSON.stringify(prev.lastRun ?? null)
     || next.baseline?.status !== prev.baseline?.status
     || next.baseline?.applicable !== prev.baseline?.applicable
     || next.baseline?.managed !== prev.baseline?.managed
@@ -1834,6 +2259,13 @@ function applyCleaningState(next: CleaningStatePayload | null, options: { force?
     || JSON.stringify(next.presets) !== JSON.stringify(prev.presets)
     || JSON.stringify(next.defaults) !== JSON.stringify(prev.defaults)
   cleaningState = next
+  // 0.3.38: derived results start collapsed again after they are fully cleared
+  // or when a fresh first derived result appears from an empty derived list.
+  const countDerived = (value: CleaningStatePayload | null): number =>
+    (value?.conversation?.files ?? []).filter((file) => file.derived || file.role === 'derived-output').length
+  const prevDerivedCount = countDerived(prev)
+  const nextDerivedCount = countDerived(next)
+  if (nextDerivedCount === 0 || (prevDerivedCount === 0 && nextDerivedCount > 0)) derivedSectionExpanded = false
   // 0.3.23: keep batch-delete selections / confirmation dialog consistent with
   // the latest conversation list (raw inputs can never enter this set).
   const validDerived = new Set((next.conversation?.files ?? []).filter((file) => file.derived || file.role === 'derived-output').map((file) => file.path))
@@ -1842,7 +2274,7 @@ function applyCleaningState(next: CleaningStatePayload | null, options: { force?
   }
   if (derivedDeleteDialog.open) {
     const remaining = derivedDeleteDialog.paths.filter((path) => validDerived.has(path))
-    if (remaining.length === 0) derivedDeleteDialog = { open: false, paths: [], names: [], busy: false, error: null }
+    if (remaining.length === 0) derivedDeleteDialog = { open: false, mode: 'selected', paths: [], names: [], busy: false, error: null }
     else derivedDeleteDialog = { ...derivedDeleteDialog, paths: remaining, names: remaining.map((path) => basenameOf(path)) }
     renderDerivedDeleteDialog()
   }
@@ -1916,6 +2348,8 @@ function syncDerivedToolbar(): void {
   }
   const feedback = host.querySelector<HTMLElement>('[data-role="batch-selection-feedback"]')
   if (feedback) feedback.textContent = active > 0 ? `已选 ${active}/${derived.length} 个派生结果` : '未选择派生结果'
+  const clearAll = host.querySelector<HTMLButtonElement>('[data-role="clear-all-derived-btn"]')
+  if (clearAll) clearAll.disabled = derived.length === 0 || derivedDeleteDialog.busy || cleaningSourceBusy || cleaningBusy || cleaningState?.running === true
 }
 
 function renderDerivedDeleteDialog(): void {
@@ -1926,6 +2360,7 @@ function renderDerivedDeleteDialog(): void {
     if (!presetDialog.mode && !sourceSwitchDialog.open) host.innerHTML = ''
     return
   }
+  const isAll = dialog.mode === 'all'
   const allFiles = cleaningState?.conversation?.files ?? []
   const targetFiles = dialog.paths.map((path) => allFiles.find((file) => file.path === path)).filter((file): file is ConversationDataFile => Boolean(file))
   const totalRows = targetFiles.reduce((sum, file) => sum + (Number(file.rowCount) || 0), 0)
@@ -1938,27 +2373,35 @@ function renderDerivedDeleteDialog(): void {
     const detail = meta ? `${meta.rowCount === null || meta.rowCount === undefined ? '行数未知' : `${fmtInt(meta.rowCount)} 行`} · ${fmtBytes(meta.bytes)} · ${fileRoleShort(meta)} · ${fileRelativeShort(meta)}` : path
     return `<li><b>${esc(dialog.names[index] ?? basenameOf(path))}</b><span>${esc(detail)}</span></li>`
   }).join('')
+  const title = isAll ? '确认清理全部派生（保留原始）' : '确认删除派生结果'
+  const badge = isAll ? '仅当前对话派生 · 原始受保护' : '仅派生输出 · 删除前确认'
+  const warn = isAll
+    ? `将清理当前对话全部 <b>${fmtInt(dialog.paths.length)}</b> 个派生结果及对应清理记录（已清洗输出，删除后不可恢复）：`
+    : `将删除以下 <b>${fmtInt(dialog.paths.length)}</b> 个派生结果（已清洗输出，删除后不可恢复）：`
+  const confirmLabel = dialog.busy
+    ? (isAll ? '正在清理全部派生…' : '正在删除…')
+    : (isAll ? '确认清理全部派生（保留原始）' : '确认删除派生结果')
   host.innerHTML = `<div class="modal-backdrop" data-role="derived-delete-backdrop">
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="sd-del-title" data-role="derived-delete-dialog">
-      <div class="modal-head"><b id="sd-del-title">确认删除派生结果</b><span class="modal-badge">仅派生输出 · 删除前确认</span></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="sd-del-title" data-role="derived-delete-dialog" data-mode="${esc(dialog.mode)}">
+      <div class="modal-head"><b id="sd-del-title">${title}</b><span class="modal-badge">${badge}</span></div>
       <div class="modal-body">
-        <div class="modal-warn">将删除以下 <b>${fmtInt(dialog.paths.length)}</b> 个派生结果（已清洗输出，删除后不可恢复）：</div>
+        <div class="modal-warn">${warn}</div>
         <div class="modal-scope" data-role="delete-impact-scope">
-          <b>影响范围：</b>${fmtInt(targetFiles.length)} 个派生文件 · ${fmtInt(batchCount)} 个批次 · 共 ${fmtInt(totalRows)} 行 · ${fmtBytes(totalBytes)}${includesSelected ? ' · 当前审计选中的派生结果将被移除并回退到最新原始输入' : ''}${includesLatestDerived ? ' · 包含最新派生结果' : ''}；对应清洗历史会同步标记/清理，不影响原始输入。
+          <b>影响范围：</b>${fmtInt(targetFiles.length)} 个派生文件 · ${fmtInt(batchCount)} 个批次 · 共 ${fmtInt(totalRows)} 行 · ${fmtBytes(totalBytes)}${includesSelected ? ' · 当前审计选中的派生结果将被移除并回退到最新原始输入' : ' · 当前原始输入选择保持有效'}${includesLatestDerived ? ' · 包含最新派生结果' : ''}；对应清洗历史会同步标记/清理，不影响原始输入。
         </div>
         <ul class="modal-list">${items}</ul>
-        <div class="modal-protect"><b>原始输入文件受保护：</b>原始 CSV / JSONL / Parquet 只读且不会出现在删除范围；删除只刷新列表与只读审计，不会自动执行清洗，也不会修改原始文件。</div>
+        <div class="modal-protect"><b>原始输入文件受保护：</b>原始 CSV / JSONL / Parquet 只读且不会出现在删除范围；清理全部派生仅作用于当前对话派生结果与记录，服务端仍强制校验原始输入保护，不会自动执行清洗，也不会修改原始文件。</div>
         ${dialog.error ? `<div class="modal-error" data-role="delete-dialog-error">${esc(dialog.error)}</div>` : ''}
       </div>
       <div class="modal-actions">
         <button type="button" class="cl-btn ghost" data-act="delete-dialog-cancel" ${dialog.busy ? 'disabled' : ''}>取消</button>
-        <button type="button" class="cl-btn danger" data-act="delete-dialog-confirm" ${dialog.busy ? 'disabled' : ''}>${dialog.busy ? '正在删除…' : '确认删除派生结果'}</button>
+        <button type="button" class="cl-btn danger" data-act="delete-dialog-confirm" ${dialog.busy ? 'disabled' : ''}>${confirmLabel}</button>
       </div>
     </div>
   </div>`
 }
 
-function openDerivedDeleteDialog(paths: string[]): void {
+function openDerivedDeleteDialog(paths: string[], mode: 'selected' | 'all' = 'selected'): void {
   if (!cleaningState) return
   const files = cleaningState.conversation?.files ?? []
   const chosen: string[] = []
@@ -1978,36 +2421,52 @@ function openDerivedDeleteDialog(paths: string[]): void {
     chosen.push(path)
   }
   if (chosen.length === 0) {
-    cleaningError = '请先使用顶部「全选派生」选择要批量删除的派生结果（或用单条「删除」按钮）；原始输入不可删除。'
+    cleaningError = mode === 'all'
+      ? '当前对话没有可清理的派生结果；原始输入受保护。'
+      : '请先使用顶部「全选派生」选择要批量删除的派生结果（或用单条「删除」按钮）；原始输入不可删除。'
     renderCleaner()
     return
   }
-  derivedDeleteDialog = { open: true, paths: chosen, names: chosen.map((path) => basenameOf(path)), busy: false, error: null }
+  derivedDeleteDialog = { open: true, mode, paths: chosen, names: chosen.map((path) => basenameOf(path)), busy: false, error: null }
   renderDerivedDeleteDialog()
 }
 
 function closeDerivedDeleteDialog(): void {
   if (derivedDeleteDialog.busy) return
-  derivedDeleteDialog = { open: false, paths: [], names: [], busy: false, error: null }
+  derivedDeleteDialog = { open: false, mode: 'selected', paths: [], names: [], busy: false, error: null }
   renderDerivedDeleteDialog()
 }
 
 async function confirmDerivedDelete(): Promise<void> {
   if (!derivedDeleteDialog.open || derivedDeleteDialog.busy) return
+  const mode = derivedDeleteDialog.mode
   const paths = [...derivedDeleteDialog.paths]
+  const selectedBefore = (cleaningState?.conversation?.files ?? []).find((file) => file.selected)?.path ?? ''
   derivedDeleteDialog = { ...derivedDeleteDialog, busy: true, error: null }
   renderDerivedDeleteDialog()
-  const result = await postCleaning('/api/cleaning/derived/delete', { paths, clientId: CLEANER_CLIENT_ID })
+  const endpoint = mode === 'all' ? '/api/cleaning/derived/clear' : '/api/cleaning/derived/delete'
+  const payload = mode === 'all' ? { clientId: CLEANER_CLIENT_ID } : { paths, clientId: CLEANER_CLIENT_ID }
+  const result = await postCleaning(endpoint, payload)
   if (result.ok && result.data?.ok) {
     for (const path of paths) derivedChecked.delete(path)
     const deleted = arr<AnyRec>(result.data.deleted)
-    derivedDeleteDialog = { open: false, paths: [], names: [], busy: false, error: null }
+    const clearedRuns = num(result.data.clearedRuns, 0)
+    derivedDeleteDialog = { open: false, mode: 'selected', paths: [], names: [], busy: false, error: null }
     renderDerivedDeleteDialog()
     cleaningError = null
+    if (mode === 'all') derivedSectionExpanded = false
     if (result.data.state) applyCleaningState(result.data.state as unknown as CleaningStatePayload, { force: true })
     await fetchSnapshot()
     renderCleaner()
-    flash(`已删除 ${fmtInt(deleted.length)} 个派生结果 · 原始输入未改动、未自动清洗`)
+    const selectedRemoved = Boolean(selectedBefore) && deleted.some((item) => String(item.path ?? '') === selectedBefore)
+    const count = deleted.length
+    const lead = mode === 'all'
+      ? `已清理全部派生（${fmtInt(count)} 个${clearedRuns > 0 ? ` + ${fmtInt(clearedRuns)} 条记录` : ''}）`
+      : `已删除 ${fmtInt(count)} 个派生结果`
+    const tail = selectedRemoved
+      ? '已回退到当前最新原始输入 · 原始输入未改动、未自动清洗'
+      : '当前选择保持有效 · 原始输入未改动、未自动清洗'
+    flash(`${lead} · ${tail}`, 'ok')
     return
   }
   const message = String(result.data?.error ?? `删除派生结果失败 (${result.status})`)
@@ -2041,7 +2500,21 @@ async function flushCleaningDraft(): Promise<void> {
   const result = await postCleaning('/api/cleaning/draft', { rules, presetId, clientId: CLEANER_CLIENT_ID })
   if (result.ok && result.data?.ok) {
     cleaningError = null
-    applyCleaningState(result.data as unknown as CleaningStatePayload)
+    // A newer edit already queued/in-flight: ignore this response's draft so
+    // the local slider/number inputs and summary cannot snap back to old rules.
+    if (cleaningPendingRules !== null || cleaningDraftTimer !== null) return
+    const nextState = result.data as unknown as CleaningStatePayload
+    if (cleaningState && !sameCleaningRules(nextState.draft, cleaningState.draft)) {
+      // Preserve the newer local draft while still accepting non-draft server fields.
+      applyCleaningState({
+        ...nextState,
+        draft: cleaningState.draft,
+        draftPresetId: cleaningState.draftPresetId,
+        draftClientId: CLEANER_CLIENT_ID,
+      })
+      return
+    }
+    applyCleaningState(nextState)
   } else {
     cleaningError = String(result.data?.error ?? `同步规则失败 (${result.status})`)
     updateCleanerMeta()
@@ -2105,6 +2578,40 @@ function resetCleaningDefaults(): void {
   renderCleaner()
   updateCleanerMeta()
   toast('已恢复内置默认规则（仅预览，未自动清洗）', 'info')
+}
+
+/** 0.3.38: restore the last confirmed rules (or defaults) without auto-cleaning. */
+function restoreConfirmedRules(): void {
+  if (!cleaningState) return
+  const st = cleaningState
+  const target = st.lastRun?.rules ?? st.defaults
+  const presetId = st.lastRun ? (st.lastRun.presetId ?? null) : 'builtin-default'
+  scheduleCleaningDraft(target, presetId)
+  renderCleaner()
+  updateCleanerMeta()
+  toast(st.lastRun ? '已恢复上次已确认规则（仅预览，未自动清洗）' : '已恢复默认规则（仅预览，未自动清洗）', 'info')
+}
+
+/** 0.3.38: click the compact confirmed-run summary to locate the right-side gate detail. */
+function locateRunDetail(): void {
+  const id = 'gate:overall'
+  if (itemsCache.some((item) => item.id === id)) {
+    state.pinnedId = id
+    state.hoverId = null
+    savePrefs()
+    syncActiveToPinned()
+    syncLinkedHighlight()
+    renderList()
+    renderDetail()
+  }
+  const card = root?.querySelector<HTMLElement>('[data-card="gates"]')
+  if (card && typeof card.scrollIntoView === 'function') {
+    card.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    card.classList.add('is-located')
+    window.setTimeout(() => card.classList.remove('is-located'), 1200)
+  } else {
+    toast('最近一次确认结果已固定到右侧逐项详情', 'info')
+  }
 }
 
 // --- 0.3.26 preset manage / source-switch dialogs ---------------------------
@@ -2382,11 +2889,11 @@ async function confirmCleaning(overrideRules?: CleaningRules, overridePresetId?:
     const gates = rec(r.gates)
     const overall = String(gates.overall ?? '—')
     const summary = `保留 ${fmtInt(r.rowsOut)} 行 · 填充 ${fmtInt(r.filled)} · 截断 ${fmtInt(r.clipped)} · 门禁 ${overall}`
-    cleaningOutcome = { tone: overall.toUpperCase() === 'PASS' ? 'ok' : 'info', text: `清洗完成 · ${summary}${overall.toUpperCase() === 'PASS' || overall.toUpperCase() === 'FAIL' ? '' : ' · 可保存当前基线后重新校验'}`, at: Date.now() }
+    cleaningOutcome = { tone: overall.toUpperCase() === 'PASS' ? 'ok' : overall.toUpperCase() === 'FAIL' ? 'fail' : 'info', text: `清洗完成 · ${summary}${overall.toUpperCase() === 'PASS' || overall.toUpperCase() === 'FAIL' ? '' : ' · 可设为当前数据基线并复验'}`, at: Date.now() }
     flash(`已确认清洗 · ${summary}`)
     renderCleaner()
     if (cleaningState?.lastRunNeedsRecheck || cleaningState?.baselineSuggestion?.afterFirstRun) {
-      toast('门禁尚未按当前数据基线判定：可点击「保存基线并复验」完成闭环', 'warn')
+      toast('门禁尚未按当前数据基线判定：可点击「设为当前数据基线并复验」一步完成只读复验', 'warn')
     }
   } else {
     const code = String(result.data?.code ?? '')
@@ -2417,49 +2924,54 @@ async function cancelCleaning(): Promise<void> {
   else if (!result.ok) toast('取消失败：请稍后重试', 'fail')
 }
 
-async function rebuildBaseline(recheck = false): Promise<void> {
+async function rebuildBaseline(): Promise<void> {
   if (cleaningBaselineBusy || cleaningBusy || !cleaningState || cleaningState.running) return
   if (!cleaningState.baselineCanRebuild) {
     cleaningError = '当前没有可读取的数据输入，无法保存基线'
     renderCleaner()
     return
   }
-  const runToRecheck = recheck ? cleaningState.lastRun : null
   cleaningBaselineBusy = true
   cleaningError = null
   cleaningOutcome = null
   renderCleaner()
   void renderCards()
-  const result = await postCleaning('/api/cleaning/baseline', { clientId: CLEANER_CLIENT_ID })
+  // 0.3.38: single one-step action — save this raw input's own baseline and
+  // immediately re-validate the last confirmed run read-only (PASS/FAIL).
+  // Never re-runs Python clean, never modifies the original input.
+  const result = await postCleaning('/api/cleaning/baseline', { clientId: CLEANER_CLIENT_ID, recheck: true })
   cleaningBaselineBusy = false
   if (result.ok && result.data?.ok) {
     cleaningError = null
     if (result.data.state) applyCleaningState(result.data.state as unknown as CleaningStatePayload, { force: true })
     const baseline = rec(result.data.baseline)
+    const recheck = rec(result.data.recheck)
+    const status = String(recheck.status ?? 'NO_RUN')
     await fetchSnapshot()
-    renderCleaner()
-    flash(`已保存当前数据基线 · ${String(baseline.source ?? 'contract.yaml')} · ${fmtInt(baseline.rows)} 行${runToRecheck ? ' · 正在复验门禁…' : ' · 重新确认清洗后按 PASS/FAIL 判定（未自动清洗）'}`)
-    if (runToRecheck) {
-      // 0.3.26: explicit one-click closure — save this input's own baseline, then
-      // re-run the last confirmed rules so gates can yield PASS/FAIL immediately.
-      await confirmCleaning(runToRecheck.rules, runToRecheck.presetId ?? null)
-    } else if (cleaningState?.lastRunNeedsRecheck) {
-      cleaningOutcome = { tone: 'info', text: '基线已保存 · 点击「应用基线重新校验」重新确认当前规则，即可得到 PASS/FAIL（不修改原始文件）', at: Date.now() }
-      renderCleaner()
+    let outcomeText = ''
+    let tone: 'ok' | 'fail' | 'info' | 'warn' = 'info'
+    if (status === 'PASS') {
+      outcomeText = '已设为当前数据基线并只读复验：PASS · 未重新清洗、原始文件未改动'
+      tone = 'ok'
+    } else if (status === 'FAIL') {
+      outcomeText = `${String(recheck.message ?? '只读复验 FAIL')} · 已保存当前原始文件独立基线（未重新清洗、原始文件未改动）`
+      tone = 'fail'
+    } else if (status === 'ERROR') {
+      outcomeText = `基线已保存，但只读复验异常：${String(recheck.message ?? '未知错误')}`
+      tone = 'fail'
+    } else {
+      outcomeText = `已保存当前原始文件独立基线（${String(baseline.source ?? 'contract.yaml')} · ${fmtInt(baseline.rows)} 行）· 尚无已确认清洗结果可复验（未自动清洗、未修改原始文件）`
+      tone = 'info'
     }
+    cleaningOutcome = { tone: tone === 'ok' ? 'ok' : tone === 'fail' ? 'fail' : 'info', text: outcomeText, at: Date.now() }
+    renderCleaner()
+    flash(outcomeText, tone)
   } else {
     cleaningError = String(result.data?.error ?? `保存基线失败 (${result.status})`)
     if (result.data?.state) cleaningState = result.data.state as unknown as CleaningStatePayload
     renderCleaner()
     void renderCards()
   }
-}
-
-async function recheckBaselineGate(): Promise<void> {
-  if (!cleaningState || cleaningBusy || cleaningState.running) return
-  const run = cleaningState.lastRun
-  if (run) await confirmCleaning(run.rules, run.presetId ?? null)
-  else await confirmCleaning()
 }
 
 function requestSourceSelection(path: string, latest: boolean): void {
@@ -2500,6 +3012,12 @@ function onCleaningChange(event: Event): void {
     return
   }
   const st = cleaningState
+  if (field in CLEANING_RULE_PARAM_SPECS) {
+    // 0.3.38: slider/number inputs all write through this single path so
+    // range, numeric box, live summary, diff box and confirmed result agree.
+    applyCleaningParamValue(field as CleaningNumericParam, target.value, target as HTMLInputElement)
+    return
+  }
   let draft: CleaningRules = st.draft
   if (field === 'column') {
     const input = target as HTMLInputElement
@@ -2519,32 +3037,21 @@ function onCleaningChange(event: Event): void {
     draft = { ...draft, fillStrategy: target.value as CleaningRules['fillStrategy'] }
   } else if (field === 'outlierMethod') {
     draft = { ...draft, outlierMethod: target.value as CleaningRules['outlierMethod'] }
-  } else {
+  } else if (field === 'fillValue') {
     const value = Number(target.value)
-    const candidate: Record<string, unknown> = { ...draft }
-    const map: Record<string, keyof CleaningRules> = {
-      fillValue: 'fillValue', iqrK: 'iqrK', madK: 'madK', zscoreK: 'zscoreK',
-      percentileLow: 'percentileLow', percentileHigh: 'percentileHigh',
-    }
-    const key = map[field]
-    if (!key) return
     if (target.value.trim() === '' || !Number.isFinite(value)) {
-      setCleaningValidation('fail', `${field} 需要填写有效数值（当前为空或不是数字）`, target)
+      setCleaningValidation('fail', 'fillValue 需要填写有效数值（当前为空或不是数字）', target)
       return
     }
-    ;(candidate as AnyRec)[key] = value
-    const parsed = parseCleaningRules(candidate, { availableColumns: st.availableColumns })
+    const parsed = parseCleaningRules({ ...draft, fillValue: value }, { availableColumns: st.availableColumns })
     if (!parsed.ok || !parsed.rules) {
-      const message = (field === 'percentileLow' || field === 'percentileHigh') && value >= 0 && value <= 100
-        ? `分位数范围无效：低分位 (${num(candidate.percentileLow)}) 必须小于高分位 (${num(candidate.percentileHigh)})，且都在 0–100 之间`
-        : (parsed.error ?? '参数无效')
-      setCleaningValidation('fail', message, target)
+      setCleaningValidation('fail', parsed.error ?? '参数无效', target)
       return
     }
     draft = parsed.rules
     setCleaningValidation(null, '', target)
-    const range = root?.querySelector<HTMLInputElement>(`[data-clean-range="${field}"]`)
-    if (range && Number.isFinite(value)) range.value = String(value)
+  } else {
+    return
   }
   cleaningError = null
   scheduleCleaningDraft(draft, null)
@@ -2575,15 +3082,56 @@ function setCleaningValidation(tone: 'info' | 'warn' | 'fail' | null, text: stri
   updateCleanerMeta()
 }
 
+function syncCleaningParamControls(field: CleaningNumericParam, value: number): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
+  if (!host) return
+  const text = String(value)
+  host.querySelectorAll<HTMLInputElement>(`[data-clean-field="${field}"]`).forEach((input) => {
+    if (input.value !== text) input.value = text
+  })
+  host.querySelectorAll<HTMLInputElement>(`[data-clean-range="${field}"]`).forEach((input) => {
+    if (input.value !== text) input.value = text
+  })
+}
+
+/**
+ * 0.3.38: the single write path for every slider/number rule parameter.
+ * Reads from the shared draft, validates via parseCleaningRules, syncs BOTH
+ * controls to the accepted value, updates summary/diff and schedules the
+ * debounced draft sync — eliminating slider 0.1 vs summary k=1.5 divergence.
+ */
+function applyCleaningParamValue(field: CleaningNumericParam, rawValue: string, target?: HTMLInputElement | null): boolean {
+  if (!cleaningState) return false
+  const st = cleaningState
+  const value = Number(rawValue)
+  if (rawValue.trim() === '' || !Number.isFinite(value)) {
+    setCleaningValidation('fail', `${field} 需要填写有效数值（当前为空或不是数字）`, target)
+    return false
+  }
+  const spec = CLEANING_RULE_PARAM_SPECS[field]
+  const factor = 10 ** spec.digits
+  const normalized = Math.round(value * factor) / factor
+  const candidate = { ...st.draft, [field]: normalized } as CleaningRules
+  const parsed = parseCleaningRules(candidate, { availableColumns: st.availableColumns })
+  if (!parsed.ok || !parsed.rules) {
+    const message = (field === 'percentileLow' || field === 'percentileHigh') && normalized >= 0 && normalized <= 100
+      ? `分位数范围无效：低分位 (${num(candidate.percentileLow)}) 必须小于高分位 (${num(candidate.percentileHigh)})，且都在 0–100 之间`
+      : (parsed.error ?? '参数无效')
+    setCleaningValidation('fail', message, target)
+    return false
+  }
+  setCleaningValidation(null, '', target)
+  syncCleaningParamControls(field, parsed.rules[field])
+  cleaningError = null
+  scheduleCleaningDraft(parsed.rules, null)
+  syncCleanerParamVisibility()
+  return true
+}
+
 function handleRangeInput(target: HTMLInputElement): void {
   const field = target.dataset.cleanRange
-  if (!field || !cleaningState) return
-  const host = root?.querySelector<HTMLElement>('[data-region="cleaner"]')
-  const numberInput = host?.querySelector<HTMLInputElement>(`[data-clean-field="${field}"]`)
-  if (!numberInput) return
-  numberInput.value = target.value
-  const event = new Event('change', { bubbles: true })
-  numberInput.dispatchEvent(event)
+  if (!field || !(field in CLEANING_RULE_PARAM_SPECS) || !cleaningState) return
+  applyCleaningParamValue(field as CleaningNumericParam, target.value, target)
 }
 
 function renderAll(): void {
@@ -2869,17 +3417,28 @@ function onClick(event: Event): void {
     renderTitlebar()
     return
   }
+  if (!target.closest('.chart-tools')) closeChartMenus()
   const node = target.closest<HTMLElement>('[data-act]')
   if (!node) return
   const act = node.dataset.act
+  if (act === 'chart-menu-toggle') {
+    toggleChartMenu(node.dataset.chartId ?? '')
+    return
+  }
   if (act === 'chart-act') {
     const chartId = node.dataset.chartId ?? ''
     const chartAct = node.dataset.chartAct ?? ''
     if (!chartId) return
+    closeChartMenus()
     if (chartAct === 'export-png') exportChartPng(chartId)
     else if (chartAct === 'export-csv') exportChartCsv(chartId)
     return
   }
+  if (act === 'audit-copy-summary') { void copyReadonlyAuditSummaryAction(); return }
+  if (act === 'audit-export-md') { exportReadonlyAuditReportAction('markdown'); return }
+  if (act === 'audit-export-json') { exportReadonlyAuditReportAction('json'); return }
+  if (act === 'cleaning-run-detail') { locateRunDetail(); return }
+  if (act === 'cleaning-restore-confirmed') { restoreConfirmedRules(); return }
   if (act === 'cleaner-retry') { cleaningError = null; renderCleaner(); void fetchCleaningState(true); return }
   if (act === 'preset-rename-open') { void openPresetDialog('rename'); return }
   if (act === 'preset-export-open') { void openPresetDialog('export'); return }
@@ -2917,6 +3476,11 @@ function onClick(event: Event): void {
       chip.classList.toggle('on', on)
       chip.setAttribute('aria-pressed', String(on))
     })
+    rerenderConversationRowsOnly()
+    return
+  }
+  if (act === 'derived-section-toggle') {
+    derivedSectionExpanded = !derivedSectionExpanded
     rerenderConversationRowsOnly()
     return
   }
@@ -2963,9 +3527,7 @@ function onClick(event: Event): void {
   if (act === 'cleaning-reset') { resetCleaningDefaults(); return }
   if (act === 'cleaning-confirm') { void confirmCleaning(); return }
   if (act === 'cleaning-cancel') { void cancelCleaning(); return }
-  if (act === 'baseline-rebuild') { void rebuildBaseline(false); return }
-  if (act === 'baseline-recheck') { void recheckBaselineGate(); return }
-  if (act === 'baseline-save-recheck') { void rebuildBaseline(true); return }
+  if (act === 'baseline-rebuild' || act === 'baseline-recheck' || act === 'baseline-save-recheck') { void rebuildBaseline(); return }
   if (act === 'cleaning-source-path') { void bindCleaningSource('path'); return }
   if (act === 'cleaning-source-default') { void bindCleaningSource('latest'); return }
   if (act === 'cleaning-source-select') {
@@ -2985,6 +3547,11 @@ function onClick(event: Event): void {
   if (act === 'cleaning-derived-delete-selected') {
     const derived = (cleaningState?.conversation?.files ?? []).filter(isDeletableDerived)
     openDerivedDeleteDialog(derived.filter((file) => derivedChecked.has(file.path)).map((file) => file.path))
+    return
+  }
+  if (act === 'cleaning-derived-clear-all') {
+    const derived = (cleaningState?.conversation?.files ?? []).filter(isDeletableDerived)
+    openDerivedDeleteDialog(derived.map((file) => file.path), 'all')
     return
   }
   if (act === 'delete-dialog-cancel') { closeDerivedDeleteDialog(); return }
@@ -3167,6 +3734,12 @@ function shellHtml(): string {
     <div class="win-body">
       <aside class="cleaner" id="sd-cleaner" data-region="cleaner" aria-label="数据清洗规则面板"></aside>
       <main class="content" data-role="scroll">
+        <div class="audit-actions" data-region="audit-actions" aria-label="只读审计摘要与导出">
+          <span class="audit-actions-label">只读审计</span>
+          <button type="button" class="cl-mini audit-action" data-act="audit-copy-summary" title="复制当前数据源、规则、指标、门禁/基线、SHA-256 指纹与版本摘要">复制只读审计摘要</button>
+          <button type="button" class="cl-mini audit-action" data-act="audit-export-md" title="导出 Markdown 只读审计报告（不修改任何数据）">导出只读审计报告（Markdown）</button>
+          <button type="button" class="cl-mini audit-action" data-act="audit-export-json" title="导出 JSON 只读审计报告（不修改任何数据）">导出只读审计报告（JSON）</button>
+        </div>
         <section class="kpis" data-region="kpis" aria-label="实时只读审计 KPI"></section>
         <section class="cards" data-region="cards"></section>
       </main>

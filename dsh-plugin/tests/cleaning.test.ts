@@ -6,8 +6,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CLEANING_RULE_PARAM_SPECS,
   DEFAULT_CLEANING_RULES,
+  cleaningRuleColumnAction,
   cleaningRuleSummary,
+  diffCleaningRules,
   parseCleaningRules,
   rulesFromConfig,
   rulesToConfigFields,
@@ -203,6 +206,30 @@ describe('shared cleaning rule model (0.3.15)', () => {
     })
     expect(cleaningRuleSummary(parsed.rules!)).toContain('constant=2.5')
     expect(cleaningRuleSummary(parsed.rules!)).toContain('分位 5–95%')
+  })
+
+  it('0.3.38: exposes unified parameter specs, concrete rule diffs and per-column action labels', () => {
+    expect(CLEANING_RULE_PARAM_SPECS.iqrK).toEqual({ min: 0.1, max: 10, step: 0.05, digits: 2 })
+    expect(CLEANING_RULE_PARAM_SPECS.madK).toEqual({ min: 0.1, max: 10, step: 0.05, digits: 2 })
+    expect(CLEANING_RULE_PARAM_SPECS.zscoreK).toEqual({ min: 0.1, max: 10, step: 0.05, digits: 2 })
+    expect(CLEANING_RULE_PARAM_SPECS.percentileLow).toEqual({ min: 0, max: 100, step: 0.5, digits: 1 })
+    expect(CLEANING_RULE_PARAM_SPECS.percentileHigh).toEqual({ min: 0, max: 100, step: 0.5, digits: 1 })
+    expect(cleaningRuleColumnAction('value', DEFAULT_CLEANING_RULES)).toBe('数值化+填充+IQR截断')
+    expect(cleaningRuleColumnAction('cost_ms', DEFAULT_CLEANING_RULES)).toBe('仅数值化/填充统计、不截断')
+    expect(cleaningRuleColumnAction('other', DEFAULT_CLEANING_RULES)).toBe('未纳入清洗')
+    expect(cleaningRuleColumnAction('value', { ...DEFAULT_CLEANING_RULES, outlierMethod: 'mad' })).toBe('数值化+填充+MAD截断')
+    const changed = {
+      ...DEFAULT_CLEANING_RULES,
+      fillStrategy: 'mean' as const,
+      iqrK: 1.0,
+      valueColumns: ['value', 'cost_ms'],
+    }
+    expect(diffCleaningRules(DEFAULT_CLEANING_RULES, changed)).toEqual([
+      '目标列：value → value, cost_ms',
+      '填充策略：中位数 median → 均值 mean',
+      'IQR 系数 k：1.5 → 1',
+    ])
+    expect(diffCleaningRules(DEFAULT_CLEANING_RULES, DEFAULT_CLEANING_RULES)).toEqual([])
   })
 })
 
@@ -2367,5 +2394,306 @@ describe('0.3.26 — preset manager, cancellable confirm, per-input baseline & b
     expect(state.baselineSuggestion?.needed).toBe(true)
     expect(state.baselineSuggestion?.afterFirstRun).toBe(true)
     expect(state.baselineSuggestion?.label).toContain('基线')
+  })
+})
+
+describe('0.3.38 — workflow simplification (one-step baseline recheck, per-input isolation, clear all derived)', () => {
+  function makeWorkflowRunner(mode: { validate: 'PASS' | 'FAIL' }): {
+    calls: string[]
+    validateArgs: string[][]
+    runner: PythonRunnerImpl
+  } {
+    const calls: string[] = []
+    const validateArgs: string[][] = []
+    const baseMock = makeMockRunner()
+    const runner: PythonRunnerImpl = async (command) => {
+      const cmd = String(command.args[2] ?? '')
+      calls.push(cmd)
+      if (cmd === 'profile') {
+        const outputPath = command.args[command.args.indexOf('--output') + 1]
+        await writeFile(outputPath, 'contract_version: 1\nsource: sample_raw.csv\nrows: 30\ncolumns: {}\n', 'utf8')
+        return { exitCode: 0, stdout: 'ok\n', stderr: '' }
+      }
+      if (cmd === 'validate') {
+        validateArgs.push([...command.args])
+        const reportPath = command.args[command.args.indexOf('--report') + 1]
+        if (mode.validate === 'FAIL') {
+          const report = JSON.parse(fixture('validation-demo.json')) as Record<string, any>
+          report.ok = false
+          report.quality = { ok: false, failures: ['value out-of-range'] }
+          report.drift = { ...report.drift, status: 'FAIL', summary: { ...report.drift.summary, failed: 1, passed: 3 } }
+          await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8')
+          return { exitCode: 1, stdout: '', stderr: 'drift fail' }
+        }
+        return baseMock.runner(command)
+      }
+      return baseMock.runner(command)
+    }
+    return { calls, validateArgs, runner }
+  }
+
+  it('one-step baseline saves this input\'s baseline, re-validates read-only PASS/FAIL and never runs clean again', async () => {
+    const ws = await realConversationWorkspace('scidata-0338-baseline-')
+    const mode: { validate: 'PASS' | 'FAIL' } = { validate: 'PASS' }
+    const workflow = makeWorkflowRunner(mode)
+    const manager = new CleaningManager(conversationManagerOptions(ws, {
+      pluginVersion: '0.3.38',
+      runPython: workflow.runner,
+    }))
+    await manager.init()
+    const beforeRaw = await readFile(ws.inputPath)
+    const confirmed = await manager.confirm({ rules: manager.getState().draft, clientId: 'float-0338' })
+    expect(workflow.calls).toEqual(['clean', 'validate'])
+    expect(confirmed.run.results.gates.overall).toBe('CROSS_DATASET')
+    expect(confirmed.state.baselineSuggestion?.afterFirstRun).toBe(true)
+    expect(confirmed.state.baselineSuggestion?.label).toBe('设为当前数据基线并复验')
+    const cleanedPath = confirmed.run.artifacts.cleaned
+    const beforeCleaned = await readFile(cleanedPath)
+
+    workflow.calls.length = 0
+    workflow.validateArgs.length = 0
+    const saved = await manager.rebuildBaseline()
+    expect(workflow.calls).toEqual(['profile', 'validate'])
+    expect(workflow.calls).not.toContain('clean')
+    expect(workflow.validateArgs[0]).toContain('--baseline')
+    expect(saved.recheck.status).toBe('PASS')
+    expect(saved.recheck.overall).toBe('PASS')
+    expect(saved.recheck.gates).toMatchObject({ schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' })
+    expect(saved.recheck.rawUnchanged).toBe(true)
+    expect(saved.recheck.runId).toBe(confirmed.run.id)
+    expect(saved.state.lastRun?.id).toBe(confirmed.run.id)
+    expect(saved.state.lastRun?.results.gates.overall).toBe('PASS')
+    expect(saved.state.lastRunNeedsRecheck).toBe(false)
+    expect(saved.state.baselineSuggestion).toBeNull()
+    expect(saved.state.baseline.applicable).toBe(true)
+    expect(saved.state.history).toHaveLength(1)
+    expect(workflow.calls).not.toContain('clean')
+    expect((await readFile(ws.inputPath)).equals(beforeRaw)).toBe(true)
+    expect((await readFile(cleanedPath)).equals(beforeCleaned)).toBe(true)
+    // A manual refresh or restart reloads the rechecked baseline/live snapshot (never reverts to CROSS_DATASET).
+    const refreshed = await manager.refreshConfirmedLive()
+    expect(refreshed?.gates).toMatchObject({ overall: 'PASS' })
+    expect(refreshed?.drift).toMatchObject({ baselineApplicable: true, baselineStatus: 'applicable' })
+    const reloaded = new CleaningManager(conversationManagerOptions(ws, { pluginVersion: '0.3.38', runPython: workflow.runner }))
+    await reloaded.init()
+    expect(reloaded.getState().lastRun?.results.gates.overall).toBe('PASS')
+    expect(reloaded.getLastRunLive()?.gates).toMatchObject({ overall: 'PASS' })
+    expect(reloaded.getLastRunLive()?.drift).toMatchObject({ baselineApplicable: true })
+
+    // Same one-step action can report FAIL read-only without touching raw/derived bytes.
+    mode.validate = 'FAIL'
+    workflow.calls.length = 0
+    const failed = await manager.rebuildBaseline()
+    expect(workflow.calls).toEqual(['profile', 'validate'])
+    expect(failed.recheck.status).toBe('FAIL')
+    expect(failed.recheck.gates?.overall).toBe('FAIL')
+    expect(failed.state.lastRun?.id).toBe(confirmed.run.id)
+    expect(failed.state.lastRun?.results.gates.overall).toBe('FAIL')
+    expect(failed.state.lastRunNeedsRecheck).toBe(false)
+    expect((await readFile(ws.inputPath)).equals(beforeRaw)).toBe(true)
+    expect((await readFile(cleanedPath)).equals(beforeCleaned)).toBe(true)
+  })
+
+  it('keeps each raw input\'s baseline isolated when switching files (never cross-dataset reuse)', async () => {
+    const ws = await realConversationWorkspace('scidata-0338-multibase-', 'raw-a.csv')
+    const rawBPath = join(ws.workspaceDir, 'raw-b.csv')
+    const rawBText = readFileSync(join(PROJECT_ROOT, 'examples', 'sample_raw.csv'), 'utf8')
+      .replace('S01,1,101.2,118', 'S01,1,102.2,118')
+    await writeFile(rawBPath, rawBText, 'utf8')
+    const now = Date.now()
+    await utimes(rawBPath, new Date(now - 5000), new Date(now - 5000))
+    const workflow = makeWorkflowRunner({ validate: 'PASS' })
+    const manager = new CleaningManager(conversationManagerOptions(ws, {
+      pluginVersion: '0.3.38',
+      runPython: workflow.runner,
+    }))
+    await manager.init()
+    const initial = manager.getState()
+    expect(initial.input.path).toBe(ws.inputPath)
+    const savedA = await manager.rebuildBaseline()
+    expect(savedA.recheck.status).toBe('NO_RUN')
+    expect(savedA.state.baseline.applicable).toBe(true)
+    expect(savedA.state.baseline.createdAt).toBeTruthy()
+    const aSha = initial.input.sha256
+
+    const switchedB = await manager.bindSource({ kind: 'history', path: rawBPath }, 'float-0338')
+    expect(switchedB.input.path).toBe(rawBPath)
+    expect(switchedB.baseline.applicable).toBe(false)
+    expect(switchedB.baseline.status).not.toBe('applicable')
+    expect(switchedB.baselineSuggestion?.needed).toBe(true)
+    const convBeforeB = switchedB.conversation!.files
+    expect(convBeforeB.find((file) => file.path === ws.inputPath)?.baselineSaved).toBe(true)
+    expect(convBeforeB.find((file) => file.path === rawBPath)?.baselineSaved).toBe(false)
+
+    const savedB = await manager.rebuildBaseline()
+    expect(savedB.recheck.status).toBe('NO_RUN')
+    expect(savedB.state.baseline.applicable).toBe(true)
+    expect(savedB.state.input.sha256).not.toBe(aSha)
+    const bCreatedAt = savedB.state.baseline.createdAt
+
+    // Switching back to raw-a must still show raw-a's own baseline (and raw-b keeps its own).
+    const backA = await manager.bindSource({ kind: 'history', path: ws.inputPath }, 'float-0338')
+    expect(backA.input.path).toBe(ws.inputPath)
+    expect(backA.baseline.applicable).toBe(true)
+    expect(backA.baseline.inputSha256).toBe(aSha)
+    const convAfterBoth = backA.conversation!.files
+    expect(convAfterBoth.find((file) => file.path === ws.inputPath)?.baselineSaved).toBe(true)
+    expect(convAfterBoth.find((file) => file.path === rawBPath)?.baselineSaved).toBe(true)
+    const switchedBAgain = await manager.bindSource({ kind: 'history', path: rawBPath }, 'float-0338')
+    expect(switchedBAgain.baseline.applicable).toBe(true)
+    expect(switchedBAgain.baseline.createdAt).toBe(bCreatedAt)
+    expect(switchedBAgain.baseline.inputSha256).not.toBe(aSha)
+  })
+
+  it('clears all derived results/records for the current conversation while preserving raw inputs, raw baselines and server raw protection', async () => {
+    const ws = await realConversationWorkspace('scidata-0338-clearall-')
+    const workflow = makeWorkflowRunner({ validate: 'PASS' })
+    const manager = new CleaningManager(conversationManagerOptions(ws, {
+      pluginVersion: '0.3.38',
+      runPython: workflow.runner,
+    }))
+    await manager.init()
+    const beforeRaw = await readFile(ws.inputPath)
+    const savedBaseline = await manager.rebuildBaseline()
+    expect(savedBaseline.state.baseline.applicable).toBe(true)
+    const baselineCreatedAt = savedBaseline.state.baseline.createdAt
+    const confirmed = await manager.confirm({ rules: manager.getState().draft, clientId: 'float-0338' })
+    const cleanedPath = confirmed.run.artifacts.cleaned
+    expect(existsSync(cleanedPath)).toBe(true)
+    const beforeState = manager.getState()
+    expect(beforeState.conversation!.files.some((file) => file.derived)).toBe(true)
+
+    const cleared = await manager.clearAllDerived('float-0338')
+    expect(cleared.deleted.length).toBeGreaterThanOrEqual(1)
+    expect(existsSync(cleanedPath)).toBe(false)
+    expect(existsSync(ws.inputPath)).toBe(true)
+    expect((await readFile(ws.inputPath)).equals(beforeRaw)).toBe(true)
+    const after = manager.getState()
+    expect(after.lastRun).toBeNull()
+    expect(after.history).toHaveLength(0)
+    expect(after.conversation!.files.filter((file) => file.derived)).toHaveLength(0)
+    expect(after.conversation!.files.some((file) => file.path === ws.inputPath && !file.derived)).toBe(true)
+    expect(after.baseline.applicable).toBe(true)
+    expect(after.baseline.createdAt).toBe(baselineCreatedAt)
+    expect(after.conversation!.files.find((file) => file.path === ws.inputPath)?.baselineSaved).toBe(true)
+    expect(after.source.kind).toBe('auto')
+    // Server-side raw-input protection is unchanged.
+    await expect(manager.deleteDerivedResults([ws.inputPath], 'float-0338')).rejects.toMatchObject({ code: 'RAW_INPUT_PROTECTED' })
+    const clearedAgain = await manager.clearAllDerived('float-0338')
+    expect(clearedAgain.deleted).toHaveLength(0)
+    expect((await readFile(ws.inputPath)).equals(beforeRaw)).toBe(true)
+  })
+
+  it('keeps default cost/id columns through an empty boot before a workspace binds (heals old empty drafts)', async () => {
+    const root = await tempDir('scidata-0338-emptyboot-')
+    const workspaceDir = join(root, 'workspace')
+    const stateDir = join(root, 'state')
+    await mkdir(workspaceDir, { recursive: true })
+    await mkdir(stateDir, { recursive: true })
+    const mock = makeMockRunner()
+    const manager = new CleaningManager({
+      stateDir, projectRoot: PROJECT_ROOT, workspaceDir, sessionId: 'session-empty-0338', sessionCreatedAt: Date.now(),
+      auditDir: QUALITY_DIR, pluginVersion: '0.3.38', pythonPath: 'mock-python', runPython: mock.runner,
+    })
+    await manager.init()
+    const empty = manager.getState()
+    expect(empty.input.exists).toBe(false)
+    expect(empty.draft.costColumn).toBe('cost_ms')
+    expect(empty.draft.idColumns).toEqual(['sim_id', 'step'])
+    expect(empty.draft.valueColumns).toEqual(['value'])
+    const rawPath = join(workspaceDir, 'raw.csv')
+    await writeFile(rawPath, readFileSync(join(PROJECT_ROOT, 'examples', 'sample_raw.csv')), 'utf8')
+    const now = Date.now()
+    await utimes(rawPath, new Date(now), new Date(now))
+    await manager.rescanAutoSource()
+    const bound = manager.getState()
+    expect(bound.input.path).toBe(rawPath)
+    expect(bound.rowCount).toBe(30)
+    expect(bound.draft.costColumn).toBe('cost_ms')
+    expect(bound.draft.idColumns).toEqual(['sim_id', 'step'])
+    expect(bound.draft.fillStrategy).toBe('median')
+    expect(bound.draftPresetId).toBe('builtin-default')
+  })
+
+  it('HTTP routes: one-step /api/cleaning/baseline updates gate snapshot read-only and /api/cleaning/derived/clear keeps raw protected', async () => {
+    const ws = await realConversationWorkspace('scidata-0338-http-')
+    const workflow = makeWorkflowRunner({ validate: 'PASS' })
+    const server = await createFloatingServer({
+      stateDir: ws.stateDir,
+      workspaceDir: ws.workspaceDir,
+      sessionId: ws.sessionId,
+      sessionCreatedAt: ws.sessionCreatedAt,
+      auditDir: QUALITY_DIR,
+      projectRoot: PROJECT_ROOT,
+      embedded: REAL_DATA,
+      assets: { js: '', css: '' },
+      version: '0.3.38',
+      pythonPath: 'mock-python',
+      runPython: workflow.runner,
+    })
+    try {
+      const beforeRaw = await readFile(ws.inputPath)
+      const state0 = await (await fetch(`${server.url}api/cleaning/state`)).json() as Record<string, any>
+      const confirmed = await (await fetch(`${server.url}api/cleaning/confirm`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ rules: state0.draft, clientId: 'float-http-0338' }),
+      })).json() as Record<string, any>
+      expect(confirmed.ok).toBe(true)
+      expect(confirmed.run.results.gates.overall).toBe('CROSS_DATASET')
+      expect(workflow.calls).toEqual(['clean', 'validate'])
+      const snap0 = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(snap0.live.drift).toMatchObject({ baselineApplicable: false, needsRebuild: true })
+      expect(snap0.live.gates.overall).toBe('CROSS_DATASET')
+      const cleanedPath = String(confirmed.run.artifacts.cleaned ?? '')
+      const beforeCleaned = await readFile(cleanedPath)
+
+      workflow.calls.length = 0
+      const saved = await (await fetch(`${server.url}api/cleaning/baseline`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ clientId: 'float-http-0338', recheck: true }),
+      })).json() as Record<string, any>
+      expect(saved.ok).toBe(true)
+      expect(workflow.calls).toEqual(['profile', 'validate'])
+      expect(workflow.calls).not.toContain('clean')
+      expect(saved.recheck).toMatchObject({ status: 'PASS', overall: 'PASS', rawUnchanged: true, runId: confirmed.run.id })
+      expect(saved.state.lastRun.id).toBe(confirmed.run.id)
+      expect(saved.state.lastRun.results.gates.overall).toBe('PASS')
+      expect(saved.baseline).toMatchObject({ applicable: true, managed: true })
+      const snap1 = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(snap1.live.gates.overall).toBe('PASS')
+      expect(snap1.live.drift).toMatchObject({ baselineApplicable: true, needsRebuild: false })
+      expect((await readFile(ws.inputPath)).equals(beforeRaw)).toBe(true)
+      expect((await readFile(cleanedPath)).equals(beforeCleaned)).toBe(true)
+
+      // Raw input cannot be deleted through the delete route.
+      const rejectRaw = await fetch(`${server.url}api/cleaning/derived/delete`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ paths: [ws.inputPath], clientId: 'float-http-0338' }),
+      })
+      expect(rejectRaw.status).toBe(403)
+      const rejectBody = await rejectRaw.json() as Record<string, any>
+      expect(rejectBody.code).toBe('RAW_INPUT_PROTECTED')
+
+      const clearedRes = await fetch(`${server.url}api/cleaning/derived/clear`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ clientId: 'float-http-0338' }),
+      })
+      expect(clearedRes.status).toBe(200)
+      const cleared = await clearedRes.json() as Record<string, any>
+      expect(cleared.ok).toBe(true)
+      expect(cleared.deleted.length).toBeGreaterThanOrEqual(1)
+      expect(existsSync(cleanedPath)).toBe(false)
+      expect(existsSync(ws.inputPath)).toBe(true)
+      expect((await readFile(ws.inputPath)).equals(beforeRaw)).toBe(true)
+      expect(cleared.state.lastRun).toBeNull()
+      expect(cleared.state.history).toHaveLength(0)
+      expect(cleared.state.conversation.files.some((file: any) => file.derived)).toBe(false)
+      expect(cleared.state.baseline.applicable).toBe(true)
+      const snap2 = await (await fetch(`${server.url}api/snapshot`)).json() as Record<string, any>
+      expect(snap2.live.rows).toBe(30)
+      expect(snap2.live.input.path).toBe(ws.inputPath)
+    } finally {
+      await server.close()
+    }
   })
 })
