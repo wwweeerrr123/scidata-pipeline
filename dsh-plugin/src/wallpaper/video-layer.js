@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SciData wallpaper / video background layer (0.3.37)
+// SciData wallpaper / video background layer (0.3.38)
 //
 // Independent presentation + playback controller for the DSH 「数据面板」
 // video-only tab. All media protocol/caching lives in media-client.js and the
@@ -59,7 +59,7 @@ function createSciDataWallpaperLayer(React) {
   // its own CSS, so removing or upgrading cleaning/audit UI code can never
   // leave the video background unstyled (and this module works standalone).
   const WALLPAPER_STYLES_ID = 'dsh-sd-wallpaper-styles'
-  const WALLPAPER_STYLES_VERSION = '0.3.37'
+  const WALLPAPER_STYLES_VERSION = '0.3.38'
   function ensureWallpaperStyles() {
     if (typeof document === 'undefined' || !document.head) return undefined
     try {

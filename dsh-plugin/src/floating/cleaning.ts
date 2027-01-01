@@ -132,6 +132,18 @@ export interface CleaningRunRecord {
   readonly results: CleaningRunResults
 }
 
+/** 0.3.38: result of the read-only baseline re-validation (never re-runs clean). */
+export interface BaselineRecheckResult {
+  readonly status: 'PASS' | 'FAIL' | 'NO_RUN' | 'ERROR'
+  readonly overall: string | null
+  readonly gates: Record<string, string> | null
+  readonly checkedAt: string | null
+  readonly runId: string | null
+  readonly validationExitCode: number | null
+  readonly rawUnchanged: boolean | null
+  readonly message: string
+}
+
 export interface CleaningSourceInfo {
   /** 0.3.23: `empty` = current conversation has no real data (never falls back to demo); `auto` = newest raw input in this conversation; `file` = explicitly selected current-conversation file (raw or derived). */
   readonly kind: 'empty' | 'auto' | 'file'
@@ -1647,16 +1659,31 @@ export class CleaningManager {
 
   /** Keep the draft valid for the currently bound dataset after a source/workspace change. */
   private normalizeDraftForDataset(): void {
+    // 0.3.38: before any current-conversation dataset is bound (e.g. DSH boot
+    // before the host attaches the session workspace), never strip cost/id
+    // columns from the draft/defaults. Otherwise a fresh boot would turn
+    // costColumn into "" and idColumns into [] and the later-bound dataset would
+    // show cost_ms as "not cleaned" instead of "numericize/fill only, no clip".
+    if (!this.dataset.input.exists || this.dataset.columns.length === 0) return
     const avail = this.dataset.availableColumns
     const current = this.draft
     const nextCols = current.valueColumns.filter((col) => avail.includes(col))
-    const valueColumns = nextCols.length > 0 ? nextCols : (avail.length > 0 ? [avail[0]] : [])
+    const valueColumns = nextCols.length > 0 ? nextCols : (avail.length > 0 ? [avail[0]] : current.valueColumns)
     const columnsSet = new Set(this.dataset.columns)
     let costColumn = current.costColumn
-    if (costColumn && !columnsSet.has(costColumn)) {
+    if (!costColumn) {
+      // The UI has no control to clear costColumn; heal older/empty-boot drafts
+      // and older persisted state back to the configured/default cost column.
+      const defaultCost = this.defaults.costColumn
+      costColumn = defaultCost && columnsSet.has(defaultCost)
+        ? defaultCost
+        : (avail.find((col) => !valueColumns.includes(col)) ?? '')
+    } else if (!columnsSet.has(costColumn)) {
       costColumn = avail.find((col) => !valueColumns.includes(col)) ?? ''
     }
-    const idColumns = current.idColumns.filter((col) => columnsSet.has(col))
+    const currentIds = current.idColumns.filter((col) => columnsSet.has(col))
+    const defaultIds = this.defaults.idColumns.filter((col) => columnsSet.has(col))
+    const idColumns = currentIds.length > 0 ? currentIds : defaultIds
     const candidate = parseCleaningRules({
       ...current,
       valueColumns: valueColumns.length > 0 ? valueColumns : current.valueColumns,
@@ -2064,6 +2091,59 @@ export class CleaningManager {
     return { state: this.getState(), deleted }
   }
 
+  /**
+   * 0.3.38: clear ALL derived outputs / cleaning records belonging to the
+   * current conversation while keeping every raw input untouched. Deletion
+   * still goes through `deleteDerivedResults` so raw-input protection, scope
+   * checks and run-directory cleanup stay identical to single/batch delete.
+   */
+  async clearAllDerived(
+    clientId?: string | null,
+  ): Promise<{
+    state: CleaningStatePayload
+    deleted: Array<{ path: string; name: string; source: string; runId: string | null; bytes: number }>
+    clearedRuns: number
+  }> {
+    if (!this.sessionLedger) {
+      throw new CleaningError(409, 'SESSION_UNBOUND', '尚未连接当前对话上下文；无法清理派生结果。')
+    }
+    if (this.running) throw new CleaningError(409, 'CLEANING_RUNNING', '已有清洗正在执行，请稍候')
+    if (this.workspaceDir) await this.rescanAutoSource()
+    else await this.refreshAutoSource()
+    await this.loadSources(false)
+    const derivedPaths = this.sessionLedger.files
+      .filter((file) => file.role === 'derived-output' && isDerivedOutputPath(file.path))
+      .map((file) => file.path)
+    let state = this.getState()
+    let deleted: Array<{ path: string; name: string; source: string; runId: string | null; bytes: number }> = []
+    if (derivedPaths.length > 0) {
+      const result = await this.deleteDerivedResults(derivedPaths, clientId)
+      state = result.state
+      deleted = result.deleted
+    }
+    // Remove any leftover cleaning records that belong to this conversation
+    // only (legacy records without sessionId stay untouched); raw inputs and
+    // their independently saved baselines are never modified here.
+    const beforeHistory = this.history.length
+    if (this.sessionId) {
+      this.history = this.history.filter((run) => run.sessionId !== this.sessionId)
+    }
+    const clearedRuns = beforeHistory - this.history.length
+    if (clearedRuns > 0) {
+      this.lastRun = this.history[0] ?? null
+      if (!this.lastRun) this.lastRunLive = null
+      else if (!this.lastRunMatchesDataset()) this.lastRunLive = null
+      this.draftClientId = typeof clientId === 'string' && clientId ? clientId.slice(0, 80) : this.draftClientId
+      this.draftUpdatedAt = this.now().toISOString()
+      await this.refreshAutoSource()
+      await this.loadSources(false)
+      this.normalizeDraftForDataset()
+      await this.persist()
+      state = this.getState()
+    }
+    return { state, deleted, clearedRuns }
+  }
+
   getState(): CleaningStatePayload {
     // 0.3.22: never surface another conversation's confirmed run in this
     // conversation's cleaning panel; legacy records without sessionId stay visible.
@@ -2087,14 +2167,14 @@ export class CleaningManager {
         ? {
             needed: true,
             afterFirstRun: true,
-            label: '保存当前基线并复验',
-            message: `首次确认清洗已完成（保留 ${visibleLastRun?.results.rowsOut ?? 0} 行），但当前输入还没有匹配基线，门禁暂为 ${String(this.baselineInfo.status === 'stale' ? 'STALE_BASELINE' : this.baselineInfo.status === 'missing' ? 'NO_BASELINE' : 'CROSS_DATASET')}；保存当前数据基线并复验即可得到 PASS/FAIL，不会修改原始文件。`,
+            label: '设为当前数据基线并复验',
+            message: `首次确认清洗已完成（保留 ${visibleLastRun?.results.rowsOut ?? 0} 行），但当前输入还没有匹配基线，门禁暂为 ${String(this.baselineInfo.status === 'stale' ? 'STALE_BASELINE' : this.baselineInfo.status === 'missing' ? 'NO_BASELINE' : 'CROSS_DATASET')}；点击「设为当前数据基线并复验」按当前原始文件独立保存基线并只读复验，直接给出 PASS/FAIL，不会自动清洗、不会修改原始文件。`,
           }
         : {
             needed: true,
             afterFirstRun: false,
-            label: '保存当前数据基线',
-            message: this.baselineInfo.message,
+            label: '设为当前数据基线并复验',
+            message: `${this.baselineInfo.message} 点击「设为当前数据基线并复验」按当前原始文件独立保存基线并只读复验，不会自动清洗、不会修改原始文件。`,
           }
     return {
       ok: true,
@@ -2274,13 +2354,205 @@ export class CleaningManager {
   }
 
   /**
+   * 0.3.38: read-only re-validation of the last confirmed run against the
+   * freshly saved baseline. It NEVER invokes Python `clean` and never writes
+   * to the original input; it only runs Python `validate --baseline` against
+   * existing run artifacts and updates the gate snapshot (PASS/FAIL).
+   */
+  private async recheckLastRunReadonly(baseline: BaselineCompatibility, rawShaBefore: string): Promise<BaselineRecheckResult> {
+    const checkedAt = this.now().toISOString()
+    const run = this.lastRun
+    if (!run || !this.lastRunMatchesDataset()) {
+      return {
+        status: 'NO_RUN', overall: null, gates: null, checkedAt,
+        runId: run?.id ?? null, validationExitCode: null, rawUnchanged: null,
+        message: '基线已保存；尚无当前原始文件的已确认清洗结果可复验（未自动清洗、未修改原始文件）',
+      }
+    }
+    if (!baseline.applicable || !baseline.path || !existsSync(baseline.path)) {
+      return {
+        status: 'ERROR', overall: null, gates: null, checkedAt,
+        runId: run.id, validationExitCode: null, rawUnchanged: null,
+        message: '基线已保存，但无法定位当前输入的基线契约文件，未能只读复验（未重新清洗、未修改原始文件）',
+      }
+    }
+    const fail = (message: string, rawUnchanged: boolean | null = null, validationExitCode: number | null = null, gates: Record<string, string> | null = null): BaselineRecheckResult => ({
+      status: 'ERROR', overall: gates?.overall ?? null, gates, checkedAt: this.now().toISOString(),
+      runId: run.id, validationExitCode, rawUnchanged, message,
+    })
+    const inputPath = run.input.path
+    const beforeSha = await sha256File(inputPath)
+    const beforeBytes = await fileBytes(inputPath)
+    if (!beforeSha || beforeSha !== rawShaBefore || (run.input.sha256Before && beforeSha !== run.input.sha256Before)) {
+      return {
+        ...fail('原始输入文件已变化，无法按当前基线复验（未重新清洗、未修改原始文件）', false),
+        status: 'ERROR',
+      }
+    }
+    const artifacts = run.artifacts
+    const runDir = artifacts?.dir
+    const configPath = artifacts?.config
+    const summaryPath = artifacts?.summary
+    const manifestPath = artifacts?.manifest
+    if (!runDir || !existsSync(runDir) || !configPath || !existsSync(configPath) || !summaryPath || !manifestPath) {
+      return fail('最近一次确认清洗的产物目录/配置不完整，无法只读复验（未重新清洗、未修改原始文件）')
+    }
+    const summary = existsSync(summaryPath) ? await readJsonRecord(summaryPath) : null
+    const manifest = existsSync(manifestPath) ? await readJsonRecord(manifestPath) : null
+    if (!summary && !manifest) return fail('最近一次确认清洗的 summary / manifest 产物缺失，无法只读复验')
+    // Reuse the normalized validation input/config when CSV used non-pandas
+    // missing markers; otherwise validate the original run config directly.
+    let validateConfigPath = configPath
+    const validationInput = run.validationInput
+    if (validationInput?.normalized) {
+      const savedConfig = join(runDir, 'validate-config.yaml')
+      if (existsSync(savedConfig)) validateConfigPath = savedConfig
+      else if (validationInput.path && existsSync(validationInput.path)) {
+        try {
+          const parsed = parseYaml(await readFile(configPath, 'utf8')) as unknown
+          const configObj = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+            ? parsed as Record<string, unknown>
+            : {}
+          await writeFileAtomic(savedConfig, stringifyYaml({ ...configObj, input: validationInput.path }))
+          validateConfigPath = savedConfig
+        } catch { validateConfigPath = configPath }
+      }
+    }
+    const validationPath = artifacts.validation && artifacts.validation.trim() !== ''
+      ? artifacts.validation
+      : join(runDir, 'validation.json')
+    let validationExitCode: number | null = null
+    try {
+      await mkdir(dirname(validationPath), { recursive: true })
+      const python = await this.resolvePython()
+      const result = await this.runPythonImpl({
+        python,
+        args: ['-m', 'scidata_pipeline', 'validate', '--config', validateConfigPath, '--json', '--report', validationPath, '--baseline', baseline.path],
+        cwd: this.pythonCwd(),
+        env: this.pythonEnv(),
+        timeoutMs: this.timeoutMs,
+        signal: this.runAbort?.signal,
+      })
+      validationExitCode = result.exitCode
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return fail(`只读复验无法执行：${message.slice(0, 300)}（未重新清洗、未修改原始文件）`)
+    }
+    if (this.cancelRequested || this.runAbort?.signal.aborted) {
+      return fail('已取消只读复验（未重新清洗、原始文件未改动）')
+    }
+    const afterSha = await sha256File(inputPath)
+    const afterBytes = await fileBytes(inputPath)
+    const rawUnchanged = Boolean(beforeSha && afterSha && afterSha === beforeSha && afterBytes === beforeBytes && afterSha === rawShaBefore)
+    if (!rawUnchanged) {
+      return { ...fail('只读复验期间检测到原始输入文件发生变化，已中止（未重新清洗）', false, validationExitCode), status: 'FAIL' }
+    }
+    if (!existsSync(validationPath)) {
+      return {
+        status: 'FAIL', overall: 'FAIL', gates: null, checkedAt: this.now().toISOString(),
+        runId: run.id, validationExitCode, rawUnchanged,
+        message: `只读复验未生成校验报告（exit ${validationExitCode ?? 'n/a'}；未重新清洗、原始文件未改动）`,
+      }
+    }
+    const validation = await readJsonRecord(validationPath)
+    if (!validation) {
+      return {
+        status: 'FAIL', overall: 'FAIL', gates: null, checkedAt: this.now().toISOString(),
+        runId: run.id, validationExitCode, rawUnchanged,
+        message: '只读复验报告无法解析（未重新清洗、原始文件未改动）',
+      }
+    }
+    try {
+      const { audit } = await this.buildBaselineAwareAudit({
+        summary,
+        manifest,
+        validation,
+        baseline,
+        columnsFallback: this.dataset.columns,
+      })
+      const rawGates = (audit.gates && typeof audit.gates === 'object' ? audit.gates : {}) as Record<string, unknown>
+      const gates: Record<string, string> = {}
+      for (const [key, value] of Object.entries(rawGates)) gates[key] = String(value ?? '')
+      const fallbackOverall = validation.ok === true ? 'PASS' : 'FAIL'
+      const overall = String(gates.overall || fallbackOverall).toUpperCase()
+      const status: 'PASS' | 'FAIL' = overall === 'PASS' ? 'PASS' : 'FAIL'
+      const fingerprint = typeof audit.fingerprint === 'string' ? audit.fingerprint : run.results.fingerprint
+      const updatedRun: CleaningRunRecord = {
+        ...run,
+        validationExitCode,
+        artifacts: { ...run.artifacts, validation: validationPath },
+        results: { ...run.results, gates, fingerprint },
+      }
+      const nowIso = this.now().toISOString()
+      const existingLive = (this.lastRunLive && typeof this.lastRunLive === 'object' ? this.lastRunLive : null) as JsonObject | null
+      const prevCleaningRun = existingLive && existingLive.cleaningRun && typeof existingLive.cleaningRun === 'object'
+        ? existingLive.cleaningRun as JsonObject
+        : null
+      const live: JsonObject = {
+        ...audit,
+        checkedAt: nowIso,
+        dir: runDir,
+        source: 'cleaning-run',
+        cleaningRun: prevCleaningRun ?? {
+          id: run.id,
+          createdAt: run.createdAt,
+          triggeredBy: 'explicit-confirm',
+          presetName: run.presetName,
+          summary: cleaningRuleSummary(run.rules),
+          inputUnchanged: rawUnchanged,
+          outputDir: runDir,
+        },
+      }
+      // Keep trace.json's baseline snapshot in sync with the read-only recheck;
+      // otherwise a later manual refresh/restart would reload the old
+      // cross-dataset baseline from trace and revert PASS/FAIL back to CROSS_DATASET.
+      const tracePath = run.artifacts.trace
+      if (tracePath && tracePath.trim() !== '') {
+        const traceBefore = existsSync(tracePath) ? await readJsonRecord(tracePath) : null
+        const traceNext: JsonObject = {
+          ...(traceBefore ?? {}),
+          baseline,
+          validationExitCode,
+          artifacts: updatedRun.artifacts,
+          results: updatedRun.results as unknown as JsonObject,
+          live,
+          baselineRecheck: {
+            status,
+            overall: String(gates.overall ?? overall),
+            checkedAt: nowIso,
+            validationExitCode,
+            rawUnchanged,
+            note: 'one-step baseline save + read-only validate --baseline; never re-ran clean or modified raw input',
+          },
+        }
+        await writeFileAtomic(tracePath, `${JSON.stringify(traceNext, null, 2)}\n`)
+      }
+      this.lastRun = updatedRun
+      this.lastRunLive = live
+      this.history = this.history.map((item) => (item.id === run.id ? updatedRun : item))
+      const message = status === 'PASS'
+        ? '只读复验 PASS：基线已保存并复验通过（未重新清洗、原始文件未改动）'
+        : `只读复验 FAIL：门禁 schema=${gates.schema ?? '—'} · quality=${gates.quality ?? '—'} · drift=${gates.drift ?? '—'}（未重新清洗、原始文件未改动）`
+      return { status, overall: String(gates.overall ?? overall), gates, checkedAt: nowIso, runId: run.id, validationExitCode, rawUnchanged, message }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return fail(`只读复验审计组装失败：${message.slice(0, 300)}（未重新清洗、原始文件未改动）`, rawUnchanged, validationExitCode)
+    }
+  }
+
+  /**
    * 0.3.21: explicitly rebuild and save a managed baseline contract for the
    * active input. Writes only to stateDir/baselines (never to the original
    * input/config or repository files) and runs only the read-only Python
    * `profile` CLI. The resulting contract is reused by confirm/validate so
    * drift gates return real PASS/FAIL instead of staying CROSS_DATASET.
+   *
+   * 0.3.38: one-step baseline: after saving this input's own baseline, the
+   * last confirmed run (when present for the same input) is immediately
+   * re-validated read-only via Python `validate --baseline` to return
+   * PASS/FAIL. No `clean` is run, no raw file is modified.
    */
-  async rebuildBaseline(): Promise<{ state: CleaningStatePayload; baseline: BaselineCompatibility; record: CleaningBaselineRecord }> {
+  async rebuildBaseline(options: { recheck?: boolean } = {}): Promise<{ state: CleaningStatePayload; baseline: BaselineCompatibility; record: CleaningBaselineRecord; recheck: BaselineRecheckResult }> {
     if (this.running) throw new CleaningError(409, 'CLEANING_RUNNING', '已有清洗正在执行，请稍候')
     if (this.workspaceDir) await this.rescanAutoSource()
     await this.loadSources(false)
@@ -2385,13 +2657,22 @@ export class CleaningManager {
         this.normalizeComparePath(item.inputPath) === this.normalizeComparePath(inputPath)
         && item.inputSha256 === beforeSha
       this.baselines = [record, ...this.baselines.filter((item) => !sameDataset(item))].slice(0, MAX_BASELINES)
+      const baseline = await this.refreshBaselineInfo()
+      let recheck: BaselineRecheckResult = {
+        status: 'NO_RUN', overall: null, gates: null, checkedAt: this.now().toISOString(),
+        runId: null, validationExitCode: null, rawUnchanged: null,
+        message: '基线已保存（未请求只读复验）',
+      }
+      if (options.recheck !== false) {
+        this.phase = 'validating'
+        recheck = await this.recheckLastRunReadonly(baseline, beforeSha)
+      }
       this.running = false
       this.phase = null
       this.runAbort = null
       this.cancelRequested = false
       await this.persist()
-      const baseline = await this.refreshBaselineInfo()
-      return { state: this.getState(), baseline, record }
+      return { state: this.getState(), baseline, record, recheck }
     } catch (error) {
       const cancelled = this.cancelRequested || (error instanceof Error && error.message.includes('CLEANING_CANCELLED'))
       this.cancelRequested = false
@@ -2938,6 +3219,78 @@ export class CleaningManager {
     return this.getState()
   }
 
+  /**
+   * 0.3.36/0.3.38 shared read-only audit assembly: build the live audit from
+   * existing artifacts + validation report and overlay the active input's
+   * managed baseline metadata. Used by both explicit confirm and read-only
+   * baseline re-validation so both paths return identical gates/drift shapes.
+   */
+  private async buildBaselineAwareAudit(args: {
+    summary: JsonObject | null
+    manifest: JsonObject | null
+    validation: JsonObject | null
+    baseline: BaselineCompatibility
+    columnsFallback?: readonly string[]
+  }): Promise<{ audit: JsonObject; contractSha: string | null }> {
+    const contractPath = args.baseline.applicable ? args.baseline.path : null
+    const contractSha = contractPath ? await sha256File(contractPath) : null
+    let audit = buildAuditFromArtifacts({
+      summary: args.summary,
+      manifest: args.manifest,
+      validation: args.validation,
+      contractSha256: args.baseline.applicable && contractSha ? `sha256:${contractSha}` : null,
+    }) as JsonObject
+    if (audit.available !== true || audit.readonly !== true) {
+      throw new CleaningError(500, 'AUDIT_INVALID', '派生清洗结果的只读审计快照无效')
+    }
+    audit = this.patchCrossDatasetAudit({
+      audit,
+      baseline: args.baseline,
+      validation: args.validation,
+      summary: args.summary,
+      manifest: args.manifest,
+      columnsFallback: args.columnsFallback ?? this.dataset.columns,
+    })
+    const auditDrift = (audit.drift && typeof audit.drift === 'object' ? audit.drift : {}) as JsonObject
+    const auditContract = (audit.contract && typeof audit.contract === 'object' ? audit.contract : {}) as JsonObject
+    audit = {
+      ...audit,
+      drift: {
+        ...auditDrift,
+        baselineApplicable: args.baseline.applicable,
+        baselineStatus: args.baseline.status,
+        baselineSource: args.baseline.source,
+        baselineRows: args.baseline.rows,
+        baselineManaged: args.baseline.managed === true,
+        baselineCreatedAt: args.baseline.createdAt ?? null,
+        baselineInputSha256: args.baseline.inputSha256 ?? null,
+        baselineContractSha256: args.baseline.contractSha256 ?? null,
+        needsRebuild: !args.baseline.applicable,
+        message: args.baseline.message,
+      },
+      baseline: args.baseline,
+      contract: {
+        ...auditContract,
+        sha256: args.baseline.applicable && contractSha ? `sha256:${contractSha}` : null,
+        baselineSource: args.baseline.source,
+        baselineApplicable: args.baseline.applicable,
+        baselineStatus: args.baseline.status,
+        baselineManaged: args.baseline.managed === true,
+        baselineCreatedAt: args.baseline.createdAt ?? null,
+        needsRebuild: !args.baseline.applicable,
+        message: args.baseline.message,
+      },
+      validationDetails: args.validation ? {
+        ok: args.validation.ok ?? null,
+        schema: args.validation.schema ?? null,
+        quality: args.validation.quality ?? null,
+        driftStatus: args.validation.drift && typeof args.validation.drift === 'object' ? (args.validation.drift as JsonObject).status ?? null : null,
+        driftSummary: args.validation.drift && typeof args.validation.drift === 'object' ? (args.validation.drift as JsonObject).summary ?? null : null,
+      } : null,
+    }
+    return { audit, contractSha }
+  }
+
   async confirm(input: {
     rules?: unknown
     clientId?: string | null
@@ -3085,61 +3438,13 @@ export class CleaningManager {
       const manifest = await readJsonRecord(manifestPath)
       if (!summary && !manifest) throw new CleaningError(500, 'ARTIFACTS_MISSING', 'Python 清洗未生成 summary / manifest 产物')
       const validation = existsSync(validationPath) ? await readJsonRecord(validationPath) : null
-      const contractSha = contractPath ? await sha256File(contractPath) : null
-      let audit = buildAuditFromArtifacts({
+      const { audit } = await this.buildBaselineAwareAudit({
         summary,
         manifest,
         validation,
-        contractSha256: baseline.applicable && contractSha ? `sha256:${contractSha}` : null,
-      }) as JsonObject
-      if (audit.available !== true || audit.readonly !== true) {
-        throw new CleaningError(500, 'AUDIT_INVALID', '派生清洗结果的只读审计快照无效')
-      }
-      audit = this.patchCrossDatasetAudit({
-        audit,
         baseline,
-        validation,
-        summary,
-        manifest,
         columnsFallback: this.dataset.columns,
       })
-      const auditDrift = (audit.drift && typeof audit.drift === 'object' ? audit.drift : {}) as JsonObject
-      const auditContract = (audit.contract && typeof audit.contract === 'object' ? audit.contract : {}) as JsonObject
-      audit = {
-        ...audit,
-        drift: {
-          ...auditDrift,
-          baselineApplicable: baseline.applicable,
-          baselineStatus: baseline.status,
-          baselineSource: baseline.source,
-          baselineRows: baseline.rows,
-          baselineManaged: baseline.managed === true,
-          baselineCreatedAt: baseline.createdAt ?? null,
-          baselineInputSha256: baseline.inputSha256 ?? null,
-          baselineContractSha256: baseline.contractSha256 ?? null,
-          needsRebuild: !baseline.applicable,
-          message: baseline.message,
-        },
-        baseline,
-        contract: {
-          ...auditContract,
-          sha256: baseline.applicable && contractSha ? `sha256:${contractSha}` : null,
-          baselineSource: baseline.source,
-          baselineApplicable: baseline.applicable,
-          baselineStatus: baseline.status,
-          baselineManaged: baseline.managed === true,
-          baselineCreatedAt: baseline.createdAt ?? null,
-          needsRebuild: !baseline.applicable,
-          message: baseline.message,
-        },
-        validationDetails: validation ? {
-          ok: validation.ok ?? null,
-          schema: validation.schema ?? null,
-          quality: validation.quality ?? null,
-          driftStatus: validation.drift && typeof validation.drift === 'object' ? (validation.drift as JsonObject).status ?? null : null,
-          driftSummary: validation.drift && typeof validation.drift === 'object' ? (validation.drift as JsonObject).summary ?? null : null,
-        } : null,
-      }
       const cleaning = (audit.cleaning && typeof audit.cleaning === 'object' ? audit.cleaning : {}) as JsonObject
       const gates = (audit.gates && typeof audit.gates === 'object' ? audit.gates : {}) as Record<string, string>
       const summaryRec = (audit.summary && typeof audit.summary === 'object' ? audit.summary : {}) as JsonObject

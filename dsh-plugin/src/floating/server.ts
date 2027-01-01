@@ -608,6 +608,32 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         })
         return
       }
+      if (method === 'POST' && path === '/api/cleaning/derived/clear') {
+        // 0.3.38: clear ALL derived results/records of the current conversation
+        // after explicit confirmation. Raw inputs stay protected server-side.
+        const body = await readJsonObject(req)
+        const result = await cleaning.clearAllDerived(typeof body.clientId === 'string' ? body.clientId : null)
+        activeDatasetKey = ''
+        await syncActiveDatasetSnapshot(true)
+        bump()
+        broadcast('update', { revision, liveCheckedAt: cached.floating.liveCheckedAt, source, liveRefreshError })
+        announceCleaning('derived-cleared', {
+          count: result.deleted.length,
+          runs: result.clearedRuns,
+          names: result.deleted.map((item) => item.name),
+          sourceKind: result.state.source.kind,
+          path: result.state.input.path,
+        })
+        sendJson(res, 200, {
+          ok: true,
+          revision,
+          cleaningRevision,
+          state: result.state,
+          deleted: result.deleted,
+          clearedRuns: result.clearedRuns,
+        })
+        return
+      }
       if (method === 'POST' && path === '/api/cleaning/confirm') {
         const body = await readJsonObject(req)
         const result = await cleaning.confirm({
@@ -634,9 +660,12 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         return
       }
       if (method === 'POST' && path === '/api/cleaning/baseline') {
-        // 0.3.21: explicitly rebuild/save the active dataset baseline (read-only
-        // profile of current input, stored in plugin stateDir). Never runs clean.
-        const result = await cleaning.rebuildBaseline()
+        // 0.3.38: one-step baseline — save this input's own read-only baseline
+        // via Python profile, then immediately re-validate the last confirmed
+        // run read-only (Python validate --baseline) for PASS/FAIL. Never runs
+        // clean, never modifies the original input/config.
+        const body = await readJsonObject(req)
+        const result = await cleaning.rebuildBaseline({ recheck: body.recheck !== false })
         activeDatasetKey = ''
         await syncActiveDatasetSnapshot(true)
         bump()
@@ -645,6 +674,8 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           path: result.baseline.path,
           managed: result.baseline.managed === true,
           rows: result.baseline.rows,
+          recheck: result.recheck.status,
+          overall: result.recheck.overall,
         })
         sendJson(res, 200, {
           ok: true,
@@ -653,6 +684,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           state: result.state,
           baseline: result.baseline,
           record: result.record,
+          recheck: result.recheck,
         })
         return
       }

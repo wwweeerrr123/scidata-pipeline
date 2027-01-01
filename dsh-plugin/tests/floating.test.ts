@@ -45,6 +45,9 @@ import {
   bubbleChartSvg,
   bubbleMetrics,
   buildItems,
+  buildReadonlyAuditReportJson,
+  buildReadonlyAuditReportMarkdown,
+  buildReadonlyAuditSummary,
   bootFloatingApp,
   cellComposition,
   cleanerRulesOriginHint,
@@ -645,7 +648,7 @@ describe('floating host helpers', () => {
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.37')
+      expect(snapshot.pluginVersion).toBe('0.3.38')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)
@@ -1072,6 +1075,77 @@ describe('floating app (jsdom DOM behaviour)', () => {
         }
         return cleanJson(cleanState)
       }
+      if (url.endsWith('/api/cleaning/baseline')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        cleaningPosts.push({ url, body })
+        const baseline = {
+          applicable: true, status: 'applicable', managed: true, source: cleanState.input?.name ?? 'raw.csv',
+          rows: cleanState.rowCount ?? 0, path: 'state/baselines/raw/contract.yaml', createdAt: '2026-12-27T05:20:00.000Z',
+          inputSha256: cleanState.input?.sha256 ?? 'b'.repeat(64), contractSha256: 'd'.repeat(64),
+          message: '已保存当前原始文件独立基线',
+        }
+        cleanState.baseline = baseline
+        cleanState.baselineManaged = true
+        cleanState.baselineCreatedAt = baseline.createdAt
+        cleanState.baselineInputSha256 = baseline.inputSha256
+        cleanState.baselineCanRebuild = true
+        cleanState.baselineSuggestion = null
+        cleanState.lastRunNeedsRecheck = false
+        let recheck: Record<string, any> = {
+          status: 'NO_RUN', overall: null, gates: null, checkedAt: baseline.createdAt, runId: null,
+          validationExitCode: null, rawUnchanged: null,
+          message: '基线已保存；尚无当前原始文件的已确认清洗结果可复验（未自动清洗、未修改原始文件）',
+        }
+        if (cleanState.lastRun && cleanState.lastRun.input?.path === cleanState.input?.path) {
+          recheck = {
+            status: 'PASS', overall: 'PASS', gates: { schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' },
+            checkedAt: baseline.createdAt, runId: cleanState.lastRun.id, validationExitCode: 0, rawUnchanged: true,
+            message: '只读复验 PASS：基线已保存并复验通过（未重新清洗、原始文件未改动）',
+          }
+          cleanState.lastRun = { ...cleanState.lastRun, results: { ...cleanState.lastRun.results, gates: recheck.gates } }
+          if (Array.isArray(cleanState.history) && cleanState.history.length > 0) cleanState.history[0] = cleanState.lastRun
+        }
+        return cleanJson({ ok: true, revision: 10, cleaningRevision: 2, state: cleanState, baseline, record: { id: 'baseline-x', inputPath: cleanState.input?.path, inputName: cleanState.input?.name }, recheck })
+      }
+      if (url.endsWith('/api/cleaning/derived/clear')) {
+        const body = JSON.parse(String(init?.body ?? '{}'))
+        cleaningPosts.push({ url, body })
+        const conv = cleanState.conversation as Record<string, any> | undefined
+        if (!conv?.files) return cleanJson({ ok: false, error: 'no conversation fixture' }, 409)
+        const files = conv.files as Array<Record<string, any>>
+        const deleted: Array<Record<string, any>> = []
+        const kept: Array<Record<string, any>> = []
+        for (const file of files) {
+          if (file.derived === true || file.role === 'derived-output') deleted.push({ path: file.path, name: file.name, role: file.role })
+          else kept.push(file)
+        }
+        const latestRaw = kept.find((file) => file.role === 'raw-input') ?? kept[0] ?? null
+        for (const file of kept) {
+          file.latest = file.path === latestRaw?.path
+          file.status = file.latest ? 'latest' : 'history'
+          file.selected = file.path === latestRaw?.path
+        }
+        conv.files = kept
+        conv.total = kept.length
+        conv.rawCount = kept.filter((file) => file.role === 'raw-input').length
+        conv.derivedCount = 0
+        conv.selectedPath = latestRaw?.path ?? null
+        conv.latestPath = latestRaw?.path ?? null
+        conv.latestName = latestRaw?.name ?? null
+        conv.mode = 'latest'
+        cleanState.sourceMode = 'latest'
+        if (latestRaw) {
+          cleanState.input = { path: latestRaw.path, name: latestRaw.name, exists: true, bytes: latestRaw.bytes ?? 0, sha256: 'b'.repeat(64) }
+          cleanState.source = {
+            kind: 'auto', mode: 'latest', bound: true, auto: true, exists: true,
+            label: `当前对话最新原始输入（${latestRaw.name}）`, path: latestRaw.path, bytes: latestRaw.bytes ?? 0, sha256: 'b'.repeat(64),
+            format: latestRaw.format ?? 'csv', derived: false, role: 'raw-input',
+          }
+        }
+        cleanState.lastRun = null
+        cleanState.history = []
+        return cleanJson({ ok: true, revision: 11, cleaningRevision: 3, state: cleanState, deleted, clearedRuns: 1 })
+      }
       if (url.endsWith('/api/cleaning/derived/delete')) {
         const body = JSON.parse(String(init?.body ?? '{}'))
         cleaningPosts.push({ url, body })
@@ -1479,10 +1553,24 @@ describe('floating app (jsdom DOM behaviour)', () => {
     const list = cleaner.querySelector<HTMLElement>('[data-role="cleaner-conversation-list"]')!
     expect(list).not.toBeNull()
     expect(cleaner.querySelector('[data-source-group]')).toBeNull()
-    const items = [...list.querySelectorAll<HTMLButtonElement>('[data-act="cleaning-source-select"]')]
+    const listWrap = () => cleaner.querySelector<HTMLElement>('[data-role="cleaner-conversation-history"]')!
+    // 0.3.38: current-conversation derived results are collapsed by default; the
+    // section header shows the count and expands on demand.
+    const collapsedItems = [...listWrap().querySelectorAll<HTMLButtonElement>('[data-act="cleaning-source-select"]')]
+    expect(collapsedItems).toHaveLength(2)
+    expect(collapsedItems.map((item) => item.querySelector('.cl-src-name')?.textContent)).toEqual(['latest.jsonl', 'raw.csv'])
+    expect(listWrap().querySelector('.cl-src-row[data-source-role="derived-output"]')).toBeNull()
+    const derivedToggle = listWrap().querySelector<HTMLButtonElement>('[data-role="derived-section-toggle"]')!
+    expect(derivedToggle).not.toBeNull()
+    expect(derivedToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(derivedToggle.textContent).toContain('派生结果')
+    expect(derivedToggle.textContent).toContain('1 个')
+    expect(derivedToggle.textContent).toContain('默认折叠')
+    derivedToggle.click()
+    const items = [...listWrap().querySelectorAll<HTMLButtonElement>('[data-act="cleaning-source-select"]')]
     expect(items).toHaveLength(3)
-    // Single list sorted newest-first: derived (3000), latest raw (2000), older raw (1000).
-    expect(items.map((item) => item.querySelector('.cl-src-name')?.textContent)).toEqual(['cleaned.csv', 'latest.jsonl', 'raw.csv'])
+    // Raw inputs keep newest-first order; the expanded derived section follows.
+    expect(items.map((item) => item.querySelector('.cl-src-name')?.textContent)).toEqual(['latest.jsonl', 'raw.csv', 'cleaned.csv'])
     const latestItem = items.find((item) => item.dataset.path === latestRaw.path)!
     expect(latestItem.textContent).toContain('latest.jsonl')
     expect(latestItem.textContent).toContain('2 行')
@@ -1501,8 +1589,10 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(derivedItem.textContent).toContain('派生结果')
     expect(derivedItem.textContent).toContain('3 行')
     expect(derivedItem.textContent).toContain('out/batch-1/cleaned/cleaned.csv')
+    const listNow = cleaner.querySelector<HTMLElement>('[data-role="cleaner-conversation-list"]')!
+    expect(listNow.querySelector('[data-role="clear-all-derived-btn"]')?.textContent).toContain('清理全部派生（保留原始）')
     // Raw rows are protected: no delete button, no batch checkbox.
-    const rawRows = [...list.querySelectorAll<HTMLElement>('.cl-src-row[data-source-role="raw-input"]')]
+    const rawRows = [...listNow.querySelectorAll<HTMLElement>('.cl-src-row[data-source-role="raw-input"]')]
     expect(rawRows).toHaveLength(2)
     for (const row of rawRows) {
       expect(row.querySelector('.cl-src-del')).toBeNull()
@@ -1510,13 +1600,13 @@ describe('floating app (jsdom DOM behaviour)', () => {
       expect(row.querySelector('.cl-src-protected')?.textContent).toContain('原始输入 · 受保护')
     }
     // Derived row exposes single delete only (no per-row 选中 checkbox); toolbar keeps protected select-all.
-    const derivedRow = list.querySelector<HTMLElement>(`.cl-src-row[data-path="${derived.path}"]`)!
+    const derivedRow = listNow.querySelector<HTMLElement>(`.cl-src-row[data-path="${derived.path}"]`)!
     expect(derivedRow.querySelector('.cl-src-del')?.textContent).toContain('删除')
     expect(derivedRow.querySelector('.cl-derived-check')).toBeNull()
     expect(derivedRow.querySelector('[data-clean-field="derived-check"]')).toBeNull()
-    expect(list.querySelector('.cl-derived-check')).toBeNull()
-    expect(list.querySelector('[data-clean-field="derived-check-all"]')).not.toBeNull()
-    expect(list.querySelector<HTMLButtonElement>('[data-role="delete-selected-btn"]')?.disabled).toBe(true)
+    expect(listNow.querySelector('.cl-derived-check')).toBeNull()
+    expect(listNow.querySelector('[data-clean-field="derived-check-all"]')).not.toBeNull()
+    expect(listNow.querySelector<HTMLButtonElement>('[data-role="delete-selected-btn"]')?.disabled).toBe(true)
     expect(cleaner.querySelector('[data-role="cleaner-advanced"]')?.textContent).toContain('高级：按路径选择本对话文件')
     expect(cleaner.querySelector('[data-role="cleaner-source-path"]')).not.toBeNull()
 
@@ -1632,6 +1722,17 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="raw-input"]')).toHaveLength(2)
     expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="raw-input"] [data-clean-field="derived-check"]')).toHaveLength(0)
     expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="raw-input"] .cl-src-del')).toHaveLength(0)
+    // 0.3.38: derived results can be collapsed; header shows count and expands on demand.
+    // (This test suite shares one booted DOM, so collapse first if a prior test expanded it.)
+    const toggleBefore = cleaner.querySelector<HTMLButtonElement>('[data-role="derived-section-toggle"]')!
+    expect(toggleBefore).not.toBeNull()
+    if (toggleBefore.getAttribute('aria-expanded') === 'true') toggleBefore.click()
+    expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="derived-output"]')).toHaveLength(0)
+    const derivedToggle = cleaner.querySelector<HTMLButtonElement>('[data-role="derived-section-toggle"]')!
+    expect(derivedToggle).not.toBeNull()
+    expect(derivedToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(derivedToggle.textContent).toContain('2 个')
+    derivedToggle.click()
     // 0.3.24: derived cards no longer render a per-row 选中 checkbox; only the top select-all remains.
     expect(cleaner.querySelectorAll('.cl-src-row[data-source-role="derived-output"] .cl-src-del')).toHaveLength(2)
     expect(cleaner.querySelectorAll('.cl-derived-check')).toHaveLength(0)
@@ -1640,6 +1741,7 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(deleteSelected).not.toBeNull()
     expect(deleteSelected.disabled).toBe(true)
     expect(deleteSelected.textContent).toContain('删除所选（0）')
+    expect(cleaner.querySelector('[data-role="clear-all-derived-btn"]')?.textContent).toContain('清理全部派生（保留原始）')
 
     // The top select-all remains the only batch selector and only selects derived rows.
     const selectAll = cleaner.querySelector<HTMLInputElement>('[data-clean-field="derived-check-all"]')!
@@ -1648,7 +1750,8 @@ describe('floating app (jsdom DOM behaviour)', () => {
     expect(deleteSelected.disabled).toBe(false)
     expect(deleteSelected.textContent).toContain('删除所选（2）')
     expect(cleaner.textContent).toContain('全选派生')
-    expect(cleaner.textContent).toContain('全选派生 → 删除所选')
+    expect(cleaner.textContent).toContain('全选派生后删除所选')
+    expect(cleaner.textContent).toContain('清理全部派生（保留原始）')
     expect(cleaner.querySelectorAll('.cl-derived-check')).toHaveLength(0)
 
     // Batch delete asks for confirmation, lists only derived files, and does nothing before confirm.
@@ -1723,6 +1826,428 @@ describe('floating app (jsdom DOM behaviour)', () => {
     } finally {
       if (originalDescriptor) Object.defineProperty(proto, 'scrollTop', originalDescriptor)
       else delete (proto as unknown as { scrollTop?: unknown }).scrollTop
+    }
+  })
+
+  it('0.3.38: one-step baseline save + read-only PASS recheck, rule diff/restore, slider-number sync & column action labels', async () => {
+    const rawPath = 'C:/ws/clean36/raw.csv'
+    const rawFile = {
+      path: rawPath, name: 'raw.csv', relativePath: 'clean36/raw.csv', batch: 'clean36',
+      format: 'csv', formatLabel: 'CSV', bytes: 581, rowCount: 36, modifiedAt: '2026-12-29T02:20:00.000Z', modifiedMs: 2000,
+      role: 'raw-input', roleLabel: '原始输入', latest: true, status: 'latest', derived: false, selected: true,
+      sourceLabel: '本对话工作区产出', runId: null, deletable: false, baselineSaved: false,
+    }
+    const run = {
+      id: 'clean-20261229051200-abc123', schema: 'scidata-cleaning-trace/v1', createdAt: '2026-12-29T05:12:00.000Z', triggeredBy: 'explicit-confirm',
+      rules: { ...cleanDefaults }, presetId: 'builtin-default', presetName: '内置默认（与对话同源）',
+      input: { path: rawPath, name: 'raw.csv', sha256Before: 'a'.repeat(64), sha256After: 'a'.repeat(64), bytesBefore: 581, bytesAfter: 581, unchanged: true },
+      config: { path: 'state/run/config.yaml', sha256: 'c'.repeat(64) },
+      artifacts: { dir: 'state/cleaning-runs/run-a', config: 'state/run/config.yaml', cleaned: 'state/run/cleaned.csv', summary: 'state/run/summary.json', manifest: 'state/run/manifest.json', validation: null, trace: 'state/run/trace.json' },
+      python: { executable: 'python', exitCode: 0 }, validationExitCode: 0, durationMs: 35,
+      results: { rowsIn: 36, rowsOut: 36, rowsDropped: 0, missingCells: 4, missingRate: 0.0278, retainedRatio: 1, filled: 4, clipped: 2, fillStrategy: 'median', outlierMethod: 'iqr', gates: { schema: 'OK', quality: 'OK', drift: 'CROSS_DATASET', overall: 'CROSS_DATASET' }, fingerprint: 'sha256:oldrun', samples: 36, primaryMetric: 'value', primaryMean: 100.66 },
+    }
+    cleanState.sourceMode = 'latest'
+    cleanState.session = { bound: true, createdAt: '2026-12-29T02:00:00.000Z', workspaceDir: 'C:/ws' }
+    cleanState.conversation = {
+      bound: true, isolated: true, label: '当前对话隔离', note: '仅展示当前对话内产生的数据（1 个：1 原始 / 0 派生），不跨对话扫描',
+      createdAt: '2026-12-29T02:00:00.000Z', workspaceDir: 'C:/ws', mode: 'latest',
+      latestPath: rawPath, latestName: 'raw.csv', selectedPath: rawPath, total: 1, rawCount: 1, derivedCount: 0, groups: [], files: [rawFile],
+    }
+    cleanState.columns = ['sim_id', 'step', 'value', 'cost_ms']
+    cleanState.availableColumns = ['value', 'cost_ms']
+    cleanState.numericColumns = ['value', 'cost_ms']
+    cleanState.idColumns = ['sim_id', 'step']
+    cleanState.rowCount = 36
+    cleanState.format = 'csv'
+    cleanState.input = { path: rawPath, name: 'raw.csv', exists: true, bytes: 581, sha256: 'a'.repeat(64) }
+    cleanState.source = {
+      kind: 'auto', mode: 'latest', label: '当前对话最新原始输入（raw.csv）', path: rawPath,
+      exists: true, bytes: 581, sha256: 'a'.repeat(64), bound: true, auto: true, format: 'csv', derived: false, role: 'raw-input',
+    }
+    cleanState.sourceHint = '已自动绑定当前工作区/会话最新产出的原始输入（仅限当前对话隔离识别，CSV）：raw.csv（36 行，581 B）；原始文件只读未改动。'
+    cleanState.draft = { ...cleanDefaults }
+    cleanState.draftPresetId = 'builtin-default'
+    cleanState.draftClientId = null
+    cleanState.lastRun = run
+    cleanState.history = [run]
+    cleanState.lastRunNeedsRecheck = true
+    cleanState.baseline = { applicable: false, status: 'cross-dataset', message: '跨数据集 · 需重建 baseline' }
+    cleanState.baselineManaged = false
+    cleanState.baselineCreatedAt = null
+    cleanState.baselineInputSha256 = null
+    cleanState.baselineCanRebuild = true
+    cleanState.baselineSuggestion = { needed: true, afterFirstRun: true, label: '设为当前数据基线并复验', message: '当前数据与已有基线不是同一数据集（CROSS_DATASET），需重建 baseline；点击「设为当前数据基线并复验」只读保存并复验，不会自动清洗。' }
+    cleanState.running = false
+    cleanState.error = null
+    cleanState.phase = null
+    cleanState.cancelling = false
+    cleaningPosts.length = 0
+    const es = FakeEventSource.instances[FakeEventSource.instances.length - 1]!
+    es.emit('hello')
+    await new Promise((resolve) => setTimeout(resolve, 90))
+
+    const cleaner = container.querySelector<HTMLElement>('#sd-cleaner')!
+    // compact clickable confirmed summary replaces the old 4-card KPI grid
+    expect(cleaner.querySelector('.cl-run-grid')).toBeNull()
+    const runSummary = cleaner.querySelector<HTMLButtonElement>('[data-role="cleaner-run-summary"]')!
+    expect(runSummary).not.toBeNull()
+    expect(runSummary.dataset.act).toBe('cleaning-run-detail')
+    expect(runSummary.textContent).toContain('保留 36 / 36 行')
+    expect(runSummary.textContent).toContain('门禁 CROSS_DATASET')
+    expect(runSummary.textContent).toContain('查看右侧详情')
+    // deduplicated one-step baseline buttons (gates card + cleaner footer), direct CROSS_DATASET copy
+    const baselineButtons = [...container.querySelectorAll<HTMLButtonElement>('button[data-act="baseline-rebuild"]')]
+    expect(baselineButtons).toHaveLength(2)
+    for (const button of baselineButtons) expect(button.textContent).toContain('设为当前数据基线并复验')
+    expect(container.textContent).not.toContain('重建/保存当前基线')
+    expect(container.textContent).not.toContain('保存基线并复验')
+    expect(container.textContent).not.toContain('应用基线重新校验')
+    const gatePanel = container.querySelector<HTMLElement>('[data-role="gate-baseline-panel"]')!
+    expect(gatePanel.textContent).toContain('跨数据集')
+    expect(gatePanel.textContent).toContain('需重建 baseline')
+    expect(gatePanel.querySelector('[data-act="baseline-rebuild"]')).not.toBeNull()
+    const cleanerBaselineBefore = cleaner.querySelector('[data-role="cleaner-baseline"]')?.textContent ?? ''
+    expect(cleanerBaselineBefore).toContain('CROSS_DATASET')
+    expect(cleanerBaselineBefore).toContain('跨数据集')
+    expect(cleanerBaselineBefore).toContain('需重建 baseline')
+
+    // One click: save baseline + read-only validate (PASS); never calls confirm/clean.
+    const cleanerBaselineBtn = cleaner.querySelector<HTMLButtonElement>('[data-act="baseline-rebuild"]')!
+    cleanerBaselineBtn.click()
+    await new Promise((resolve) => setTimeout(resolve, 110))
+    const baselinePosts = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/baseline'))
+    expect(baselinePosts).toHaveLength(1)
+    expect(baselinePosts[0]!.body).toMatchObject({ recheck: true })
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+    expect(cleanState.lastRun.id).toBe(run.id)
+    expect(cleanState.lastRun.results.gates.overall).toBe('PASS')
+    expect(container.querySelector('[data-role="cleaning-outcome"]')?.textContent).toContain('PASS')
+    expect(container.querySelector('[data-role="cleaning-outcome"]')?.textContent).toContain('未重新清洗')
+    const cleanerAfterBaseline = container.querySelector<HTMLElement>('#sd-cleaner')!
+    const summaryAfter = cleanerAfterBaseline.querySelector<HTMLElement>('[data-role="cleaner-run-summary"]')!
+    expect(summaryAfter.textContent).toContain('保留 36 / 36 行')
+    expect(summaryAfter.textContent).toContain('门禁 PASS')
+    // click compact summary locates the right-side detail (pins gate:overall)
+    summaryAfter.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(container.querySelector('.insp-detail')?.textContent).toContain('已固定')
+    expect(container.querySelector('.it.is-pinned')?.textContent).toContain('门禁')
+
+    // Unified slider/number source: both carry identical min/max/step and 0.1 updates summary + diff immediately.
+    let range = cleanerAfterBaseline.querySelector<HTMLInputElement>('input[data-clean-range="iqrK"]')!
+    let num = cleanerAfterBaseline.querySelector<HTMLInputElement>('input[data-clean-field="iqrK"]')!
+    expect([range.min, range.max, range.step]).toEqual([num.min, num.max, num.step])
+    range.value = '0.1'
+    range.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(num.value).toBe('0.1')
+    expect(cleanerAfterBaseline.querySelector('[data-role="cleaner-live-summary"]')?.textContent).toContain('IQR k=0.1')
+    expect(cleanerAfterBaseline.querySelector('[data-role="cleaner-preset-preview"]')?.textContent).toContain('IQR k=0.1')
+    let diffBox = cleanerAfterBaseline.querySelector<HTMLElement>('[data-role="rule-diff"]')!
+    expect(diffBox.hidden).toBe(false)
+    expect(diffBox.textContent).toContain('IQR 系数 k：1.5 → 0.1')
+    expect(diffBox.querySelector('[data-act="cleaning-restore-confirmed"]')?.textContent).toBe('恢复上次已确认规则')
+    // A stale SSE/state response arriving BEFORE the debounce flushes must not revert slider 0.1 to k=1.5.
+    es.emit('hello')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const cleanerDuringRace = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(cleanerDuringRace.querySelector<HTMLInputElement>('input[data-clean-range="iqrK"]')!.value).toBe('0.1')
+    expect(cleanerDuringRace.querySelector<HTMLInputElement>('input[data-clean-field="iqrK"]')!.value).toBe('0.1')
+    expect(cleanerDuringRace.querySelector('[data-role="cleaner-live-summary"]')?.textContent).toContain('IQR k=0.1')
+    await new Promise((resolve) => setTimeout(resolve, 160))
+    const draftPosts = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/draft'))
+    expect(draftPosts.length).toBeGreaterThanOrEqual(1)
+    expect(draftPosts[draftPosts.length - 1]!.body.rules.iqrK).toBe(0.1)
+    expect(cleanState.draft.iqrK).toBe(0.1)
+    const cleanerSynced = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(cleanerSynced.querySelector('[data-role="cleaner-live-summary"]')?.textContent).toContain('IQR k=0.1')
+
+    // Restore last confirmed rules: back to k=1.5, diff hidden, still NO auto-cleaning.
+    cleanerSynced.querySelector<HTMLButtonElement>('[data-act="cleaning-restore-confirmed"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const cleanerRestored = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect(cleanerRestored.querySelector<HTMLInputElement>('input[data-clean-range="iqrK"]')!.value).toBe('1.5')
+    expect(cleanerRestored.querySelector<HTMLInputElement>('input[data-clean-field="iqrK"]')!.value).toBe('1.5')
+    expect(cleanerRestored.querySelector('[data-role="cleaner-live-summary"]')?.textContent).toContain('IQR k=1.5')
+    expect(cleanerRestored.querySelector<HTMLElement>('[data-role="rule-diff"]')!.hidden).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+
+    // Numeric input also updates the paired range and summary; concrete diff shows fill/k changes.
+    const numInput = cleanerRestored.querySelector<HTMLInputElement>('input[data-clean-field="iqrK"]')!
+    numInput.value = '1.0'
+    numInput.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(cleanerRestored.querySelector<HTMLInputElement>('input[data-clean-range="iqrK"]')!.value).toBe('1')
+    expect(cleanerRestored.querySelector('[data-role="cleaner-live-summary"]')?.textContent).toContain('IQR k=1')
+    expect(cleanerRestored.querySelector<HTMLElement>('[data-role="rule-diff"]')!.textContent).toContain('IQR 系数 k：1.5 → 1')
+    const fillSelect = cleanerRestored.querySelector<HTMLSelectElement>('[data-clean-field="fillStrategy"]')!
+    fillSelect.value = 'mean'
+    fillSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(cleanerRestored.querySelector<HTMLElement>('[data-role="rule-diff"]')!.textContent).toContain('填充策略：中位数 median → 均值 mean')
+    // Column action labels spell out the Python Core behavior for value vs cost_ms.
+    const columnLabels = [...cleanerRestored.querySelectorAll<HTMLElement>('.cl-check')]
+    expect(columnLabels.find((label) => label.textContent?.includes('value'))?.textContent).toContain('数值化+填充+IQR截断')
+    expect(columnLabels.find((label) => label.textContent?.includes('cost_ms'))?.textContent).toContain('仅数值化/填充统计、不截断')
+    const outlierSelect = cleanerRestored.querySelector<HTMLSelectElement>('[data-clean-field="outlierMethod"]')!
+    outlierSelect.value = 'mad'
+    outlierSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(cleanerRestored.querySelector<HTMLElement>('.cl-check[data-col-act="value"], .cl-check')?.textContent).toContain('数值化+填充+MAD截断')
+    // Restore again and let the debounce settle before the next test.
+    cleanerRestored.querySelector<HTMLButtonElement>('[data-act="cleaning-restore-confirmed"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 190))
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+  })
+
+  it('0.3.38: clear-all derived (raw protected) via confirm, return-to-latest shortcut, and chart export menu', async () => {
+    const mkRaw = (suffix: string, modifiedMs: number, latest: boolean): Record<string, any> => ({
+      path: `C:/ws/wf-${suffix}/raw-${suffix}.csv`, name: `raw-${suffix}.csv`, relativePath: `wf-${suffix}/raw-${suffix}.csv`, batch: `wf-${suffix}`,
+      format: 'csv', formatLabel: 'CSV', bytes: 180, rowCount: 3, modifiedAt: new Date(modifiedMs).toISOString(), modifiedMs,
+      role: 'raw-input', roleLabel: '原始输入', latest, status: latest ? 'latest' : 'history', derived: false, selected: latest,
+      sourceLabel: '本对话工作区产出', runId: null, deletable: false,
+    })
+    const mkDerived = (suffix: string, modifiedMs: number): Record<string, any> => ({
+      path: `C:/ws/wf-${suffix}/cleaned-${suffix}.csv`, name: `cleaned-${suffix}.csv`, relativePath: `wf-${suffix}/cleaned-${suffix}.csv`, batch: `wf-${suffix}`,
+      format: 'csv', formatLabel: 'CSV', bytes: 150, rowCount: 2, modifiedAt: new Date(modifiedMs).toISOString(), modifiedMs,
+      role: 'derived-output', roleLabel: '派生结果', latest: false, status: 'history', derived: true, selected: false,
+      sourceLabel: '本对话工作区产出', runId: null, deletable: true,
+    })
+    const rawLatest = mkRaw('main', 2000, true)
+    const rawOld = mkRaw('old', 1000, false)
+    const derivedA = mkDerived('a', 3000)
+    const derivedB = mkDerived('b', 4000)
+    cleanState.sourceMode = 'latest'
+    cleanState.session = { bound: true, createdAt: '2026-12-29T02:00:00.000Z', workspaceDir: 'C:/ws' }
+    cleanState.conversation = {
+      bound: true, isolated: true, label: '当前对话隔离', note: '当前对话数据，不跨对话扫描',
+      createdAt: '2026-12-29T02:00:00.000Z', workspaceDir: 'C:/ws', mode: 'latest',
+      latestPath: rawLatest.path, latestName: rawLatest.name, selectedPath: rawLatest.path,
+      total: 4, rawCount: 2, derivedCount: 2, groups: [], files: [derivedB, derivedA, rawLatest, rawOld],
+    }
+    cleanState.columns = ['sim_id', 'step', 'value', 'cost_ms']
+    cleanState.availableColumns = ['value', 'cost_ms']
+    cleanState.rowCount = 3
+    cleanState.format = 'csv'
+    cleanState.input = { path: rawLatest.path, name: rawLatest.name, exists: true, bytes: 180, sha256: 'a'.repeat(64) }
+    cleanState.source = {
+      kind: 'auto', mode: 'latest', label: `当前对话最新原始输入（${rawLatest.name}）`, path: rawLatest.path,
+      exists: true, bytes: 180, sha256: 'a'.repeat(64), bound: true, auto: true, format: 'csv', derived: false, role: 'raw-input',
+    }
+    cleanState.sourceHint = `已自动绑定当前对话最新原始输入：${rawLatest.name}（3 行，180 B）；原始文件只读未改动。`
+    cleanState.draft = { ...cleanDefaults }
+    cleanState.draftPresetId = 'builtin-default'
+    cleanState.draftClientId = null
+    cleanState.lastRun = null
+    cleanState.history = []
+    cleanState.lastRunNeedsRecheck = false
+    cleanState.baseline = { applicable: true, status: 'applicable', managed: true, source: rawLatest.name, rows: 3, path: 'state/baselines/raw-main/contract.yaml', createdAt: '2026-12-29T02:10:00.000Z', inputSha256: 'a'.repeat(64), contractSha256: 'd'.repeat(64), message: '已保存当前原始文件独立基线' }
+    cleanState.baselineManaged = true
+    cleanState.baselineCreatedAt = '2026-12-29T02:10:00.000Z'
+    cleanState.baselineCanRebuild = true
+    cleanState.baselineSuggestion = null
+    cleanState.running = false
+    cleanState.error = null
+    cleanState.phase = null
+    cleanState.cancelling = false
+    cleaningPosts.length = 0
+    const es = FakeEventSource.instances[FakeEventSource.instances.length - 1]!
+    es.emit('hello')
+    await new Promise((resolve) => setTimeout(resolve, 90))
+
+    // Switch to a historical raw file → quick "回到当前最新原始输入" entry appears and works.
+    const cleaner = container.querySelector<HTMLElement>('#sd-cleaner')!
+    const oldBtn = cleaner.querySelector<HTMLButtonElement>(`[data-act="cleaning-source-select"][data-path="${rawOld.path}"]`)!
+    expect(oldBtn).not.toBeNull()
+    oldBtn.click()
+    await new Promise((resolve) => setTimeout(resolve, 90))
+    let returnBar = container.querySelector<HTMLElement>('[data-role="return-latest-bar"]')!
+    expect(returnBar).not.toBeNull()
+    const returnBtn = returnBar.querySelector<HTMLButtonElement>('[data-act="cleaning-source-default"]')!
+    expect(returnBtn.textContent).toContain('回到当前最新原始输入')
+    returnBtn.click()
+    await new Promise((resolve) => setTimeout(resolve, 90))
+    expect(container.querySelector('[data-role="return-latest-bar"]')).toBeNull()
+    const sourcePosts = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/source'))
+    expect(sourcePosts[sourcePosts.length - 1]!.body).toMatchObject({ kind: 'latest' })
+
+    // Ensure derived section is expanded for the clear-all test.
+    const freshCleaner = container.querySelector<HTMLElement>('#sd-cleaner')!
+    const toggle = freshCleaner.querySelector<HTMLButtonElement>('[data-role="derived-section-toggle"]')
+    if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const clearAll = container.querySelector<HTMLButtonElement>('[data-role="clear-all-derived-btn"]')!
+    expect(clearAll).not.toBeNull()
+    expect(clearAll.textContent).toContain('清理全部派生（保留原始）')
+    clearAll.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    let dialog = container.querySelector<HTMLElement>('[data-role="derived-delete-dialog"]')!
+    expect(dialog.dataset.mode).toBe('all')
+    expect(dialog.textContent).toContain('确认清理全部派生（保留原始）')
+    expect(dialog.textContent).toContain('cleaned-a.csv')
+    expect(dialog.textContent).toContain('cleaned-b.csv')
+    expect(dialog.querySelector('.modal-list')?.textContent).not.toContain('raw-main.csv')
+    expect(dialog.querySelector('.modal-list')?.textContent).not.toContain('raw-old.csv')
+    expect(dialog.textContent).toContain('原始输入文件受保护')
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/derived/clear'))).toBe(false)
+    dialog.querySelector<HTMLButtonElement>('[data-act="delete-dialog-cancel"]')!.click()
+    expect(container.querySelector('[data-role="derived-delete-dialog"]')).toBeNull()
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/derived/clear'))).toBe(false)
+
+    container.querySelector<HTMLButtonElement>('[data-role="clear-all-derived-btn"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    dialog = container.querySelector<HTMLElement>('[data-role="derived-delete-dialog"]')!
+    dialog.querySelector<HTMLButtonElement>('[data-act="delete-dialog-confirm"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 110))
+    const clearPosts = cleaningPosts.filter((post) => post.url.endsWith('/api/cleaning/derived/clear'))
+    expect(clearPosts).toHaveLength(1)
+    expect(clearPosts[0]!.body.paths).toBeUndefined()
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/derived/delete'))).toBe(false)
+    expect(cleaningPosts.some((post) => post.url.endsWith('/api/cleaning/confirm'))).toBe(false)
+    expect(cleanState.conversation.files.map((file: any) => file.path).sort()).toEqual([rawLatest.path, rawOld.path].sort())
+    expect(cleanState.baseline.applicable).toBe(true)
+    const cleanerAfterClear = container.querySelector<HTMLElement>('#sd-cleaner')!
+    expect([...cleanerAfterClear.querySelectorAll<HTMLButtonElement>('[data-act="cleaning-source-select"]')].map((item) => item.querySelector('.cl-src-name')?.textContent).sort()).toEqual(['raw-main.csv', 'raw-old.csv'])
+    expect(cleanerAfterClear.querySelector('[data-role="derived-section-toggle"]')).toBeNull()
+    expect(cleanerAfterClear.querySelector('.cl-src-del')).toBeNull()
+    expect(cleanerAfterClear.querySelector('[data-role="conversation-summary"]')?.textContent).toContain('当前对话数据 2 个（原始 2 / 派生 0）')
+    expect(cleanerAfterClear.querySelector('[data-role="cleaner-baseline"]')?.textContent).toContain('已保存当前原始文件独立基线')
+    const flashText = container.querySelector('.statusbar')?.textContent ?? ''
+    expect(flashText).toContain('已清理全部派生')
+    expect(flashText).toContain('当前选择保持有效')
+    expect(flashText).toContain('原始输入未改动')
+
+    // Chart PNG/CSV exports are tucked into per-card menus (closed by default, hidden menu items stay available).
+    const menus = [...container.querySelectorAll<HTMLElement>('[data-chart-menu]')]
+    expect(menus.length).toBe(5)
+    expect(menus.every((menu) => menu.hidden)).toBe(true)
+    const triggers = [...container.querySelectorAll<HTMLButtonElement>('[data-act="chart-menu-toggle"]')]
+    expect(triggers.length).toBe(5)
+    const chartExportBtns = [...container.querySelectorAll<HTMLButtonElement>('[data-chart-shell] [data-act="chart-act"]')]
+    expect(chartExportBtns.filter((b) => b.textContent === 'PNG' || b.textContent === 'CSV').length).toBe(10)
+    expect(container.querySelectorAll('[data-chart-shell] input[type="range"], [data-chart-shell] [data-chart-zoom]').length).toBe(0)
+    const trigger = container.querySelector<HTMLButtonElement>('[data-act="chart-menu-toggle"][data-chart-id="cells:composition"]')!
+    const menu = container.querySelector<HTMLElement>('[data-chart-menu="cells:composition"]')!
+    trigger.click()
+    expect(menu.hidden).toBe(false)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    trigger.click()
+    expect(menu.hidden).toBe(true)
+    trigger.click()
+    expect(menu.hidden).toBe(false)
+    container.querySelector<HTMLElement>('.kpis')!.click()
+    expect(menu.hidden).toBe(true)
+  })
+
+  it('0.3.38: copy read-only audit summary + export Markdown/JSON reports with required fields and success toasts', async () => {
+    const auditRun = {
+      id: 'clean-audit', createdAt: '2026-12-29T06:00:00.000Z', presetId: 'builtin-default', presetName: '内置默认（与对话同源）',
+      rules: { ...cleanDefaults },
+      results: { rowsIn: 36, rowsOut: 36, missingCells: 4, clipped: 2, gates: { schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' }, fingerprint: 'sha256:fp-audit' },
+    }
+    const auditState: Record<string, any> = {
+      ...cleanState,
+      pluginVersion: '0.3.38',
+      draft: { ...cleanDefaults, iqrK: 1.0 },
+      defaults: { ...cleanDefaults },
+      lastRun: auditRun,
+      history: [auditRun],
+      baseline: { applicable: true, status: 'applicable', managed: true, rows: 36, source: 'raw.csv', inputSha256: 'a'.repeat(64), contractSha256: 'd'.repeat(64), message: '已保存当前原始文件独立基线' },
+      baselineManaged: true,
+      baselineSuggestion: null,
+      lastRunNeedsRecheck: false,
+      rowCount: 36,
+      format: 'csv',
+      sourceMode: 'latest',
+      source: { kind: 'auto', mode: 'latest', label: '当前对话最新原始输入（raw.csv）', path: 'C:/ws/raw.csv', exists: true, sha256: 'a'.repeat(64), format: 'csv', derived: false, role: 'raw-input' },
+      input: { path: 'C:/ws/raw.csv', name: 'raw.csv', exists: true, bytes: 580, sha256: 'a'.repeat(64) },
+      conversation: { ...cleanState.conversation, latestPath: 'C:/ws/raw.csv', latestName: 'raw.csv', selectedPath: 'C:/ws/raw.csv' },
+    }
+    const auditSnapshot: FloatingSnapshot = {
+      ...snapshot,
+      pythonVersion: '1.0.4',
+      pluginVersion: '0.3.38',
+      floating: { ...snapshot.floating, version: '0.3.38' },
+      live: {
+        ...(snapshot.live as Record<string, any>),
+        fingerprint: 'sha256:abc123',
+        gates: { schema: 'OK', quality: 'OK', drift: 'OK', overall: 'PASS' },
+        cleaning: { ...(snapshot.live as Record<string, any>).cleaning, pending: false, rowsIn: 36, rowsOut: 36, rowsDropped: 0, missingCells: 4, missingRate: 0.0278, retainedRatio: 1, filled: 4, clipped: 2, outlierCandidates: 2 },
+        input: { ...(snapshot.live as Record<string, any>).input, path: 'C:/ws/raw.csv', name: 'raw.csv', sha256: 'a'.repeat(64), bytes: 580 },
+      },
+    } as unknown as FloatingSnapshot
+    const summary = buildReadonlyAuditSummary(auditSnapshot, auditState as any, '2027-01-01T12:00:00.000Z')
+    for (const expected of [
+      'SciData 只读审计摘要',
+      '数据源：raw.csv',
+      '规则：value · 填充 median · 异常 IQR k=1',
+      '未确认差异：IQR 系数 k：1.5 → 1',
+      '保留 36/36 行',
+      '缺失 4 格',
+      '异常截断 2 处',
+      '门禁 PASS',
+      '基线 applicable',
+      'SHA-256 指纹',
+      'a'.repeat(64),
+      'Python 核心 1.0.4',
+      '插件 v0.3.38',
+      '只读审计，不修改原始数据',
+    ]) expect(summary).toContain(expected)
+
+    const md = buildReadonlyAuditReportMarkdown(auditSnapshot, auditState as any, '2027-01-01T12:00:00.000Z')
+    for (const expected of ['# SciData 只读审计报告', '## 数据源', '## 清洗规则', '## 只读审计指标', '## 质量门禁与基线', '## 证据指纹与版本', 'SHA-256', 'Python 核心：1.0.4', '插件版本：v0.3.38', 'IQR 系数 k：1.5 → 1']) {
+      expect(md).toContain(expected)
+    }
+    const reportJson = JSON.parse(buildReadonlyAuditReportJson(auditSnapshot, auditState as any, '2027-01-01T12:00:00.000Z')) as Record<string, any>
+    expect(reportJson).toMatchObject({
+      schema: 'scidata-readonly-audit-report/v1',
+      readonly: true,
+      generatedAt: '2027-01-01T12:00:00.000Z',
+      versions: { plugin: '0.3.38', pythonCore: '1.0.4' },
+      source: { name: 'raw.csv', sha256: 'a'.repeat(64) },
+      gates: { overall: 'PASS' },
+      baseline: { status: 'applicable', applicable: true, managed: true },
+      fingerprint: { run: 'sha256:abc123', sourceSha256: 'a'.repeat(64) },
+      cleaning: { rowsIn: 36, rowsOut: 36, missingCells: 4, clipped: 2 },
+    })
+    expect(reportJson.rules.dirty).toBe(true)
+    expect(reportJson.rules.diffs).toContain('IQR 系数 k：1.5 → 1')
+
+    // One-click UI actions: copy + export Markdown/JSON with success toast.
+    const actionButtons = ['audit-copy-summary', 'audit-export-md', 'audit-export-json'].map((act) => container.querySelector<HTMLButtonElement>(`[data-act="${act}"]`))
+    expect(actionButtons.every(Boolean)).toBe(true)
+    expect(actionButtons[0]!.textContent).toContain('复制只读审计摘要')
+    expect(actionButtons[1]!.textContent).toContain('导出只读审计报告（Markdown）')
+    expect(actionButtons[2]!.textContent).toContain('导出只读审计报告（JSON）')
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    let copiedText = ''
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { copiedText = text } } })
+    const originalCreate = URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    const originalClick = HTMLAnchorElement.prototype.click
+    const blobs: Blob[] = []
+    const downloads: Array<{ download: string; href: string }> = []
+    ;(URL as any).createObjectURL = (blob: Blob) => { blobs.push(blob); return `blob:test-${blobs.length}` }
+    ;(URL as any).revokeObjectURL = () => {}
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) { downloads.push({ download: this.download, href: this.href }) }
+    try {
+      actionButtons[0]!.click()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(copiedText).toContain('SciData 只读审计摘要')
+      expect(container.querySelector('[data-region="toast"]')?.textContent).toContain('已复制只读审计摘要')
+      actionButtons[1]!.click()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(downloads[downloads.length - 1]!.download).toMatch(/^scidata-readonly-audit-\d{4}-\d{2}-\d{2}\.md$/)
+      expect(blobs[blobs.length - 1]!.type).toContain('text/markdown')
+      expect(container.querySelector('[data-region="toast"]')?.textContent).toContain('已导出只读审计报告（Markdown）')
+      actionButtons[2]!.click()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(downloads[downloads.length - 1]!.download).toMatch(/^scidata-readonly-audit-\d{4}-\d{2}-\d{2}\.json$/)
+      expect(blobs[blobs.length - 1]!.type).toContain('application/json')
+      expect(container.querySelector('[data-region="toast"]')?.textContent).toContain('已导出只读审计报告（JSON）')
+    } finally {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard)
+      else delete (navigator as unknown as { clipboard?: unknown }).clipboard
+      ;(URL as any).createObjectURL = originalCreate
+      ;(URL as any).revokeObjectURL = originalRevoke
+      HTMLAnchorElement.prototype.click = originalClick
     }
   })
 })

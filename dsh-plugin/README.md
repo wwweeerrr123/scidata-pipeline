@@ -16,7 +16,16 @@ SciData-Pipeline 的 DSH 只读审计插件，提供内嵌纯视频数据面板�
 
 ![0.3.13 已发布真实界面：逐项详情浏览器关闭后点击恢复胶囊完整恢复](assets/screenshot-20-inspector-reopened.png)
 
-## 0.3.37：插件详情页新增「点个 Star / Star on GitHub」入口按钮（当前版本，待合并后发布 npm 0.3.37）
+## 0.3.38：操作流程简化（当前版本，2027-01-01）
+
+- **基线/门禁一步化**：合并为单个主按钮「设为当前数据基线并复验」，按原始文件独立保存基线并立即只读复验，直接给出 PASS/FAIL，不重新清洗、不修改原始文件；CROSS_DATASET / 需重建 baseline / NO_BASELINE / STALE_BASELINE 提供直白提示与就地按钮；每个原始输入文件独立维护基线，切换文件不串基线。复验结果同步写入 `trace.json` 与快照，刷新/重启不回退到 CROSS_DATASET。
+- **状态与参数去重、同步**：左侧「最近一次确认结果」压缩为可点击简洁摘要，点击定位右侧总判定详情，不再重复 KPI；滑块与数字输入共用数据源、范围与步进，实时同步规则摘要、预览与差异；修复滑块 `0.1` 与摘要/结果 `1.5` 不一致的竞态；有未确认修改时显示具体差异（如 `IQR 系数 k：1.5 → 0.1`、填充策略变化）并提供「恢复上次已确认规则」（仅恢复草稿，不自动清洗）；目标列勾选项标注每列动作（`value：数值化+填充+IQR截断` / MAD / Z-score / 分位，随方法更新；`cost_ms：仅数值化/填充统计、不截断`）。修复 DSH 空会话启动时默认 `cost_ms` / `sim_id,step` 被清空，导致绑定数据后 `cost_ms` 误显示「未纳入清洗」的问题。
+- **派生与数据切换顺手**：当前对话派生结果默认折叠，头部显示数量，按需展开；保留单删、批量删与二次确认；新增「清理全部派生（保留原始）」快捷操作，仅清理当前对话派生文件/记录，服务端原始输入保护（`RAW_INPUT_PROTECTED`）仍保留；切到历史或派生文件时提供「回到当前最新原始输入」；删除后给出轻量提示/回退并保持当前选择有效；搜索、筛选、时间排序与 latest/raw/derived/批次徽标保留。
+- **导出/复制简化**：新增一键「复制只读审计摘要」（含当前数据源、规则、保留/缺失/异常、门禁/基线状态、SHA-256 指纹、Python 核心/插件版本）与「导出只读审计报告（Markdown / JSON）」，带成功提示；图表卡片保留 PNG/CSV 导出并收进卡片下拉菜单，不长期占用按钮位置；不添加缩放控件或底部滑动条。
+- **保持不变**：内嵌纯视频数据面板、独立悬浮窗、15 段外置视频清单/哈希与启动后台多连接缓存/失败静默自愈/首视频边下边播、满幅清晰/四边渐隐/随机瞬切、缓存提示无体积数字、壁纸层与规则面板解耦、只读审计、确认后才清洗、36 行 `raw.csv`、原始只读保护、滚动不回顶、Python 核心 1.0.4 全部保留；未加入「智能推荐/自动改数」。
+- **验证与真机回归**：`npm run check` 通过（**12 文件 / TS 370/370**，新增 10 项覆盖规则纯函数、一步基线 PASS/FAIL 只读复验与 trace 同步、跨原始文件基线隔离、`clearAllDerived` 原始保护、空启动列保留、HTTP 路由端到端，以及前端一步复验/参数同步与竞态/差异恢复/派生折叠清理/复制导出/图表菜单）；`npm run audit -- --check` **23/23**（`bench/audit-0.3.38.json`）；`bench/dashboard-data-0.3.38.json` 继承 0.3.37 seed 仅更新 `pluginVersion`；`client.js` **118,902 B**；无新增运行依赖（仍仅 `yaml@2.9.1`）。隔离 DSH CLI 0.4.0-rc.2 真机（Chrome CDP 1440×900@1.5，Python 核心 1.0.4 未改）：数据面板复用 15/15 校验缓存 **762 ms** 首帧 `playing`（`dashboard-01.mp4`、1920×1080、`readyState=4`、`object-fit: contain`、`transition: 0s`、`provision=""`、无 cleaner/按钮），`ended` 随机瞬切 `dashboard-12.mp4`（3840×2160、`readyState=4`），0 异常/0 控制台错误/0 失败请求；悬浮窗 `v0.3.38`：12 卡 / 6 KPI / 36 行 `raw.csv`（SHA-256 `53149449…` 全程不变）/ 原始输入只读保护；真实 confirm 保留 36/36 行（`filled 4 / clipped 2 / missingCells 4`、门禁 `CROSS_DATASET`、原始 SHA 前后一致），一步基线后同一 run 只读复验 PASS 且未重新清洗/未改动原始文件；点击摘要定位右侧「总判定 overall」；滑块 `0.1` 同步数字框/摘要/差异并恢复 `1.5`，未确认差异列具体变化，目标列标签 `value：数值化+填充+MAD截断`（随方法更新）/ `cost_ms：仅数值化/填充统计、不截断`；复制摘要与导出 MD/JSON 内容、成功 toast 全部通过；派生折叠（2 个默认折叠）、回到当前最新原始输入、清理全部派生二次确认（derived 0 / raw 1 / history 0 / lastRun null / 基线仍 applicable / 原始文件存在且 SHA 不变 / 状态栏提示），`.cl-body` 滚动 260 经 SSE 与 `/api/refresh` 保持 260；图表菜单默认隐藏、打开含 PNG/CSV 且导出 CSV 自动关闭；0 异常/0 控制台错误/0 失败请求。
+
+## 0.3.37：插件详情页新增「点个 Star / Star on GitHub」入口按钮（历史版本，已发布 npm 0.3.37）
 
 - **只新增一个入口按钮**：在插件详情页顶部 `plugins.detail.actions` 槽位「反馈意见 / Feedback」按钮的右侧紧邻新增 `a.dsh-sf-toggle.dsh-sf-star` 链接按钮，文案「点个 Star / Star on GitHub」（英文环境 `Star on GitHub / 点个 Star`）；`href="https://github.com/wwweeerrr123/scidata-pipeline"`、`target="_blank"`、`rel="noopener noreferrer"`，点击后在新标签页打开仓库页面；无障碍标签/标题仅说明「在 GitHub 打开 SciData-Pipeline 仓库（新标签页）」，不显示任何统计数字或诱导性文案。
 - **样式与反馈按钮一致**：复用 `.dsh-sf-toggle` 的 12px/600 字体、8px 圆角、边框/透明背景/主题色、hover 与 focus-visible 状态、16px 图标；补充 `text-decoration: none` 与 `min-height: 36px` 使锚点按钮与宿主中的反馈按钮同高对齐（真机实测两者同为 `y=260 / h=36`，根容器 inline-flex 间距 8px）；仍只在 `isOwnSubject` 为自有插件详情时渲染，非自有 subject 保持静默。
