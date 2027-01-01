@@ -1,0 +1,63 @@
+{
+  "schema": "scidata-package-stats/v1",
+  "pluginVersion": "0.3.38",
+  "generatedAt": "2027-01-01T12:38:00.000Z",
+  "source": "published npm tarball built by publish-version.ps1 from main commit b50974ebbccdfacfc5b3644cf702294140ed4cc0 (merge of PR #97); independently verified via npm pack dsh-scidata-plugin@0.3.38",
+  "tarballBytes": 8412202,
+  "unpackedBytes": 10373444,
+  "files": 40,
+  "sha256": "990A5D93C1A5B06A989B3B4CE4E3D67A412F51C8D3371CF6ACDA0A2AAD36A2F0",
+  "shasum": "840a6c8a7ba1690a8e6a1f73b25c6e64448d4380",
+  "integrity": "sha512-aakLcJmsaDxRzo6Bt2s/422zbLxMKUGmE23c4CQcOJyU0d56R7tu3H9t3UGf6Q5trSOqJnEJO1r84B4+2k6isw==",
+  "externalMedia": {
+    "releaseTag": "media-v1.1.0",
+    "previousReleaseTag": "media-v1.1.0",
+    "repository": "wwweeerrr123/scidata-pipeline",
+    "clips": 15,
+    "newClips": 0,
+    "totalBytes": 729311640,
+    "newClipBytes": 0,
+    "manifestBytes": 5349,
+    "manifestVersion": "1.1.0"
+  },
+  "previous": {
+    "version": "0.3.37",
+    "tarballBytes": 8397431,
+    "unpackedBytes": 10318046,
+    "files": 40,
+    "serverBytes": 291294,
+    "appJsBytes": 174258,
+    "appCssBytes": 89301,
+    "indexBytes": 261742,
+    "clientBytes": 118902
+  },
+  "delta": {
+    "tarballBytes": 14771,
+    "unpackedBytes": 55398,
+    "tarballPercent": 0.18,
+    "unpackedPercent": 0.54,
+    "files": 0,
+    "serverDeltaBytes": 9777,
+    "appJsDeltaBytes": 25263,
+    "appCssDeltaBytes": 4428,
+    "indexDeltaBytes": 0,
+    "clientDeltaBytes": 0
+  },
+  "libFiles": {
+    "floating-server.js": 301071,
+    "floating-app.js": 199521,
+    "floating-app.css": 93729,
+    "index.js": 261742,
+    "client.js": 118902
+  },
+  "note": "Registry-verified published 0.3.38 tarball. Change: workflow simplification only (no smart recommendations or auto-mutation): one-step baseline save + read-only PASS/FAIL recheck (same raw file keeps its own baseline, no auto clean, raw unchanged), compact clickable confirmed-run summary, slider/number sync + concrete unconfirmed diffs + restore-confirmed-rules, per-column action labels, folded derived list with clear-all-derived (raw protected) and return-to-latest original, copy read-only audit summary + Markdown/JSON audit export, chart PNG/CSV moved into card menus without zoom or bottom range controls. Everything else is unchanged: embedded pure-video data panel, floating window, 15 external media clips (729,311,640 B, manifest v1.1.0, 5,349 B), 0 MP4 files shipped, background multi-connection cache/self-heal/instant random switching, cache prompt without byte sizes, wallpaper/rule-panel decoupling, read-only audit, confirm-before-clean, 36-row raw.csv, raw input protection, scroll retention, chart cards without zoom/scrollbar, and Python core 1.0.4. Bench manifests are not part of npm files.",
+  "registryVerification": {
+    "version": "0.3.38",
+    "time": "2027-01-01T12:37:26.572Z",
+    "latest": "0.3.38",
+    "fileCount": 40,
+    "unpackedSize": 10373444,
+    "tarball": "https://registry.npmjs.org/dsh-scidata-plugin/-/dsh-scidata-plugin-0.3.38.tgz",
+    "independentNpmPackSha256": "990A5D93C1A5B06A989B3B4CE4E3D67A412F51C8D3371CF6ACDA0A2AAD36A2F0"
+  }
+}
