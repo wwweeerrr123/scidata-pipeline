@@ -3,4 +3,5 @@
  * No cleaning/audit/chart module may be imported from this directory.
  */
 export * from './contract.ts'
+export * from './config.ts'
 export * from './cache.ts'

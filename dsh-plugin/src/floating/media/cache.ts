@@ -13,304 +13,59 @@
  *
  * It only handles read-only media assets. No data file is ever modified.
  */
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { mkdir, open, readFile, readdir, rename, rm, stat, truncate, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
 import {
   MEDIA_NAME_RE,
-  isNetworkFailure,
   normalizeMediaManifest,
   type MediaAsset,
+  type MediaEntry,
   type MediaItemStatus,
+  type MediaLayer,
+  type MediaLayerOptions,
   type MediaManifest,
   type MediaPhase,
   type MediaStatus,
 } from './contract.ts'
-
-export interface MediaEntry {
-  readonly name: string
-  readonly path: string
-  readonly bytes: number
-  readonly sha256?: string
-  /** 0.3.32: path points at the growing `.partial` file and can be read while downloading. */
-  readonly streaming?: boolean
-}
-
-export interface MediaLayer {
-  readonly managed: boolean
-  readonly cacheDir: string | null
-  status(): Promise<MediaStatus>
-  /** Verified clips only (legacy semantics / permanent cache). */
-  list(): Promise<MediaEntry[]>
-  /** Verified clips plus the primary clip while it is still streaming. */
-  playable(): Promise<MediaEntry[]>
-  resolve(name: string): Promise<MediaEntry | null>
-  resolvePlayable(name: string): Promise<MediaEntry | null>
-  /** Read a byte range, waiting for the background download to reach each offset. */
-  streamRange(name: string, start: number, end: number, signal?: AbortSignal): AsyncGenerator<Buffer, void, void>
-  start(): void
-  ensure(): Promise<MediaStatus>
-  retry(): Promise<MediaStatus>
-  close(): Promise<void>
-}
-
-export interface MediaLayerOptions {
-  /** Local cache directory (`<stateDir>/media`); never inside the plugin package. */
-  readonly cacheDir?: string | null
-  /** Parsed out-of-package manifest; when omitted the layer runs in legacy local-dir mode. */
-  readonly manifest?: MediaManifest | null
-  /** Optional local legacy clips (dev checkout / old package) imported once by host staging. */
-  readonly legacyDir?: string | null
-  /** Legacy single file alias; kept for old tests and back-compat. */
-  readonly mediaFile?: string | null
-  readonly fetchImpl?: typeof fetch
-  readonly maxAttempts?: number
-  readonly retryDelayMs?: number
-  readonly requestTimeoutMs?: number
-  readonly idleTimeoutMs?: number
-  readonly now?: () => number
-  /** 0.3.34: max concurrent HTTP Range connections per clip (low-priority background default 4). */
-  readonly downloadConcurrency?: number
-  /** 0.3.34: fixed Range chunk size for segmented downloads (default 4 MiB). */
-  readonly chunkSizeBytes?: number
-  /** 0.3.35: optional extra mirror URLs/bases (fallback after manifest url + fallbackUrls). */
-  readonly mirrorBaseUrls?: readonly string[]
-  /** 0.3.35: cap for exponential background retry delays (default 30s). */
-  readonly maxRetryDelayMs?: number
-  /** 0.3.35: base delay for per-clip background retries (tests/overrides). */
-  readonly assetRetryBaseMs?: number
-}
-
-const CACHE_MANIFEST = '.manifest.json'
-const PARTIAL_STATE_SCHEMA = 'scidata-wallpaper-partial/v1'
-const DEFAULT_DOWNLOAD_CONCURRENCY = 4
-const DEFAULT_CHUNK_SIZE_BYTES = 4 * 1024 * 1024
-const MIN_CHUNK_SIZE_BYTES = 16 * 1024
-const DEFAULT_MAX_RETRY_DELAY_MS = 30 * 1000
-
-class RangeUnsupportedError extends Error {
-  constructor(message = 'range unsupported') {
-    super(message)
-    this.name = 'RangeUnsupportedError'
-  }
-}
-
-interface PartialStateRecord {
-  index?: unknown
-  bytes?: unknown
-  sha256?: unknown
-}
-
-interface PartialStateFile {
-  schema?: unknown
-  name?: unknown
-  bytes?: unknown
-  sha256?: unknown
-  chunkSize?: unknown
-  updatedAt?: unknown
-  completed?: unknown
-}
-
-class PartialProgress {
-  readonly asset: MediaAsset
-  readonly chunkSize: number
-  readonly chunkCount: number
-  readonly completed = new Map<number, string>()
-  readonly active = new Map<number, number>()
-
-  constructor(asset: MediaAsset, chunkSize: number) {
-    this.asset = asset
-    const normalized = Number.isFinite(chunkSize) && chunkSize > 0 ? Math.max(1, Math.trunc(chunkSize)) : DEFAULT_CHUNK_SIZE_BYTES
-    this.chunkSize = normalized
-    this.chunkCount = Math.max(1, Math.ceil(asset.bytes / normalized))
-  }
-
-  chunkStart(index: number): number {
-    return index * this.chunkSize
-  }
-
-  chunkLength(index: number): number {
-    return Math.max(0, Math.min(this.asset.bytes, (index + 1) * this.chunkSize) - index * this.chunkSize)
-  }
-
-  chunkEnd(index: number): number {
-    return this.chunkStart(index) + this.chunkLength(index) - 1
-  }
-
-  /** Contiguous downloaded prefix, including progressive writes to the frontier chunk. */
-  contiguous(): number {
-    let prefix = 0
-    for (let index = 0; index < this.chunkCount; index += 1) {
-      const length = this.chunkLength(index)
-      if (this.completed.has(index)) {
-        prefix += length
-        continue
-      }
-      const activeBytes = this.active.get(index) ?? 0
-      prefix += Math.max(0, Math.min(length, activeBytes))
-      break
-    }
-    return Math.min(this.asset.bytes, prefix)
-  }
-
-  missingChunks(): number[] {
-    const out: number[] = []
-    for (let index = 0; index < this.chunkCount; index += 1) {
-      if (!this.completed.has(index)) out.push(index)
-    }
-    return out
-  }
-
-  setActive(index: number, bytes: number): void {
-    const length = this.chunkLength(index)
-    this.active.set(index, Math.max(0, Math.min(length, Math.trunc(bytes))))
-  }
-
-  markCompleted(index: number, sha256: string): void {
-    this.completed.set(index, sha256)
-    this.active.delete(index)
-  }
-
-  resetAll(): void {
-    this.completed.clear()
-    this.active.clear()
-  }
-}
-
-async function sha256FileRange(path: string, start: number, length: number): Promise<string> {
-  if (length <= 0) return createHash('sha256').digest('hex')
-  const handle = await open(path, 'r')
-  try {
-    const hash = createHash('sha256')
-    let position = start
-    let remaining = length
-    const buffer = Buffer.allocUnsafe(Math.min(256 * 1024, Math.max(1, length)))
-    while (remaining > 0) {
-      const want = Math.min(buffer.length, remaining)
-      const { bytesRead } = await handle.read(buffer, 0, want, position)
-      if (bytesRead <= 0) throw new Error('unexpected EOF while hashing partial chunk')
-      hash.update(buffer.subarray(0, bytesRead))
-      position += bytesRead
-      remaining -= bytesRead
-    }
-    return hash.digest('hex')
-  } finally {
-    await handle.close().catch(() => {})
-  }
-}
-
-async function sha256HandleRange(handle: Awaited<ReturnType<typeof open>>, start: number, length: number): Promise<string> {
-  const hash = createHash('sha256')
-  let position = start
-  let remaining = length
-  const buffer = Buffer.allocUnsafe(Math.min(256 * 1024, Math.max(1, length)))
-  while (remaining > 0) {
-    const want = Math.min(buffer.length, remaining)
-    const { bytesRead } = await handle.read(buffer, 0, want, position)
-    if (bytesRead <= 0) throw new Error('unexpected EOF while verifying chunk')
-    hash.update(buffer.subarray(0, bytesRead))
-    position += bytesRead
-    remaining -= bytesRead
-  }
-  return hash.digest('hex')
-}
-
-function parseContentRange(value: string | null | undefined): { start: number; end: number; total: number } | null {
-  if (typeof value !== 'string') return null
-  const match = /^bytes\s+(\d+)-(\d+)\/(\d+)$/.exec(value.trim())
-  if (!match) return null
-  const start = Number(match[1])
-  const end = Number(match[2])
-  const total = Number(match[3])
-  if (!Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(total) || start < 0 || end < start || total <= end) return null
-  return { start, end, total }
-}
-
-function cancelResponse(response: Response | null | undefined): void {
-  try {
-    const body = response?.body
-    if (body && typeof body.cancel === 'function') void body.cancel().catch(() => {})
-  } catch { /* body already consumed or locked */ }
-}
-
-interface CacheMetadata {
-  schema?: string
-  version?: string
-  updatedAt?: string
-  items?: Record<string, { bytes?: number; sha256?: string }> | Array<{ name?: string; bytes?: number; sha256?: string }>
-}
-
-function sessionTimestamp(now: () => number): string {
-  return new Date(now()).toISOString()
-}
-
-async function sha256File(path: string): Promise<string> {
-  return await new Promise<string>((resolveHash, rejectHash) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk) => hash.update(chunk))
-    stream.on('error', rejectHash)
-    stream.on('end', () => resolveHash(hash.digest('hex')))
-  })
-}
-
-async function safeStatSize(path: string): Promise<number> {
-  try {
-    const info = await stat(path)
-    return info.isFile() && info.size > 0 ? Number(info.size) : 0
-  } catch {
-    return 0
-  }
-}
-
-function metadataMap(meta: CacheMetadata | null): Map<string, { bytes?: number; sha256?: string }> {
-  const out = new Map<string, { bytes?: number; sha256?: string }>()
-  if (!meta || !meta.items) return out
-  if (Array.isArray(meta.items)) {
-    for (const item of meta.items) {
-      if (item && typeof item.name === 'string') out.set(item.name, { bytes: item.bytes, sha256: item.sha256 })
-    }
-  } else if (typeof meta.items === 'object') {
-    for (const [name, item] of Object.entries(meta.items)) {
-      if (item && typeof item === 'object') out.set(name, item)
-    }
-  }
-  return out
-}
-
-async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
-  const temp = `${path}.${process.pid}.${Date.now()}.tmp`
-  try {
-    await writeFile(temp, JSON.stringify(value, null, 2), 'utf8')
-    await rename(temp, path)
-  } catch (error) {
-    await unlink(temp).catch(() => {})
-    throw error
-  }
-}
-
-class DownloadFailure extends Error {
-  readonly network: boolean
-  readonly code: 'offline' | 'download-failed' | 'integrity-failed'
-  constructor(message: string, code: 'offline' | 'download-failed' | 'integrity-failed') {
-    super(message)
-    // 0.3.35: never name our own error "AbortError" — a timeout/abort must
-    // not be re-classified as a permanent network/offline failure that stops
-    // the whole download queue or surfaces the stale dashboard-11.mp4 error.
-    this.name = 'MediaDownloadError'
-    this.code = code
-    this.network = code === 'offline'
-  }
-}
-
-interface AssetFailureRecord {
-  attempts: number
-  nextRetryAt: number
-  error: string
-  code: 'offline' | 'download-failed' | 'integrity-failed'
-}
+export type { MediaEntry, MediaLayer, MediaLayerOptions } from './contract.ts'
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { mkdir, open, readFile, readdir, rename, rm, stat, truncate, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { LegacyMediaLayer } from './legacy.ts'
+import {
+  CACHE_MANIFEST,
+  DEFAULT_CHUNK_SIZE_BYTES,
+  DEFAULT_DOWNLOAD_CONCURRENCY,
+  DEFAULT_IDLE_TIMEOUT_MS,
+  DEFAULT_MAX_RETRY_DELAY_MS,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  MIN_CHUNK_SIZE_BYTES,
+  PARTIAL_STATE_SCHEMA,
+  normalizeMirrorBaseUrls,
+} from './config.ts'
+import {
+  DownloadFailure,
+  RangeUnsupportedError,
+  computeBackoffDelay,
+  expandAssetUrls,
+  normalizeDownloadFailure,
+  type AssetFailureRecord,
+  type FailureNormalizeOptions,
+} from './failure.ts'
+import {
+  PartialProgress,
+  cancelResponse,
+  metadataMap,
+  parseContentRange,
+  safeStatSize,
+  sessionTimestamp,
+  sha256File,
+  sha256FileRange,
+  sha256HandleRange,
+  writeJsonAtomic,
+  type CacheMetadata,
+  type PartialStateFile,
+  type PartialStateRecord,
+} from './partial.ts'
 
 class ManagedMediaLayer implements MediaLayer {
   readonly managed = true
@@ -368,8 +123,8 @@ class ManagedMediaLayer implements MediaLayer {
     // 0.3.35: larger response-header timeout for slow GitHub release/raw
     // redirects; idle transfers still abort after 90s without bytes and then
     // self-heal silently with exponential backoff + resume.
-    this.requestTimeoutMs = Math.max(25, Math.trunc(options.requestTimeoutMs ?? 60000))
-    this.idleTimeoutMs = Math.max(25, Math.trunc(options.idleTimeoutMs ?? 90000))
+    this.requestTimeoutMs = Math.max(25, Math.trunc(options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS))
+    this.idleTimeoutMs = Math.max(25, Math.trunc(options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS))
     this.now = options.now ?? (() => Date.now())
     const concurrency = Math.max(1, Math.min(16, Math.trunc(options.downloadConcurrency ?? DEFAULT_DOWNLOAD_CONCURRENCY)))
     const chunkSize = Math.max(1024, Math.trunc(options.chunkSizeBytes ?? DEFAULT_CHUNK_SIZE_BYTES))
@@ -377,26 +132,12 @@ class ManagedMediaLayer implements MediaLayer {
     this.configuredChunkSizeBytes = chunkSize
     this.downloadConcurrency = concurrency
     this.chunkSizeBytes = chunkSize
-    this.mirrorBases = (options.mirrorBaseUrls ?? [])
-      .map((value) => typeof value === 'string' ? value.trim() : '')
-      .filter((value) => /^https?:\/\//i.test(value))
+    this.mirrorBases = normalizeMirrorBaseUrls(options.mirrorBaseUrls)
     this.updatedAt = sessionTimestamp(this.now)
   }
 
   private urlsForAsset(asset: MediaAsset): string[] {
-    const urls: string[] = []
-    const add = (value: string): void => {
-      if (value && urls.indexOf(value) < 0) urls.push(value)
-    }
-    add(asset.url)
-    for (const fallback of asset.fallbackUrls ?? []) add(fallback)
-    for (const base of this.mirrorBases) {
-      const expanded = base.includes('{name}')
-        ? base.split('{name}').join(encodeURIComponent(asset.name))
-        : `${base.replace(/\/+$/, '')}/${encodeURIComponent(asset.name)}`
-      add(expanded)
-    }
-    return urls.length > 0 ? urls : [asset.url]
+    return expandAssetUrls(asset, this.mirrorBases)
   }
 
   private hasUsablePlayable(): boolean {
@@ -406,10 +147,7 @@ class ManagedMediaLayer implements MediaLayer {
   }
 
   private backoffDelay(baseMs: number, attempt: number, maxMs: number): number {
-    const exponential = baseMs * Math.pow(2, Math.max(0, Math.min(10, attempt - 1)))
-    const capped = Math.max(1, Math.min(maxMs, exponential))
-    // +/-20% jitter avoids synchronized retry storms without hiding growth.
-    return Math.max(1, Math.round(capped * (0.8 + Math.random() * 0.4)))
+    return computeBackoffDelay(baseMs, attempt, maxMs)
   }
 
   private waitMs(ms: number): Promise<void> {
@@ -440,30 +178,9 @@ class ManagedMediaLayer implements MediaLayer {
   private normalizeFailure(
     asset: MediaAsset,
     error: unknown,
-    options: { timeout?: boolean; operation?: string } = {},
+    options: FailureNormalizeOptions = {},
   ): DownloadFailure {
-    if (error instanceof DownloadFailure) return error
-    const message = error instanceof Error ? error.message : String(error)
-    const name = error && typeof error === 'object' && 'name' in error
-      ? String((error as { name?: unknown }).name ?? '')
-      : ''
-    if (options.timeout) {
-      return new DownloadFailure(`下载超时：${asset.name}（${options.operation ?? '请求超时，将自动重试'}）`, 'download-failed')
-    }
-    if (name === 'AbortError' || name === 'TimeoutError' || /operation was aborted|\baborted\b/i.test(message)) {
-      // An abort that was not caused by our own timeout (or comes from an
-      // upstream stream) is a retryable transfer interruption, not a reason to
-      // declare the entire media layer offline.
-      return new DownloadFailure(`下载中断：${asset.name}（${options.operation ?? '连接被中止，已保留进度并将自动重试'}）`, 'download-failed')
-    }
-    if (isNetworkFailure(error)) {
-      const cause = error && typeof error === 'object' && 'cause' in error && error.cause && typeof error.cause === 'object'
-        ? String((error.cause as { code?: unknown; message?: unknown }).code ?? (error.cause as { message?: unknown }).message ?? '')
-        : ''
-      const reason = cause && cause !== message ? `${message} / ${cause}` : message
-      return new DownloadFailure(`断网或无法连接资源服务器：${asset.name}（${reason}）`, 'offline')
-    }
-    return new DownloadFailure(`下载失败：${asset.name}（${message}）`, 'download-failed')
+    return normalizeDownloadFailure(asset, error, options)
   }
 
   private filePath(name: string): string {
@@ -1727,143 +1444,6 @@ class ManagedMediaLayer implements MediaLayer {
     await Promise.allSettled([...this.progressWrites.values()])
     this.notifyAll()
   }
-}
-
-class LegacyMediaLayer implements MediaLayer {
-  readonly managed = false
-  readonly cacheDir: string | null
-  private readonly dir: string | null
-  private readonly mediaFile: string | null
-  private readonly now: () => number
-
-  constructor(options: MediaLayerOptions) {
-    this.mediaFile = options.mediaFile ?? null
-    this.dir = options.cacheDir ?? (this.mediaFile ? dirname(this.mediaFile) : null)
-    this.cacheDir = this.dir
-    this.now = options.now ?? (() => Date.now())
-  }
-
-  private async statEntry(path: string): Promise<MediaEntry | null> {
-    try {
-      const info = await stat(path)
-      if (!info.isFile() || info.size <= 0) return null
-      return { name: basename(path), path, bytes: Number(info.size) }
-    } catch {
-      return null
-    }
-  }
-
-  private async scan(): Promise<MediaEntry[]> {
-    if (!this.dir) return []
-    try {
-      const entries = await readdir(this.dir, { withFileTypes: true })
-      const names = entries
-        .filter((entry) => entry.isFile() && MEDIA_NAME_RE.test(entry.name))
-        .map((entry) => entry.name)
-        .sort()
-      const out: MediaEntry[] = []
-      for (const name of names) {
-        const item = await this.statEntry(join(this.dir, name))
-        if (item) out.push(item)
-      }
-      return out
-    } catch {
-      return []
-    }
-  }
-
-  async list(): Promise<MediaEntry[]> {
-    const list = await this.scan()
-    if (list.length > 0) return list
-    if (this.mediaFile) {
-      const single = await this.statEntry(this.mediaFile)
-      if (single) return [single]
-    }
-    return []
-  }
-
-  async resolve(name: string): Promise<MediaEntry | null> {
-    if (!MEDIA_NAME_RE.test(name)) return null
-    if (this.mediaFile && basename(this.mediaFile) === name) {
-      const single = await this.statEntry(this.mediaFile)
-      if (single) return single
-    }
-    if (name === 'dashboard.mp4') {
-      if (this.mediaFile) {
-        const single = await this.statEntry(this.mediaFile)
-        if (single) return single
-      }
-      const list = await this.scan()
-      return list[0] ?? null
-    }
-    const list = await this.scan()
-    return list.find((entry) => entry.name === name) ?? null
-  }
-
-  async status(): Promise<MediaStatus> {
-    const list = await this.list()
-    const totalBytes = list.reduce((sum, item) => sum + item.bytes, 0)
-    return {
-      schema: 'scidata-wallpaper-status/v1',
-      version: 'legacy',
-      phase: list.length > 0 ? 'ready' : 'idle',
-      ready: list.length > 0,
-      cacheHit: list.length > 0,
-      count: list.length,
-      totalCount: list.length,
-      readyCount: list.length,
-      downloadedBytes: totalBytes,
-      totalBytes,
-      percent: list.length > 0 ? 100 : 0,
-      current: null,
-      error: null,
-      errorCode: list.length > 0 ? null : 'unavailable',
-      offline: false,
-      retryable: false,
-      source: list.length > 0 ? 'legacy' : 'none',
-      cacheHitFiles: list.length,
-      streaming: false,
-      streamingName: null,
-      updatedAt: new Date(this.now()).toISOString(),
-      items: list.map((item) => ({ name: item.name, bytes: item.bytes, verified: true, partialBytes: 0, streaming: false })),
-    }
-  }
-
-  async playable(): Promise<MediaEntry[]> { return await this.list() }
-  async resolvePlayable(name: string): Promise<MediaEntry | null> { return await this.resolve(name) }
-  async *streamRange(name: string, start: number, end: number, signal?: AbortSignal): AsyncGenerator<Buffer, void, void> {
-    const entry = await this.resolve(name)
-    if (!entry) throw new Error('media unavailable')
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start || end >= entry.bytes) {
-      throw new Error('invalid media range')
-    }
-    let position = start
-    while (position <= end) {
-      if (signal?.aborted) return
-      const resolved = await this.resolve(name)
-      if (!resolved) return
-      let handle: Awaited<ReturnType<typeof open>> | null = null
-      try {
-        handle = await open(resolved.path, 'r')
-        while (position <= end) {
-          if (signal?.aborted) return
-          const max = Math.min(256 * 1024, end - position + 1, resolved.bytes - position)
-          if (max <= 0) return
-          const buffer = Buffer.allocUnsafe(max)
-          const { bytesRead } = await handle.read(buffer, 0, max, position)
-          if (bytesRead <= 0) break
-          position += bytesRead
-          yield bytesRead === max ? buffer : buffer.subarray(0, bytesRead)
-        }
-      } finally {
-        if (handle) await handle.close().catch(() => {})
-      }
-    }
-  }
-  start(): void {}
-  async ensure(): Promise<MediaStatus> { return await this.status() }
-  async retry(): Promise<MediaStatus> { return await this.status() }
-  async close(): Promise<void> {}
 }
 
 export function createMediaLayer(options: MediaLayerOptions = {}): MediaLayer {

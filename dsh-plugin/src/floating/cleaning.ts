@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { CodedError } from '../core/errors.ts'
 import { auditGates, buildAuditFromArtifacts, type JsonObject } from '../scidata/audit.ts'
 import { resolveScidataProjectRootSync } from '../scidata/projectRoot.ts'
 import { PYTHON_CORE_VERSION } from '../version.ts'
@@ -272,14 +273,13 @@ export interface CleaningStatePayload {
   readonly lastRunNeedsRecheck?: boolean
 }
 
-export class CleaningError extends Error {
+export class CleaningError extends CodedError<string> {
   readonly status: number
-  readonly code: string
+
   constructor(status: number, code: string, message: string) {
-    super(message)
+    super(code, message, { statusCode: status })
     this.name = 'CleaningError'
     this.status = status
-    this.code = code
   }
 }
 

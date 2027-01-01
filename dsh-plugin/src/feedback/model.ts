@@ -1,3 +1,4 @@
+import { CodedError } from '../core/errors.ts'
 import { PLUGIN_NAME, REPOSITORY_SLUG } from '../version.ts'
 
 /** Feedback categories accepted from the UI, slash command, and agent tool. */
@@ -50,18 +51,16 @@ export const MIN_FEEDBACK_TIMEOUT_MS = 100
 export const MAX_FEEDBACK_TIMEOUT_MS = 60_000
 
 /** Structured feedback failure. Never contains webhook tokens or report bodies. */
-export class FeedbackError extends Error {
-  readonly code: FeedbackErrorCode
-  readonly statusCode?: number
+export class FeedbackError extends CodedError<FeedbackErrorCode> {
+  override readonly statusCode?: number
 
   constructor(
     code: FeedbackErrorCode,
     message: string,
     options: { cause?: unknown; statusCode?: number } = {},
   ) {
-    super(message, options.cause === undefined ? undefined : { cause: options.cause })
+    super(code, message, { cause: options.cause, statusCode: options.statusCode })
     this.name = 'FeedbackError'
-    this.code = code
     this.statusCode = options.statusCode
   }
 }

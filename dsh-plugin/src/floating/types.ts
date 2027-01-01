@@ -10,7 +10,9 @@ export const FLOATING_SCHEMA = 'scidata-floating/v1'
 export const FLOATING_WINDOW_TITLE = 'SciData 数据面板 · 只读实时审计'
 export const AUDIT_SNAPSHOT_SCHEMA = 'scidata-audit/v1'
 
-export type JsonRecord = Record<string, unknown>
+import type { JsonRecord } from '../core/contracts.ts'
+
+export type { JsonRecord } from '../core/contracts.ts'
 
 export interface FloatingServerInfo {
   readonly pid: number

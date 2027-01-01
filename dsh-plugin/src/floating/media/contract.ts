@@ -69,6 +69,60 @@ export interface MediaStatus {
   readonly pendingCount?: number
 }
 
+export interface MediaEntry {
+  readonly name: string
+  readonly path: string
+  readonly bytes: number
+  readonly sha256?: string
+  /** 0.3.32: path points at the growing `.partial` file and can be read while downloading. */
+  readonly streaming?: boolean
+}
+
+export interface MediaLayer {
+  readonly managed: boolean
+  readonly cacheDir: string | null
+  status(): Promise<MediaStatus>
+  /** Verified clips only (legacy semantics / permanent cache). */
+  list(): Promise<MediaEntry[]>
+  /** Verified clips plus the primary clip while it is still streaming. */
+  playable(): Promise<MediaEntry[]>
+  resolve(name: string): Promise<MediaEntry | null>
+  resolvePlayable(name: string): Promise<MediaEntry | null>
+  /** Read a byte range, waiting for the background download to reach each offset. */
+  streamRange(name: string, start: number, end: number, signal?: AbortSignal): AsyncGenerator<Buffer, void, void>
+  start(): void
+  ensure(): Promise<MediaStatus>
+  retry(): Promise<MediaStatus>
+  close(): Promise<void>
+}
+
+export interface MediaLayerOptions {
+  /** Local cache directory (`<stateDir>/media`); never inside the plugin package. */
+  readonly cacheDir?: string | null
+  /** Parsed out-of-package manifest; when omitted the layer runs in legacy local-dir mode. */
+  readonly manifest?: MediaManifest | null
+  /** Optional local legacy clips (dev checkout / old package) imported once by host staging. */
+  readonly legacyDir?: string | null
+  /** Legacy single file alias; kept for old tests and back-compat. */
+  readonly mediaFile?: string | null
+  readonly fetchImpl?: typeof fetch
+  readonly maxAttempts?: number
+  readonly retryDelayMs?: number
+  readonly requestTimeoutMs?: number
+  readonly idleTimeoutMs?: number
+  readonly now?: () => number
+  /** 0.3.34: max concurrent HTTP Range connections per clip (low-priority background default 4). */
+  readonly downloadConcurrency?: number
+  /** 0.3.34: fixed Range chunk size for segmented downloads (default 4 MiB). */
+  readonly chunkSizeBytes?: number
+  /** 0.3.35: optional extra mirror URLs/bases (fallback after manifest url + fallbackUrls). */
+  readonly mirrorBaseUrls?: readonly string[]
+  /** 0.3.35: cap for exponential background retry delays (default 30s). */
+  readonly maxRetryDelayMs?: number
+  /** 0.3.35: base delay for per-clip background retries (tests/overrides). */
+  readonly assetRetryBaseMs?: number
+}
+
 export const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/
 
 export function isMediaManifest(value: unknown): value is MediaManifest {

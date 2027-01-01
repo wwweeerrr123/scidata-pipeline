@@ -645,7 +645,7 @@ describe('floating host helpers', () => {
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.35')
+      expect(snapshot.pluginVersion).toBe('0.3.36')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)

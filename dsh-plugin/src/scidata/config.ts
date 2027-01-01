@@ -1,4 +1,5 @@
 import type { ConfigSection } from '../core/feature.ts'
+import { CodedError } from '../core/errors.ts'
 import {
   DEFAULT_MAX_OUTPUT_BYTES,
   DEFAULT_TIMEOUT_MS,
@@ -43,13 +44,10 @@ export type ScidataErrorCode =
   | 'VALIDATION_FAILED'
 
 /** Error raised for path, configuration or tool-level failures before/around the CLI call. */
-export class ScidataToolError extends Error {
-  readonly code: ScidataErrorCode
-
+export class ScidataToolError extends CodedError<ScidataErrorCode> {
   constructor(code: ScidataErrorCode, message: string, options?: ErrorOptions) {
-    super(message, options)
+    super(code, message, { cause: options?.cause })
     this.name = 'ScidataToolError'
-    this.code = code
   }
 }
 
