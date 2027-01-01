@@ -9,13 +9,16 @@
  * benchmark numbers. It never writes data files and never calls an LLM.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { createReadStream, type ReadStream } from 'node:fs'
+import type { ReadStream } from 'node:fs'
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CleaningError, CleaningManager, type PythonRunnerImpl } from './cleaning.ts'
-import { createMediaLayer, loadMediaManifestFile, type MediaEntry, type MediaLayer } from './media/index.ts'
+import { MEDIA_NAME_RE, createMediaLayer, loadMediaManifestFile, mirrorBaseUrlsFromEnv, type MediaLayer } from './media/index.ts'
 import { renderFloatingHtml } from './template.ts'
+import { readBody, readJsonFile, sendJson, sendText, writeFileAtomic } from './server/http.ts'
+import { listPlayableForApi, resolveMediaRequest, serveMediaFile } from './server/media-routes.ts'
+import { createSseHub } from './server/sse.ts'
 import {
   FLOATING_WINDOW_TITLE,
   isValidFloatingSnapshot,
@@ -29,7 +32,6 @@ declare const __SCIDATA_DATA__: unknown
 declare const __SCIDATA_VERSION__: unknown
 
 const SERVER_JSON = 'server.json'
-const MAX_BODY_BYTES = 8 * 1024 * 1024
 
 export interface FloatingAssets {
   readonly js: string
@@ -96,65 +98,6 @@ function builtinVersion(): string {
   return typeof __SCIDATA_VERSION__ === 'string' ? __SCIDATA_VERSION__ : '0.0.0'
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders: Record<string, string> = {}): void {
-  const text = JSON.stringify(body)
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
-    'access-control-allow-origin': '*',
-    ...extraHeaders,
-  })
-  res.end(text)
-}
-
-function sendText(res: ServerResponse, status: number, type: string, body: string): void {
-  res.writeHead(status, {
-    'content-type': type,
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
-  })
-  res.end(body)
-}
-
-async function readBody(req: IncomingMessage): Promise<string> {
-  return await new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    let total = 0
-    req.on('data', (chunk: Buffer) => {
-      total += chunk.length
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('body too large'))
-        req.destroy()
-        return
-      }
-      chunks.push(chunk)
-    })
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
-    req.on('error', reject)
-  })
-}
-
-async function readJsonFile(path: string): Promise<JsonRecord | null> {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'))
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as JsonRecord) : null
-  } catch {
-    return null
-  }
-}
-
-async function writeFileAtomic(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true })
-  const temp = `${path}.${process.pid}.${Date.now()}.tmp`
-  try {
-    await writeFile(temp, text, 'utf8')
-    await rename(temp, path)
-  } catch (error) {
-    await unlink(temp).catch(() => {})
-    throw error
-  }
-}
 
 /**
  * Create the floating panel HTTP server. It binds on loopback; `port: 0` asks
@@ -331,7 +274,9 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     cached = buildSnapshot()
   }
 
-  const sseClients = new Set<ServerResponse>()
+  const sse = createSseHub()
+  const sseClients = sse.clients
+  const broadcast = sse.broadcast
   const activeMediaStreams = new Set<ReadStream>()
   const mediaLayer: MediaLayer = createMediaLayer({
     cacheDir: options.mediaDir ?? (options.mediaFile ? dirname(options.mediaFile) : null),
@@ -340,167 +285,10 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
     // 0.3.35: optional configurable mirrors / fallback bases, comma separated.
     // A base URL gets `/<clip>.mp4` appended; a template can use `{name}`.
     // Per-item manifest URLs and fallbackUrls remain first in the rotation.
-    mirrorBaseUrls: String(env.SCIDATA_MEDIA_MIRRORS ?? env.SCIDATA_MEDIA_MIRROR_BASES ?? '')
-      .split(/[\s,;]+/)
-      .map((value) => value.trim())
-      .filter((value) => /^https?:\/\//i.test(value)),
+    mirrorBaseUrls: mirrorBaseUrlsFromEnv(env),
   })
   const mediaDir = mediaLayer.cacheDir
-  const MEDIA_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.mp4$/
-
-  /** Playlist for `/api/media`; managed mode returns verified clips plus the primary clip while it is streaming. */
-  async function listPlayableForApi(): Promise<MediaEntry[]> {
-    return await mediaLayer.playable()
-  }
-
-  /**
-   * 0.3.32: Resolve `/media/<name>.mp4` against the playable whitelist (verified
-   * cache entries plus the primary `.partial` clip while downloading). The
-   * legacy `/media/dashboard.mp4` alias points at the first playable video.
-   */
-  async function resolveMediaRequest(requested: string): Promise<MediaEntry | null> {
-    if (!MEDIA_NAME_RE.test(requested)) return null
-    if (requested === 'dashboard.mp4') {
-      const list = await mediaLayer.playable()
-      return list[0] ?? null
-    }
-    return await mediaLayer.resolvePlayable(requested)
-  }
-
-  function parseMediaRange(rangeHeader: string, size: number): { start: number; end: number; partial: boolean } | null {
-    if (!rangeHeader) return { start: 0, end: size - 1, partial: false }
-    const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
-    if (!match || (match[1] === '' && match[2] === '')) return null
-    let start = 0
-    let end = size - 1
-    if (match[1] === '') {
-      const suffix = Number(match[2])
-      if (!Number.isFinite(suffix) || suffix <= 0) return null
-      start = Math.max(0, size - Math.trunc(suffix))
-    } else {
-      start = Number(match[1])
-      end = match[2] === '' ? size - 1 : Number(match[2])
-    }
-    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) return null
-    return { start: Math.trunc(start), end: Math.min(size - 1, Math.trunc(end)), partial: true }
-  }
-
-  /**
-   * Serve one video for the DSH data-panel tab. Supports byte ranges
-   * (Chromium seeks/loops via Range), HEAD and CORS so the DSH page on another
-   * loopback origin can use it as a plain <video src>. Read-only: verified
-   * clips come from `<stateDir>/media`; while the primary clip is still
-   * downloading its growing `.partial` file is streamed in place (0.3.32),
-   * waiting for bytes at the requested offset instead of making Chromium wait
-   * for all 15 clips. Every byte is still SHA-256 verified before promotion.
-   */
-  async function serveMediaFile(media: MediaEntry, req: IncomingMessage, res: ServerResponse, headOnly: boolean): Promise<void> {
-    const streaming = media.streaming === true
-    const mediaHeaders = {
-      'content-type': 'video/mp4',
-      'accept-ranges': 'bytes',
-      'cache-control': streaming ? 'no-store' : 'public, max-age=3600',
-      'access-control-allow-origin': '*',
-      'access-control-expose-headers': 'content-range, accept-ranges, content-length',
-      'cross-origin-resource-policy': 'cross-origin',
-    }
-    const size = media.bytes
-    if (size <= 0) {
-      sendJson(res, 404, { ok: false, error: 'media unavailable' })
-      return
-    }
-    const range = typeof req.headers.range === 'string' ? req.headers.range.trim() : ''
-    const parsed = parseMediaRange(range, size)
-    if (!parsed) {
-      res.writeHead(416, { ...mediaHeaders, 'content-range': `bytes */${size}` })
-      res.end()
-      return
-    }
-    const { start, end, partial } = parsed
-    const length = end - start + 1
-    res.writeHead(partial ? 206 : 200, {
-      ...mediaHeaders,
-      'content-length': String(length),
-      ...(partial ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}),
-    })
-    if (headOnly) { res.end(); return }
-    if (streaming) {
-      const controller = new AbortController()
-      let closed = false
-      const onClose = (): void => { closed = true; controller.abort() }
-      res.on('close', onClose)
-      res.on('error', onClose)
-      req.on('aborted', onClose)
-      try {
-        for await (const chunk of mediaLayer.streamRange(media.name, start, end, controller.signal)) {
-          if (closed || res.destroyed) break
-          if (!res.write(chunk)) {
-            await new Promise<void>((resolve) => {
-              const done = (): void => { res.off('drain', done); res.off('close', done); resolve() }
-              res.once('drain', done)
-              res.once('close', done)
-            })
-          }
-        }
-        if (!closed && !res.writableEnded) res.end()
-      } catch {
-        if (!res.writableEnded) {
-          try { res.destroy() } catch { /* socket gone */ }
-        }
-      } finally {
-        res.off('close', onClose)
-        res.off('error', onClose)
-        req.off('aborted', onClose)
-      }
-      return
-    }
-    await new Promise<void>((resolve) => {
-      let settled = false
-      const finish = (): void => {
-        if (settled) return
-        settled = true
-        res.off('close', abort)
-        res.off('error', abort)
-        req.off('aborted', abort)
-        resolve()
-      }
-      const stream = createReadStream(media.path, { start, end })
-      const cleanup = (): void => { activeMediaStreams.delete(stream) }
-      const abort = (): void => {
-        cleanup()
-        try { stream.destroy() } catch { /* already closed */ }
-        finish()
-      }
-      activeMediaStreams.add(stream)
-      stream.on('close', cleanup)
-      stream.on('error', () => {
-        cleanup()
-        try { res.destroy() } catch { /* socket gone */ }
-        finish()
-      })
-      stream.on('end', () => {
-        cleanup()
-        finish()
-      })
-      res.on('close', abort)
-      res.on('error', abort)
-      req.on('aborted', abort)
-      stream.pipe(res)
-    })
-  }
-
-  const broadcast = (event: string, payload: unknown): void => {
-    const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`
-    for (const client of sseClients) {
-      try { client.write(frame) } catch { sseClients.delete(client) }
-    }
-  }
-  const heartbeat = setInterval(() => {
-    for (const client of sseClients) {
-      try { client.write(': keep-alive\n\n') } catch { sseClients.delete(client) }
-    }
-  }, 15000)
-  heartbeat.unref?.()
+  const mediaContext = { mediaLayer, activeMediaStreams }
 
   async function refresh(): Promise<{ ok: boolean; revision: number; liveCheckedAt: string | null; error?: string }> {
     // 0.3.23: always rebuild the read-only current-conversation source view
@@ -591,12 +379,12 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           sendJson(res, 404, { ok: false, error: 'media unavailable' })
           return
         }
-        const media = await resolveMediaRequest(requested)
+        const media = await resolveMediaRequest(mediaLayer, requested)
         if (!media) {
           sendJson(res, 404, { ok: false, error: 'media unavailable' })
           return
         }
-        await serveMediaFile(media, req, res, method === 'HEAD')
+        await serveMediaFile(mediaContext, media, req, res, method === 'HEAD')
         return
       }
       if (method === 'GET' && path === '/api/media') {
@@ -609,7 +397,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
           mediaLayer.start()
           status = await mediaLayer.status()
         }
-        const list = await listPlayableForApi()
+        const list = await listPlayableForApi(mediaLayer)
         status = await mediaLayer.status()
         sendJson(res, 200, {
           ok: true,
@@ -958,12 +746,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       if (closed) return
       closed = true
       if (parentWatch) { clearInterval(parentWatch); parentWatch = null }
-      clearInterval(heartbeat)
-      for (const client of sseClients) {
-        try { client.end() } catch { /* gone */ }
-        try { client.destroy() } catch { /* gone */ }
-      }
-      sseClients.clear()
+      sse.close()
       // 0.3.25: break paused/leaked video streams immediately; otherwise a
       // hidden window (or a dead WebView2 network process) can keep MP4 file
       // handles open forever and block plugin updates on Windows.

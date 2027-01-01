@@ -1,5 +1,6 @@
-/** A cleanup callback returned by every registration point. */
-export type Disposer = () => void
+import type { Disposer } from './contracts.ts'
+
+export type { Disposer } from './contracts.ts'
 
 /**
  * Name-keyed registry shared by every extension point of the plugin (tools,

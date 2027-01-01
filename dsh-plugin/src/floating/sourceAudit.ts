@@ -12,9 +12,10 @@
 import { readFile } from 'node:fs/promises'
 import { basename, isAbsolute, resolve } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import type { JsonRecord } from '../core/contracts.ts'
 import { PYTHON_CORE_VERSION } from '../version.ts'
 
-export type JsonRecord = Record<string, unknown>
+export type { JsonRecord } from '../core/contracts.ts'
 
 export interface DatasetFormatInfo {
   readonly format: 'csv' | 'jsonl' | 'json' | 'parquet' | 'unknown'

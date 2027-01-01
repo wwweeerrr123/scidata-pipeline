@@ -1,24 +1,15 @@
 import type { CommandDefinition } from '@deepseek-ai/dsh-commands'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import {
+  defineConfigSection,
+  type ConfigParseResult,
+  type ConfigSection,
+} from './config.ts'
+import { SyncLifecycleScope } from './lifecycle.ts'
 import { Registry, type Disposer } from './registry.ts'
 
-export type ConfigParseResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; issues: string[] }
-
-/**
- * One feature's slice of the top-level plugin config. `keys` declares which
- * top-level keys the section owns; `parse` receives the whole raw object and
- * returns either the slice's validated value or human-readable issues.
- */
-export interface ConfigSection<T = unknown> {
-  readonly keys: readonly string[]
-  parse(source: Readonly<Record<string, unknown>>): ConfigParseResult<T>
-}
-
-export function defineConfigSection<T>(section: ConfigSection<T>): ConfigSection<T> {
-  return section
-}
+export type { ConfigParseResult, ConfigSection } from './config.ts'
+export { defineConfigSection } from './config.ts'
 
 /** Declarative result of a feature's `setup`. */
 export interface FeatureContribution {
@@ -142,7 +133,7 @@ export function createPluginRuntime<TOptions>(spec: PluginRuntimeSpec<TOptions>)
     const tools = new Registry<ToolDefinition>('tool')
     const commands = new Registry<CommandDefinition>('command')
     const services = new Registry<unknown>('service')
-    const disposers: Disposer[] = []
+    const scope = new SyncLifecycleScope()
 
     for (const feature of features) {
       let slice: unknown = {}
@@ -159,19 +150,20 @@ export function createPluginRuntime<TOptions>(spec: PluginRuntimeSpec<TOptions>)
       }) ?? {}
       if (contribution.services) {
         for (const [name, service] of Object.entries(contribution.services)) {
-          disposers.push(services.register(name, service))
+          scope.add(`service:${name}`, services.register(name, service))
         }
       }
       if (contribution.tools && contribution.tools.length > 0) {
-        disposers.push(tools.registerAll(contribution.tools.map(tool => [tool.name, tool] as const)))
+        scope.add(`tools:${feature.id}`, tools.registerAll(contribution.tools.map(tool => [tool.name, tool] as const)))
       }
       if (contribution.commands && contribution.commands.length > 0) {
-        disposers.push(commands.registerAll(contribution.commands.map(command => [command.name, command] as const)))
+        scope.add(`commands:${feature.id}`, commands.registerAll(contribution.commands.map(command => [command.name, command] as const)))
       }
-      if (contribution.disposers) disposers.push(...contribution.disposers)
+      for (const dispose of contribution.disposers ?? []) {
+        scope.add(`disposer:${feature.id}`, dispose as Disposer)
+      }
     }
 
-    let disposed = false
     return {
       id,
       features: features.map(feature => feature.id),
@@ -179,13 +171,13 @@ export function createPluginRuntime<TOptions>(spec: PluginRuntimeSpec<TOptions>)
       commands: commands.list(),
       services,
       dispose() {
-        if (disposed) return
-        disposed = true
-        for (const dispose of [...disposers].reverse()) dispose()
-        disposers.length = 0
-        tools.clear()
-        commands.clear()
-        services.clear()
+        try {
+          scope.dispose()
+        } finally {
+          tools.clear()
+          commands.clear()
+          services.clear()
+        }
       },
     }
   }

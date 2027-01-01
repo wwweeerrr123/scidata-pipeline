@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SciData wallpaper resource layer — client protocol helpers (0.3.35)
+// SciData wallpaper resource layer — client protocol helpers (0.3.36)
 //
 // Pure resource/playlist logic: URL resolution, /api/media + /api/media/status
 // parsing, download progress normalization and random clip selection. It knows
