@@ -920,7 +920,7 @@ describe('0.3.35 — multi-connection Range cache and silent prewarm', () => {
       stateDir,
       embedded: undefined,
       assets: { js: '', css: '' },
-      version: '0.3.36',
+      version: '0.3.37',
       mediaDir: cacheDir,
       mediaManifest: manifestPath,
       mediaPrewarm: true,
@@ -948,7 +948,7 @@ describe('0.3.35 — multi-connection Range cache and silent prewarm', () => {
       stateDir,
       embedded: undefined,
       assets: { js: '', css: '' },
-      version: '0.3.36',
+      version: '0.3.37',
       parentPid: 2147483640,
     })
     try {

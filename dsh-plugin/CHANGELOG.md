@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.37 — 2027-01-01
+
+- **插件详情页新增 GitHub Star 入口按钮（本轮唯一功能改动）**：在 `plugins.detail.actions` 槽位「反馈意见 / Feedback」按钮右侧紧邻新增 `a.dsh-sf-toggle.dsh-sf-star` 链接按钮，文案「点个 Star / Star on GitHub」（英文 `Star on GitHub / 点个 Star`）；`href="https://github.com/wwweeerrr123/scidata-pipeline"`、`target="_blank"`、`rel="noopener noreferrer"`，点击在新标签页打开仓库页面；仅在 `isOwnSubject` 为自有插件详情时渲染。
+- **样式与反馈按钮一致**：复用 `.dsh-sf-toggle` 胶囊样式（12px/600、8px 圆角、同边框/透明背景/主题色/hover/focus-visible、16px 图标），补充 `text-decoration: none` 与 `.dsh-sf-star { min-height: 36px; }` 使锚点与宿主中的反馈按钮同高对齐（真机两按钮均 `y=260/h=36`）；无任何星标统计数字或诱导性文案。
+- **保持不变**：壁纸/视频层、外置媒体清单/字节/SHA-256、启动后台缓存、多连接 Range 分片并发、首视频边下边播、失败静默自愈、满幅 16:9 与四边渐隐、随机瞬时切换、缓存提示无体积数字、壁纸层与规则面板解耦、只读审计、确认后才清洗、原始输入只读、36 行 `raw.csv`、派生删除、悬浮窗滚动不回顶、图表无缩放/底拖线、Python 核心 1.0.4 全部未改。
+- **版本与验证**：版本统一升至 **0.3.37**（`package.json` / `src/version.ts` / `STYLES_VERSION` / `WALLPAPER_STYLES_VERSION` / 浮窗 fallback / 壁纸客户端注释）；`client.js` **118,902 B**；`npm run check` 通过（**12 文件 / 361 tests**，`tests/client.test.ts` 新增 Star 链接顺序/文案/href/target/rel/aria/同款样式/无数字断言及非自有 subject 隐藏断言）；`npm run audit -- --check` **23/23**（`bench/audit-0.3.37.json`）；`bench/dashboard-data-0.3.37.json` 继承 0.3.36 seed 仅更新 `pluginVersion`；无新增运行依赖（仍仅 `yaml@2.9.1`）；README 顶部 3 行精简介绍与原有 6 张预览图未改。
+- **真机回归（DSH CLI 0.4.0-rc.2 隔离 home，Chrome CDP 1440×900@1.5，Python 核心 1.0.4 未改）**：真实插件详情页顶部「反馈意见 / Feedback」右侧紧邻显示「点个 Star / Star on GitHub」，两按钮同为 `h=36 / font-size: 12px / weight 600 / radius 8px / 同边框同透明背景同主题色`，Star 按钮无数字、无统计；真实鼠标点击后新标签页 target 为 `https://github.com/wwweeerrr123/scidata-pipeline`，原页面保持 `http://127.0.0.1:52371/`，0 异常/0 控制台错误/0 失败请求；反馈弹窗仍可正常打开/关闭。数据面板回归：复用 15/15 校验缓存，页面 **263 ms** 首帧 `playing`（`dashboard-01.mp4`、1920×1080、`readyState=4`、`object-fit: contain`、`transition: 0s`、`provision=""`），`ended` 随机瞬切 `dashboard-01.mp4 → dashboard-05.mp4 → dashboard-01.mp4 → dashboard-10.mp4`（3840×2160、`readyState=4`、`playing`），0 异常/0 控制台错误/0 失败请求。悬浮窗回归：`v0.3.37`、12 卡、6 KPI（36/36、核心 1.0.4）、46 项详情、36 行 `raw.csv` 只读、`videos=0`、缩放控件/滑块/滚动容器均 0、PNG+CSV 导出 10 个、`overflowNodes=0`，`.cl-body` 滚动 260 经 SSE 与刷新保持 260，0 异常/0 控制台错误。
+
 ## 0.3.36 — 2027-01-01
 
 - **只做架构解耦，用户可见行为不变**：拆分宿主/DSH 适配、本地回环服务、媒体缓存与下载、会话/数据源、清洗规则与确认执行、只读审计与指标、面板 UI/图表渲染、反馈等边界；外部行为、界面样式、视频观感/下载逻辑与既有功能全部保持不变。

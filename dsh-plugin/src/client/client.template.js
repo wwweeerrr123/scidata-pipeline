@@ -19,12 +19,15 @@ const NS = 'scidataFeedback';
     const GITHUB_URL_MAX = 8000;
     const GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
     const GITHUB_REPO = /^[A-Za-z0-9._-]{1,100}$/;
+    const STAR_URL = 'https://github.com/wwweeerrr123/scidata-pipeline';
 
     // END GENERATED DASHBOARD DATA
 
     const zh = {
       button: '反馈意见 / Feedback',
       buttonAria: '打开 SciData 反馈表单（提交后跳转 GitHub 提交 Issue）',
+      starButton: '点个 Star / Star on GitHub',
+      starButtonAria: '在 GitHub 打开 SciData-Pipeline 仓库（新标签页）',
       dialogTitle: '发送反馈',
       subtitle: '帮助我们改进 SciData DSH 插件；提交后会打开预填好的 GitHub Issue 页面',
       close: '关闭反馈表单',
@@ -117,6 +120,8 @@ const NS = 'scidataFeedback';
     const en = {
       button: 'Feedback / 反馈意见',
       buttonAria: 'Open the SciData feedback form (submits via a prefilled GitHub issue)',
+      starButton: 'Star on GitHub / 点个 Star',
+      starButtonAria: 'Open the SciData-Pipeline repository on GitHub (new tab)',
       dialogTitle: 'Send feedback',
       subtitle: 'Help us improve the SciData DSH plugin — submitting opens a prefilled GitHub issue',
       close: 'Close feedback form',
@@ -211,10 +216,11 @@ const NS = 'scidataFeedback';
     const STYLES = `
     .dsh-sf-root { position: relative; z-index: 1; order: 1; display: inline-flex; align-items: center; column-gap: 8px; max-width: 100%; box-sizing: border-box; font-family: inherit; color: var(--dsw-alias-label-primary); }
     .dsh-sf-root *, .dsh-sf-root *::before, .dsh-sf-root *::after { box-sizing: border-box; }
-    .dsh-sf-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; cursor: pointer; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
+    .dsh-sf-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 28px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--dsw-alias-border-l2); background: transparent; color: var(--dsw-alias-brand-primary); font: inherit; font-size: 12px; font-weight: 600; line-height: 1.3; white-space: nowrap; cursor: pointer; text-decoration: none; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
 .dsh-sf-toggle:hover { border-color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-2); }
 .dsh-sf-toggle:focus-visible, .dsh-sf-primary:focus-visible, .dsh-sf-secondary:focus-visible, .dsh-sf-icon-btn:focus-visible, .dsh-sf-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .dsh-sf-toggle svg { flex: none; }
+.dsh-sf-star { min-height: 36px; }
 .dsh-sf-backdrop { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; background: color-mix(in srgb, var(--dsw-alias-label-primary) 28%, transparent); }
 .dsh-sf-panel { width: min(680px, 100%); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto; padding: 18px 20px; border-radius: 14px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); box-shadow: 0 18px 48px color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent); font-size: 14px; line-height: 1.5; }
 .dsh-sf-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
@@ -270,7 +276,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // unstyled (raw text / broken layout / missing video). Always refresh the
     // stylesheet when its content or version changed.
     const STYLES_ID = 'dsh-sd-styles';
-    const STYLES_VERSION = '0.3.36';
+    const STYLES_VERSION = '0.3.37';
     function ensureStyles() {
       if (typeof document === 'undefined' || !document.head) return undefined;
       const existing = document.getElementById(STYLES_ID);
@@ -749,6 +755,20 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
             strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
           }, h('path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' })),
           h('span', { className: 'dsh-sf-label' }, t('button'))
+        ),
+        h('a', {
+          className: 'dsh-sf-toggle dsh-sf-star',
+          href: STAR_URL,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+          'aria-label': t('starButtonAria'),
+          title: t('starButtonAria'),
+        },
+          h('svg', {
+            viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor',
+            strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+          }, h('path', { d: 'm12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z' })),
+          h('span', { className: 'dsh-sf-label' }, t('starButton'))
         ),
         open ? h('div', {
           className: 'dsh-sf-backdrop',
