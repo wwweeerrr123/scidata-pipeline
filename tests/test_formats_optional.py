@@ -46,7 +46,10 @@ class FormatDetectionTestCase(unittest.TestCase):
 
     def test_optional_extras_declared_only_as_extras(self) -> None:
         """重依赖只出现在 extras，不进入默认依赖列表。"""
-        import tomllib
+        try:
+            import tomllib
+        except ModuleNotFoundError:  # Python 3.9/3.10：tomli 随 dev 依赖（mypy/coverage[toml]）安装
+            import tomli as tomllib  # type: ignore[no-redef,import-not-found]
 
         root = Path(__file__).resolve().parents[1]
         data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
