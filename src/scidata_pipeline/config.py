@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import yaml
 
@@ -92,17 +92,29 @@ def _as_list(value: Any, default: Sequence[str]) -> List[str]:
     return [str(v) for v in value]
 
 
-def load_config(config_path: Union[str, Path]) -> PipelineConfig:
-    """读取 YAML 配置并规范化；缺 `input` 直接报错并说明原因。"""
-    path = Path(config_path).expanduser()
-    if not path.is_file():
-        raise FileNotFoundError(f"配置文件不存在: {path}")
-    payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    if not isinstance(payload, dict):
-        raise ValueError(f"配置文件内容必须是映射（key: value），实际是 {type(payload).__name__}")
-    if "input" not in payload:
-        raise KeyError("配置文件缺少必填字段 input")
+def _jsonable(value: Any) -> Any:
+    """把配置对象里的 Path / tuple / 嵌套容器转成可 JSON 序列化的基本类型。"""
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
 
+
+def config_from_mapping(
+    payload: Mapping[str, Any], source_path: Optional[Path] = None
+) -> PipelineConfig:
+    """从已解析的映射构造 PipelineConfig（YAML 与 Python API 共用同一条规范化路径）。"""
+    if not isinstance(payload, Mapping):
+        raise ValueError(f"配置内容必须是映射（key: value），实际是 {type(payload).__name__}")
+    if "input" not in payload:
+        raise KeyError("配置缺少必填字段 input")
+
+    raw_payload = _jsonable(dict(payload))
     cfg = PipelineConfig(
         input=str(payload["input"]),
         value_columns=_as_list(payload.get("value_columns"), ["value"]),
@@ -118,8 +130,8 @@ def load_config(config_path: Union[str, Path]) -> PipelineConfig:
         schema=dict(payload.get("schema") or {}),
         quality=dict(payload.get("quality") or {}),
         plugins=_as_list(payload.get("plugins"), []),
-        source_path=path,
-        raw=dict(payload),
+        source_path=source_path,
+        raw=dict(raw_payload),
     )
 
     cost_column = payload.get("cost_column", "cost_ms")
@@ -141,3 +153,16 @@ def load_config(config_path: Union[str, Path]) -> PipelineConfig:
 
     cfg.unknown_keys = sorted(set(payload) - KNOWN_KEYS)
     return cfg
+
+
+def load_config(config_path: Union[str, Path]) -> PipelineConfig:
+    """读取 YAML 配置并规范化；缺 `input` 直接报错并说明原因。"""
+    path = Path(config_path).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(f"配置文件不存在: {path}")
+    payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(payload, dict):
+        raise ValueError(f"配置文件内容必须是映射（key: value），实际是 {type(payload).__name__}")
+    if "input" not in payload:
+        raise KeyError("配置文件缺少必填字段 input")
+    return config_from_mapping(payload, source_path=path)

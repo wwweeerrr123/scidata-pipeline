@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scidata-pipeline"
-version = "1.0.4"
+version = "1.1.0"
 description = "Lightweight, reproducible cleaning and batch metrics toolkit for simulation / experiment logs"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -49,6 +49,10 @@ dev = [
 ]
 docs = ["mkdocs-material>=9.5", "mkdocs>=1.6"]
 parquet = ["pyarrow>=14.0"]
+# 可选科研数据格式：重型依赖只放在 extras，默认安装不引入
+hdf5 = ["h5py>=3.8"]
+netcdf = ["xarray>=2023.1", "netCDF4>=1.6"]
+science = ["h5py>=3.8", "xarray>=2023.1", "netCDF4>=1.6"]
 
 [project.scripts]
 scidata = "scidata_pipeline.cli:main"

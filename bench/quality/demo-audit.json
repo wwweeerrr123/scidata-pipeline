@@ -2,9 +2,9 @@
   "schema": "scidata-audit/v1",
   "readonly": true,
   "available": true,
-  "generatedAt": "2026-12-24T05:54:23Z",
+  "generatedAt": "2027-01-02T08:20:37Z",
   "tool": "scidata-pipeline",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "rows": 30,
   "cleaning": {
     "rowsIn": 30,
@@ -103,14 +103,14 @@
     "failed": 0,
     "maxPsi": 0.0
   },
-  "fingerprint": "sha256:7b69cf341dcd919f67d946832a4693c22a3317abd3fd7a4031f2dc6e5e8e1d6c",
+  "fingerprint": "sha256:037f285a9f31cfa04e94a1c83ac6f783a90c11786083d1942eeb37e7f9b247d4",
   "input": {
     "name": "sample_raw.csv",
     "sha256": "b1e33c350cdb8f0ab4c2ff2189782773e2b395b30e6166a6db4692a7f57dfa9d",
     "bytes": 491
   },
   "contract": {
-    "sha256": "sha256:a893e59c54a789a0402af7f3b01fbd1cfe4ff560606165d9b4df2662693b6406"
+    "sha256": "sha256:5d7b407a7c6bfde504d31d59cfc808c0bc24ff16023d1873ee77fffdbb12cdfc"
   },
   "runtime": {
     "python": "3.12.14",
@@ -118,7 +118,7 @@
     "platform": "Windows-11-10.0.26200-SP0"
   },
   "git": {
-    "commit": "fc2be357a499f4dc3417cbf13374dc4be2413f88",
+    "commit": "46bb07a0e09067a73869f3ca6917d101d672f5a7",
     "dirty": true
   },
   "summary": {

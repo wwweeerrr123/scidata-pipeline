@@ -9,12 +9,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union, cast
 
 import pandas as pd
 
 from .cleaning import clean_dataframe, clip_outliers, fill_missing, resolve_bounds
-from .config import PipelineConfig, load_config
+from .config import PipelineConfig, config_from_mapping, load_config
 from .console import safe_print
 from .io import read_table, write_json, write_table
 from .manifest import build_manifest
@@ -62,16 +62,47 @@ def _clean_keys(cfg: PipelineConfig) -> Dict[str, Any]:
     }
 
 
+def _coerce_config(
+    config: Union[str, Path, PipelineConfig, Mapping[str, Any]]
+) -> PipelineConfig:
+    if isinstance(config, PipelineConfig):
+        return config
+    if isinstance(config, Mapping):
+        return config_from_mapping(config)
+    return load_config(config)
+
+
+def _assert_input_not_overwritten(cfg: PipelineConfig, input_path: Path, cleaned_path: Path) -> None:
+    """原始输入只读：拒绝任何把输出指向输入本身的配置，避免误覆盖/删除原始数据。"""
+    resolved_input = input_path.resolve()
+    candidates = [("output_cleaned", cleaned_path)]
+    for label, raw, enabled in (
+        ("output_summary", cfg.output_summary, True),
+        ("output_manifest", cfg.output_manifest, bool(cfg.output_manifest)),
+        ("output_report", cfg.output_report, bool(cfg.output_report)),
+        ("output_html", cfg.output_html, bool(cfg.output_html)),
+    ):
+        if enabled and raw:
+            candidates.append((label, cfg.resolve(raw, cfg.source_path)))
+    for label, target in candidates:
+        if target.resolve() == resolved_input:
+            raise ValueError(f"原始输入只读保护：{label} 不能指向输入文件本身: {input_path}")
+
+
 def run(
-    config_path: Union[str, Path],
+    config_path: Union[str, Path, PipelineConfig, Mapping[str, Any]],
     quiet: bool = False,
     printer: Optional[Printer] = None,
     write_outputs: bool = True,
     write_cleaned: bool = True,
 ) -> Dict[str, Any]:
-    """执行一次完整流程，返回 {summary, manifest, paths}。"""
+    """执行一次完整流程，返回 {summary, manifest, paths}。
+
+    v1.1.0 起 `config_path` 也接受 ``PipelineConfig`` 或映射对象（与 YAML 路径
+    共用同一套规范化与校验），并在写盘前拒绝任何覆盖原始输入文件的输出路径。
+    """
     say: Printer = printer or (lambda msg: safe_print(msg) if not quiet else None)
-    cfg = load_config(config_path)
+    cfg = _coerce_config(config_path)
     if cfg.unknown_keys:
         say(f"[warn] 配置中有未识别字段（忽略）: {', '.join(cfg.unknown_keys)}")
     if cfg.plugins:
@@ -81,6 +112,7 @@ def run(
     input_path = cfg.resolve(cfg.input, cfg.source_path)
     cleaned_path = cfg.resolve(cfg.output_cleaned, cfg.source_path)
     summary_path = cfg.resolve(cfg.output_summary, cfg.source_path)
+    _assert_input_not_overwritten(cfg, input_path, cleaned_path)
 
     if cfg.chunksize:
         summary, cleaning = _run_chunked(cfg, input_path, cleaned_path, say, write_cleaned)

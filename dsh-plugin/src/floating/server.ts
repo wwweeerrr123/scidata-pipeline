@@ -206,7 +206,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         ?? (currentLive && (currentLive as JsonRecord).empty === true ? currentLive : null)
         ?? {
           schema: 'scidata-audit/v1', readonly: true, available: true, empty: true, auditMode: 'empty-conversation',
-          generatedAt: now().toISOString(), tool: 'scidata-pipeline', version: String(baseData.pythonVersion ?? '1.0.4'),
+          generatedAt: now().toISOString(), tool: 'scidata-pipeline', version: String(baseData.pythonVersion ?? '1.1.0'),
           rows: 0, columns: [], columnTypes: {}, gates: { schema: 'EMPTY', quality: 'EMPTY', drift: 'EMPTY', overall: 'EMPTY' },
           summary: { samples: 0, primaryMetric: null, mean: null, std: null, metrics: {}, groups: { idColumns: [], unique: {} }, cost: { count: null, mean: null, p50: null, max: null, total: null } },
           fingerprint: null, input: { path: '', name: '', sha256: null, bytes: 0 },
@@ -222,7 +222,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       }
       const snapshot: FloatingSnapshot = {
         pluginVersion: version,
-        pythonVersion: typeof baseData.pythonVersion === 'string' ? baseData.pythonVersion : '1.0.4',
+        pythonVersion: typeof baseData.pythonVersion === 'string' ? baseData.pythonVersion : '1.1.0',
         generatedAt: (live as JsonRecord).generatedAt as string | undefined ?? startedAt,
         mode: 'empty',
         live: { ...live },

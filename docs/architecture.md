@@ -36,7 +36,7 @@ flowchart TD
 | 模块 | 职责 | 依赖 |
 | --- | --- | --- |
 | `config.py` | YAML → `PipelineConfig`，收集未知字段，路径解析 | PyYAML |
-| `io.py` | 按扩展名推断格式，CSV/JSONL/JSON/Parquet 读写，`chunksize` 迭代 | pandas |
+| `io.py` | 按扩展名推断格式，CSV/JSONL/JSON/Parquet 读写，HDF5/NetCDF 可选格式适配（缺依赖友好提示），`chunksize` 迭代 | pandas（可选 h5py / xarray+netCDF4 / pyarrow） |
 | `schema.py` | 列存在性 / 数值可解析性 / 质量规则 | pandas |
 | `cleaning.py` | 数值化、填充、边界解析、截断、审计报告 | pandas, registry |
 | `metrics.py` | 一次性汇总与在线汇总（`StreamingAggregator`） | pandas |
@@ -44,8 +44,9 @@ flowchart TD
 | `manifest.py` | 输入 SHA256、配置快照、git commit/dirty、运行环境、UTC 时间 | 标准库 |
 | `report.py` | Markdown / HTML 渲染（HTML 做转义） | 标准库 |
 | `pipeline.py` | 编排单遍与分块两条执行路径 | 上面全部 |
-| `validation.py` | `build_validation_report`：校验报告构建（1.0.4 从 cli 拆出，`cli._build_validation_report` 保留别名） | pandas |
+| `validation.py` | `build_validation_report`：校验报告构建；基线支持契约路径或内联契约映射（1.0.4 从 cli 拆出，`cli._build_validation_report` 保留别名） | pandas |
 | `audit.py` | 只读审计 `scidata-audit/v1`：`build_audit` / `load_audit_files` / `format_audit_text` / `audit_gates` | 标准库 |
+| `api.py` | 1.1.0：Notebook / 脚本入口 `audit` / `profile` / `validate` / `run`，`scidata-api/v1` 结构化结果、原始输入 SHA-256 只读保护、规则快照 | 上面模块 |
 | `cli.py` | 子命令与退出码 | argparse |
 | `compat.py` | 旧 API 的兼容实现（`main`、`parse_args`、`resolve_path`） | 上面全部 |
 | `src/clean.py` 等 | re-export 薄壳，保证 v0.1–v0.3 的调用方式继续可用 | 包 |
@@ -61,6 +62,23 @@ flowchart TD
 
 这样分块与单遍的结果严格一致（`test_chunked_run_matches_full_run` 断言 4 位小数相等），
 代价是多读一遍文件；收益是不把整表所有列（id、备注等文本列）读进内存。
+
+## Python API 边界（1.1.0）
+
+```text
+Notebook / 脚本
+   └─ scidata_pipeline（顶层导出：audit / profile / validate / run）
+        └─ api.py（scidata-api/v1 封装，默认只读）
+             ├─ profile.py / validation.py / drift.py / schema.py  → 只读画像与校验
+             ├─ audit.py + manifest.py                             → 只读审计与指纹
+             ├─ pipeline.py（显式配置清洗）                         → 写产物前做输入只读保护
+             └─ io.py（CSV / JSON / JSONL + 可选 Parquet / HDF5 / NetCDF）
+```
+
+- 只读入口（`audit` / `profile` / `validate`）默认不写文件；只有显式传 `output` 才写结果文件。
+- 只有 `run(config, ...)` 执行清洗；`config` 必须是 YAML 路径、`PipelineConfig` 或映射；
+  `pipeline.run` 写盘前拒绝任何指向输入文件的输出路径，`api.run` 运行前后校验输入 SHA-256，绝不覆盖原始输入。
+- 可选格式重依赖只在 `pyproject.toml` 的 `[project.optional-dependencies]` 中声明，默认依赖不变。
 
 ## 为什么保留 `src/` 扁平模块
 

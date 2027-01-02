@@ -14,6 +14,7 @@ import {
 } from './feedback/tools.ts'
 import type { PythonRunner } from './runtime/pythonRunner.ts'
 import { ScidataToolError, type ScidataConfig } from './scidata/config.ts'
+import type { ScidataEcosystemService } from './scidata/ecosystem.ts'
 import { scidataFeature, type ScidataToolRuntimeOptions } from './scidata/tools.ts'
 import { PLUGIN_NAME } from './version.ts'
 
@@ -44,6 +45,10 @@ export interface ScidataPluginBundle {
   commands: CommandDefinition[]
   runner: PythonRunner
   feedback: FeedbackService
+  /** 0.3.40 ecosystem interface: structured audit card + tool execution reuse. */
+  ecosystem: ScidataEcosystemService
+  /** Alias of `ecosystem` for plugins that look for a generic API entry. */
+  api: ScidataEcosystemService
   /** Feature ids in setup order. */
   features: string[]
   /** Kill live children and abort in-flight feedback deliveries; safe to call more than once. */
@@ -98,11 +103,14 @@ export function createScidataBundle(options: ScidataToolOptions = {}): ScidataPl
     throw new ScidataToolError('INVALID_CONFIG', `invalid dsh-scidata-plugin config: ${parsed.issues.join('; ')}`)
   }
   const plugin = runtime.create(parsed.value, runtimeOptions)
+  const ecosystem = plugin.services.require('ecosystem') as ScidataEcosystemService
   return {
     tools: plugin.tools,
     commands: plugin.commands,
     runner: plugin.services.require('runner') as PythonRunner,
     feedback: plugin.services.require('feedback') as FeedbackService,
+    ecosystem,
+    api: ecosystem,
     features: [...plugin.features],
     dispose: () => {
       plugin.dispose()
@@ -216,6 +224,16 @@ export {
   loadAuditSnapshot,
 } from './scidata/audit.ts'
 export type { AuditArtifacts, AuditCommandOptions, AuditSnapshot, AuditSnapshotOptions } from './scidata/audit.ts'
+export { AUDIT_CARD_SCHEMA, buildAuditCard, formatAuditCardMarkdown } from './scidata/audit-card.ts'
+export type { AuditCard } from './scidata/audit-card.ts'
+export { ECOSYSTEM_API_SCHEMA, createScidataEcosystemService } from './scidata/ecosystem.ts'
+export type { ScidataEcosystemService, ScidataEcosystemServiceOptions } from './scidata/ecosystem.ts'
+export {
+  executeScidataDemo,
+  executeScidataRun,
+  executeScidataValidate,
+} from './scidata/execution.ts'
+export type { ScidataCallOptions } from './scidata/execution.ts'
 export { Registry } from './core/registry.ts'
 export type { Disposer } from './core/registry.ts'
 export { createPluginRuntime, defineConfigSection, defineFeature } from './core/feature.ts'

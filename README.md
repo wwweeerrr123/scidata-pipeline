@@ -82,13 +82,44 @@ scidata quality-bench --rows 1200 --seed 20261222 --json
 
 `scidata profile` 会从数据生成 `contract.yaml`（数值列分位数/21 点 quantile grid/直方图、类别分布、字符串长度、默认门禁阈值）；`scidata validate --baseline` 在原有 schema/质量规则之外检查缺列、类型退化、新列（`--strict-new-columns` 可拒绝新列）与 PSI/JS/KS/缺失率/越界值/均值偏移/未见类别等分布漂移，任一 FAIL 返回非零退出码；`scidata quality-bench` 用固定 seed 合成缺失、异常、漂移场景并真实执行清洗，输出缺失/异常/漂移准确率、F1、修复误差与核心/CLI/插件一致性（可复现产物见 `bench/quality/results-0.3.0.json`，说明见 `bench/quality/README.md`）。
 
-> **关于 `pip install`**：本版本**没有发布到 PyPI**，所以 `pip install scidata-pipeline` 现在装不到东西（装到的是别人的同名包）。
+> **关于 `pip install`**：截至 v1.1.0 **没有发布到 PyPI**，所以 `pip install scidata-pipeline` 现在装不到本仓库的版本（装到的是别人的同名包）。
 > 可用的是 `pip install -e .`（源码可编辑安装）或 `pip install "scidata-pipeline @ git+https://github.com/wwweeerrr123/scidata-pipeline"`。
 > 打包元数据与 `python -m build` 已验证，发不发 PyPI 由维护者决定，不在这里假装已发布。
 
+## Python API / Notebook（v1.1.0）
+
+无需 DSH 界面即可在 Jupyter Notebook 或独立脚本中直接调用同一套只读审计、画像、校验与显式清洗能力。
+默认严格只读：`profile` / `validate` / `audit` 不写文件；只有显式传配置调用 `run(config, ...)` 才会写出清洗产物，且原始输入全程只读、运行前后校验 SHA-256。
+
+```python
+import scidata_pipeline as sp
+
+raw = "examples/sample_raw.csv"
+config = {
+    "input": raw,
+    "value_columns": ["value"],
+    "cost_column": "cost_ms",
+    "id_columns": ["sim_id", "step"],
+    "fill_strategy": "median",
+    "outlier_method": "iqr",
+    "iqr_k": 1.5,
+}
+
+profile = sp.profile(raw, config=config)                     # 只读画像（返回 contract / manifest / fingerprint / rules）
+checked = sp.validate(raw, config=config, baseline=profile["contract"])  # 只读校验
+snapshot = sp.audit(raw, config=config)                      # 只读审计（scidata-audit/v1）
+out = sp.run(config, output_dir="out", quiet=True)           # 唯一清洗入口：必须显式传配置
+print(checked["ok"], snapshot["gates"], out["rawUnchanged"])
+```
+
+返回值均为可 `json.dumps` 的结构化字典（`schema="scidata-api/v1"`，含 `summary` / `audit` / `manifest` / `fingerprint` / `rules` / `cleaning_rules`）。完整 API 文档见 [`docs/api.md`](docs/api.md)，示例见 [`examples/api_quickstart.py`](examples/api_quickstart.py) 与 [`examples/notebook_quickstart.ipynb`](examples/notebook_quickstart.ipynb)。
+
+科研格式在 CSV / JSONL / JSON / Parquet 之外新增可选 HDF5（`.h5` / `.hdf5`）与 NetCDF（`.nc` / `.nc4` / `.netcdf`）：
+重型依赖只放在 extras（`pip install 'scidata-pipeline[hdf5]'` / `[netcdf]` / `[science]`），默认依赖仍只有 pandas / numpy / PyYAML；缺依赖时抛出带安装命令的 `ImportError`，CLI 打印可读提示并以退出码 1 优雅降级。
+
 ## DSH 插件（可选适配层）
 
-`dsh-plugin/`（插件版本 `0.3.3`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，仓库 `v1.0.4` 的 Python 核心默认清洗行为、旧 CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加真实反馈入口与只读数据面板；不是把清洗逻辑重写成 TypeScript。`0.3.3` 重做了实时数据面板的外观与信息架构，并配合 Python 核心 `1.0.4` 的只读审计输出 `scidata-audit/v1`。
+`dsh-plugin/`（插件版本 `0.3.40`，配合 Python 核心 `1.1.0`）是 DeepSeek Harness（DSH）的**可选**原生工具插件适配层，Python 核心默认清洗行为、旧 CLI、旧入口与旧测试均不因此改变。它是 **TypeScript 包装 + 调用现有 Python CLI**，外加真实反馈入口与只读数据面板；`0.3.40` 新增结构化生态接口（`scidata-audit-card/v1`、`/scidata-audit card`、Cordis `scidata` 服务），保持现有 4 个工具、只读审计、确认后才清洗与全部界面/视频功能不变。详见 [`dsh-plugin/README.md`](dsh-plugin/README.md)。
 
 - 插件包名 `dsh-scidata-plugin`，提供 `scidata_demo`、`scidata_run`、`scidata_validate`、`scidata_feedback` 四个工具，参数使用 DSH 的 `ParameterSchemaSpec`，输出为统一的严格 JSON 对象并渲染为文本块；插件配置经 Standard Schema `Config` 严格校验（顶层 `projectRoot`、`pythonPath`、`timeoutMs`、`maxOutputBytes` 与 `feedback` 嵌套对象，拒绝未知键），并带 `locale/en.json`、`locale/zh.json`、`icon.svg` 展示元数据。
 - **0.3.3 实时只读数据面板外观重做（当前版本，npm/社区发布延迟两天）**：

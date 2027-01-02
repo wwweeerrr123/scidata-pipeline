@@ -2,22 +2,37 @@
 
 从 ``cli.py`` 拆出的独立模块（v1.0.4 模块边界整理）：只做检查与汇总，
 不写文件、不改数据；``cli.py`` 保留 ``_build_validation_report`` 别名以兼容
-旧调用方。
+旧调用方。v1.1.0 起基线可以是契约文件路径，也可以是 ``profile()`` 返回的
+契约映射对象（Notebook 中无需先落盘）。
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Dict, Mapping, Optional, Tuple, Union
 
 from .drift import validate_baseline
 from .profile import load_contract
 from .schema import validate_quality, validate_schema
 
+BaselineInput = Union[str, Path, Mapping[str, Any]]
+
+
+def _load_baseline(baseline: BaselineInput) -> Tuple[Dict[str, Any], Optional[str]]:
+    if isinstance(baseline, Mapping):
+        baseline_obj = dict(baseline)
+        columns = baseline_obj.get("columns")
+        if not isinstance(columns, Mapping) or not columns:
+            raise ValueError("内联基线契约缺少 columns 映射")
+        return baseline_obj, None
+    obj = load_contract(baseline)
+    return obj, str(baseline)
+
 
 def build_validation_report(
     cfg: object,
     frame: object,
-    baseline_path: Optional[str],
+    baseline_path: Optional[BaselineInput],
     thresholds: Optional[dict] = None,
     strict_new_columns: bool = False,
 ) -> dict:
@@ -33,8 +48,9 @@ def build_validation_report(
     schema_warnings = list(schema_report["warnings"])
     schema_ok = bool(schema_report["ok"])
     drift_report = None
+    baseline_label: Optional[str] = None
     if baseline_path:
-        baseline_obj = load_contract(baseline_path)
+        baseline_obj, baseline_label = _load_baseline(baseline_path)
         baseline_result = validate_baseline(
             df,
             baseline_obj,
@@ -93,13 +109,13 @@ def build_validation_report(
                 "status": drift_report["drift"]["status"],
                 "columns": drift_report["drift"]["columns"],
                 "summary": drift_report["drift"]["summary"],
-                "baseline": str(baseline_path),
+                "baseline": baseline_label if baseline_label is not None else "inline",
                 "thresholds": drift_report["thresholds"],
             }
             if drift_report is not None
             else None
         ),
-        "baseline": str(baseline_path) if baseline_path else None,
+        "baseline": baseline_label if baseline_label is not None else ("inline" if baseline_path else None),
         "errors": combined_errors,
         "warnings": combined_warnings,
     }

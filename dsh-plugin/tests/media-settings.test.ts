@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * 0.3.39 — media/cache settings convergence + architecture seams.
+ * 0.3.40 — media/cache settings convergence + architecture seams.
  *
  * Covers the settings vocabulary/store, token-bucket rate limiter, mirror mode
  * URL ordering, live pause/resume/mirror/clear settings on the media layer,
@@ -83,7 +83,7 @@ afterAll(async () => {
   for (const dir of tempDirs) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 })
 })
 
-describe('media settings schema, validation and persistence (0.3.39)', () => {
+describe('media settings schema, validation and persistence (0.3.40)', () => {
   it('validates every settings field strictly and exposes stable error codes', () => {
     const defaults = createDefaultMediaSettings()
     expect(defaults).toMatchObject({
@@ -228,7 +228,7 @@ describe('media settings schema, validation and persistence (0.3.39)', () => {
   })
 })
 
-describe('token-bucket rate limiter (0.3.39)', () => {
+describe('token-bucket rate limiter (0.3.40)', () => {
   it('paces aggregate bytes across concurrent callers, supports rate changes and 0 = unlimited', async () => {
     let now = 0
     const sleeps: number[] = []
@@ -297,7 +297,7 @@ describe('token-bucket rate limiter (0.3.39)', () => {
   })
 })
 
-describe('media layer live settings: pause/resume, mirror sources, clear cache (0.3.39)', () => {
+describe('media layer live settings: pause/resume, mirror sources, clear cache (0.3.40)', () => {
   it('pauses in-flight/background downloads without touching verified clips, resumes on demand, and switches mirror sources live', async () => {
     const dir = await tempDir()
     const cacheDir = join(dir, 'media')
@@ -434,7 +434,7 @@ describe('media layer live settings: pause/resume, mirror sources, clear cache (
   })
 })
 
-describe('loopback media settings API + cache clearing (0.3.39)', () => {
+describe('loopback media settings API + cache clearing (0.3.40)', () => {
   it('serves settings, validates patches, applies mirror/pause live, persists to stateDir and clears only managed cache', async () => {
     const stateDir = await tempDir('scidata-media-api-')
     const mediaDir = join(stateDir, 'media')
@@ -474,7 +474,7 @@ describe('loopback media settings API + cache clearing (0.3.39)', () => {
       stateDir,
       mediaDir,
       mediaManifest: manifestPath,
-      version: '0.3.39',
+      version: '0.3.40',
       host: '127.0.0.1',
       port: 0,
       assets: { js: '', css: '' },
@@ -524,7 +524,7 @@ describe('loopback media settings API + cache clearing (0.3.39)', () => {
       // First /api/media open starts downloading through the configured mirror.
       const media = await (await fetch(`${handle.url}api/media`)).json() as Record<string, any>
       expect(media.ok).toBe(true)
-      expect(media.version).toBe('0.3.39')
+      expect(media.version).toBe('0.3.40')
       expect(await waitFor(async () => {
         const st = await (await fetch(`${handle.url}api/media/status`)).json() as Record<string, any>
         return st.ready === true && st.readyCount === 2
@@ -585,7 +585,7 @@ describe('loopback media settings API + cache clearing (0.3.39)', () => {
   })
 })
 
-describe('media settings pure UI view model (0.3.39)', () => {
+describe('media settings pure UI view model (0.3.40)', () => {
   it('renders cached counts/state only, never byte sizes, and exposes pause/retry/clear state', () => {
     const settings = {
       backgroundPaused: false,

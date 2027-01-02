@@ -48,6 +48,16 @@ export function apply(ctx: Context, config: ScidataPluginConfig = {}): void {
   }
   const bundle = createScidataBundle(parsed.value)
   let cancelPrewarm: (() => void) | null = null
+  // 0.3.40: expose structured, read-only-friendly SciData capabilities as a
+  // Cordis service for other DSH plugins/report commands. Guarded so the
+  // lightweight unit-test mock contexts without `provide` keep working.
+  const scoped = ctx as unknown as { provide?: (name: string, value: unknown) => unknown }
+  if (typeof scoped.provide === 'function') {
+    ctx.effect(() => {
+      const disposer = scoped.provide!.call(ctx, 'scidata', bundle.ecosystem)
+      return typeof disposer === 'function' ? (disposer as () => void) : () => {}
+    })
+  }
   ctx.effect(() => async () => {
     try { cancelPrewarm?.(); cancelPrewarm = null } catch { /* best effort */ }
     bundle.dispose()
