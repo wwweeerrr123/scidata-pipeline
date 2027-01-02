@@ -1,0 +1,63 @@
+{
+  "schema": "scidata-package-stats/v1",
+  "pluginVersion": "0.3.39",
+  "generatedAt": "2027-01-02T03:50:38.755Z",
+  "source": "published npm tarball built by publish-version.ps1 from main commit 4c7c6cfd2c03261c5f8cb38a3a87f1d19643b139 (merge of PR #100); independently verified via npm pack dsh-scidata-plugin@0.3.39",
+  "tarballBytes": 8428367,
+  "unpackedBytes": 10439943,
+  "files": 40,
+  "sha256": "AD91B1C1EA329B9A5275A4F94F39C219E0B7D572AF65A4EB7D0A70894C2BAB33",
+  "shasum": "8fcaf37e04a36ca8a65688934b817ce160c5c16b",
+  "integrity": "sha512-eHrquj5Sp/XGG1HhGajxJrt8p++vAvdZP2GSvFnPWLMhzZ2OAmUw6bSx40ad9nsi02PfgYJfF2MKekymgtKgEg==",
+  "externalMedia": {
+    "releaseTag": "media-v1.1.0",
+    "previousReleaseTag": "media-v1.1.0",
+    "repository": "wwweeerrr123/scidata-pipeline",
+    "clips": 15,
+    "newClips": 0,
+    "totalBytes": 729311640,
+    "newClipBytes": 0,
+    "manifestBytes": 5349,
+    "manifestVersion": "1.1.0"
+  },
+  "previous": {
+    "version": "0.3.38",
+    "tarballBytes": 8412202,
+    "unpackedBytes": 10373444,
+    "files": 40,
+    "serverBytes": 301071,
+    "appJsBytes": 199521,
+    "appCssBytes": 93729,
+    "indexBytes": 261742,
+    "clientBytes": 118902
+  },
+  "delta": {
+    "tarballBytes": 16165,
+    "unpackedBytes": 66499,
+    "tarballPercent": 0.19,
+    "unpackedPercent": 0.64,
+    "files": 0,
+    "serverDeltaBytes": 17339,
+    "appJsDeltaBytes": 16951,
+    "appCssDeltaBytes": 2490,
+    "indexDeltaBytes": 15871,
+    "clientDeltaBytes": 1403
+  },
+  "libFiles": {
+    "floating-server.js": 318410,
+    "floating-app.js": 216472,
+    "floating-app.css": 96219,
+    "index.js": 277613,
+    "client.js": 120305
+  },
+  "note": "Registry-verified published 0.3.39 tarball. Change (Direction D): architecture decoupling + media/cache settings convergence. Added media/settings.ts (scidata-media-settings/v1 model, strict patch validation, atomic persistence, env mirror support), media/rate-limit.ts (token bucket with abort-aware wakeup and live re-rate), media/service.ts (MediaService uniform status/stream/settings/cache facade + lifecycle), pure ui/media-settings.ts view model and pure exports/readonly-audit.ts; media routes and server error envelope now go through MediaService and MEDIA_ERROR_CODES; new '媒体与缓存' dialog supports pause/resume background cache, concurrency 1-16, rate limit 0-102400 KB/s, mirror mode supplement/replace + mirror bases (http(s), {name} template, up to 16) and clear local cache with inline confirmation (clears only managed cache artifacts, keeps settings/raw/derived, stays idle until explicit retry); settings apply live and persist to media-settings.json; UI/cache prompts show cached counts/state only (never byte/memory sizes). Everything else unchanged: embedded pure-video data panel, floating window, 15 external media clips (729,311,640 B, manifest v1.1.0, 5,349 B), 0 MP4 files shipped, background multi-connection Range chunks, resume, silent retry/self-heal, first-video streaming, instant random switching, full-bleed/edge-fade visuals, cache prompt without byte sizes, wallpaper/rule-panel decoupling, read-only audit, confirm-before-clean, 36-row raw.csv, raw input protection, scroll retention, baseline one-step recheck, audit copy/export, chart cards without zoom/bottom slider, Star/feedback buttons, and Python core 1.0.4. Bench manifests are not part of npm files.",
+  "registryVerification": {
+    "version": "0.3.39",
+    "time": "2027-01-02T03:49:23.091Z",
+    "latest": "0.3.39",
+    "fileCount": 40,
+    "unpackedSize": 10439943,
+    "tarball": "https://registry.npmjs.org/dsh-scidata-plugin/-/dsh-scidata-plugin-0.3.39.tgz",
+    "independentNpmPackSha256": "AD91B1C1EA329B9A5275A4F94F39C219E0B7D572AF65A4EB7D0A70894C2BAB33"
+  }
+}
