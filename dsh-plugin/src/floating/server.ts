@@ -14,10 +14,11 @@ import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CleaningError, CleaningManager, type PythonRunnerImpl } from './cleaning.ts'
-import { MEDIA_NAME_RE, createMediaLayer, loadMediaManifestFile, mirrorBaseUrlsFromEnv, type MediaLayer } from './media/index.ts'
+import { errorCodeOf, errorMessage, errorStatusOf, isCodedError } from '../core/errors.ts'
+import { MediaService } from './media/index.ts'
 import { renderFloatingHtml } from './template.ts'
 import { readBody, readJsonFile, sendJson, sendText, writeFileAtomic } from './server/http.ts'
-import { listPlayableForApi, resolveMediaRequest, serveMediaFile } from './server/media-routes.ts'
+import { handleMediaRoutes } from './server/media-routes.ts'
 import { createSseHub } from './server/sse.ts'
 import {
   FLOATING_WINDOW_TITLE,
@@ -278,17 +279,18 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   const sseClients = sse.clients
   const broadcast = sse.broadcast
   const activeMediaStreams = new Set<ReadStream>()
-  const mediaLayer: MediaLayer = createMediaLayer({
+  // 0.3.39: settings, cache management, downloads and lifecycle are owned by
+  // MediaService; the server only wires its routes.
+  const mediaService = await MediaService.create({
+    stateDir,
     cacheDir: options.mediaDir ?? (options.mediaFile ? dirname(options.mediaFile) : null),
-    manifest: options.mediaManifest ? await loadMediaManifestFile(options.mediaManifest) : null,
+    manifestPath: options.mediaManifest ?? null,
     mediaFile: options.mediaFile ?? null,
-    // 0.3.35: optional configurable mirrors / fallback bases, comma separated.
-    // A base URL gets `/<clip>.mp4` appended; a template can use `{name}`.
-    // Per-item manifest URLs and fallbackUrls remain first in the rotation.
-    mirrorBaseUrls: mirrorBaseUrlsFromEnv(env),
+    env,
+    now,
   })
-  const mediaDir = mediaLayer.cacheDir
-  const mediaContext = { mediaLayer, activeMediaStreams }
+  const mediaDir = mediaService.cacheDir
+  const mediaContext = { mediaService, activeMediaStreams, pluginVersion: version }
 
   async function refresh(): Promise<{ ok: boolean; revision: number; liveCheckedAt: string | null; error?: string }> {
     // 0.3.23: always rebuild the read-only current-conversation source view
@@ -372,70 +374,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         res.end()
         return
       }
-      if ((method === 'GET' || method === 'HEAD') && path.startsWith('/media/')) {
-        let requested = ''
-        try { requested = decodeURIComponent(path.slice('/media/'.length)) } catch { requested = '' }
-        if (!MEDIA_NAME_RE.test(requested)) {
-          sendJson(res, 404, { ok: false, error: 'media unavailable' })
-          return
-        }
-        const media = await resolveMediaRequest(mediaLayer, requested)
-        if (!media) {
-          sendJson(res, 404, { ok: false, error: 'media unavailable' })
-          return
-        }
-        await serveMediaFile(mediaContext, media, req, res, method === 'HEAD')
-        return
-      }
-      if (method === 'GET' && path === '/api/media') {
-        // 0.3.32: first open triggers the primary-first download; verified
-        // clips and the streaming primary clip are returned immediately. An
-        // offline/error state is retried only via the explicit /retry endpoint
-        // so background status refreshes cannot restart downloads on their own.
-        let status = await mediaLayer.status()
-        if (!status.ready && status.phase === 'idle') {
-          mediaLayer.start()
-          status = await mediaLayer.status()
-        }
-        const list = await listPlayableForApi(mediaLayer)
-        status = await mediaLayer.status()
-        sendJson(res, 200, {
-          ok: true,
-          version,
-          count: list.length,
-          media: list.map((item) => ({
-            name: item.name,
-            url: `/media/${encodeURIComponent(item.name)}`,
-            bytes: item.bytes,
-            streaming: item.streaming === true,
-          })),
-          status: { ok: true, ...status },
-        }, {
-          'access-control-allow-origin': '*',
-          'cross-origin-resource-policy': 'cross-origin',
-        })
-        return
-      }
-      if (method === 'GET' && path === '/api/media/status') {
-        let status = await mediaLayer.status()
-        if (!status.ready && status.phase === 'idle') {
-          mediaLayer.start()
-          status = await mediaLayer.status()
-        }
-        sendJson(res, 200, { ok: true, ...status }, {
-          'access-control-allow-origin': '*',
-          'cross-origin-resource-policy': 'cross-origin',
-        })
-        return
-      }
-      if (method === 'POST' && path === '/api/media/retry') {
-        const status = await mediaLayer.retry()
-        sendJson(res, 200, { ok: true, ...status }, {
-          'access-control-allow-origin': '*',
-          'cross-origin-resource-policy': 'cross-origin',
-        })
-        return
-      }
+      if (await handleMediaRoutes(mediaContext, method, path, url, req, res)) return
       if (method === 'GET' && (path === '/' || path === '/index.html')) {
         res.writeHead(200, {
           ...common,
@@ -449,8 +388,8 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       if (method === 'GET' && path === '/app.js') { sendText(res, 200, 'text/javascript; charset=utf-8', assets.js); return }
       if (method === 'GET' && path === '/app.css') { sendText(res, 200, 'text/css; charset=utf-8', assets.css); return }
       if (method === 'GET' && path === '/api/health') {
-        const mediaList = await mediaLayer.list()
-        const mediaStatus = await mediaLayer.status()
+        const mediaList = await mediaService.list()
+        const mediaStatus = await mediaService.status()
         sendJson(res, 200, {
           ok: true,
           pid: process.pid,
@@ -733,6 +672,8 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
         if (!res.headersSent) {
           if (error instanceof CleaningError) {
             sendJson(res, error.status, { ok: false, code: error.code, error: error.message, state: cleaning.getState() })
+          } else if (isCodedError(error)) {
+            sendJson(res, errorStatusOf(error), { ok: false, code: errorCodeOf(error), error: errorMessage(error) })
           } else {
             sendJson(res, 500, { ok: false, error: String(error instanceof Error ? error.message : error) })
           }
@@ -788,7 +729,7 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
       activeMediaStreams.clear()
       // 0.3.28: cancel any in-flight media download and close its partial file
       // handle before exiting, so shutdown never leaves temp locks behind.
-      await mediaLayer.close().catch(() => {})
+      await mediaService.close().catch(() => {})
       await new Promise<void>((resolve) => {
         let finished = false
         const finish = (): void => {
@@ -814,8 +755,8 @@ export async function createFloatingServer(options: FloatingServerOptions): Prom
   // 0.3.34: silent DSH-startup prewarm — start background range downloads as
   // soon as the detached loopback server is listening; never opens a window,
   // never blocks the HTTP server, and reports progress only via /api/media*.
-  if (options.mediaPrewarm === true && mediaLayer.managed) {
-    const timer = setTimeout(() => { if (!closed) mediaLayer.start() }, 25)
+  if (options.mediaPrewarm === true && mediaService.managed) {
+    const timer = setTimeout(() => { if (!closed) mediaService.start() }, 25)
     timer.unref?.()
   }
   if (options.lowPriority === true) {

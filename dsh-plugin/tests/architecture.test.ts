@@ -128,7 +128,7 @@ describe('architecture boundaries', () => {
   })
 
   it('keeps pure UI modules free of DOM globals and reverse UI imports', () => {
-    const pureUi = ['src/floating/ui/types.ts', 'src/floating/ui/format.ts', 'src/floating/ui/chart-model.ts', 'src/floating/ui/charts.ts', 'src/floating/ui/model.ts']
+    const pureUi = ['src/floating/ui/types.ts', 'src/floating/ui/format.ts', 'src/floating/ui/chart-model.ts', 'src/floating/ui/charts.ts', 'src/floating/ui/model.ts', 'src/floating/ui/media-settings.ts']
     for (const relativePath of pureUi) {
       const full = resolve(ROOT, relativePath)
       expect(existsSync(full), `${relativePath} exists`).toBe(true)
@@ -145,6 +145,29 @@ describe('architecture boundaries', () => {
         expect(depRel, `${relativePath} must not depend on app.ts`).not.toBe('src/floating/app.ts')
       }
     }
+  })
+
+  it('keeps the readonly audit export module pure and decoupled from app/cleaning/server/DOM', () => {
+    const exportFile = join(SRC, 'floating', 'exports', 'readonly-audit.ts')
+    expect(existsSync(exportFile), 'src/floating/exports/readonly-audit.ts exists').toBe(true)
+    const source = readFileSync(exportFile, 'utf8')
+    expect(source).not.toMatch(/\b(document|window|localStorage|sessionStorage)\s*\.|:\s*HTMLElement\b|new\s+(EventSource|IntersectionObserver)\s*\(/)
+    expect(source).not.toMatch(/from\s+['"][^'"]*(app|cleaning\.ts|server|host|feedback|scidata|sourceAudit|template)/)
+    expect(source).toContain('export function collectReadonlyAuditData')
+    expect(source).toContain('export function buildReadonlyAuditSummary')
+    expect(source).toContain('export function buildReadonlyAuditReportMarkdown')
+    expect(source).toContain('export function buildReadonlyAuditReportJson')
+    for (const dep of graph.get(exportFile) ?? []) {
+      const depRel = rel(dep)
+      expect(
+        depRel === 'src/cleaning/rules.ts' || depRel === 'src/floating/types.ts' || depRel.startsWith('src/floating/ui/'),
+        `readonly-audit export has forbidden dependency ${depRel}`,
+      ).toBe(true)
+    }
+    // app.ts remains the compatible facade and re-exports the pure exports.
+    const appSource = readFileSync(join(SRC, 'floating', 'app.ts'), 'utf8')
+    expect(appSource).toContain("./exports/readonly-audit.ts")
+    expect(appSource).toMatch(/export\s*\{[^}]*buildReadonlyAuditSummary/)
   })
 
   it('keeps server helper modules free of cleaning/UI/host dependencies', () => {
@@ -182,6 +205,7 @@ describe('architecture boundaries', () => {
       'src/floating/server.ts',
       'src/floating/media/',
       'src/floating/ui/',
+      'src/floating/exports/readonly-audit.ts',
       'src/cleaning/rules.ts',
       'src/floating/cleaning.ts',
       'src/feedback/',
@@ -189,6 +213,10 @@ describe('architecture boundaries', () => {
       '错误码',
       '生命周期',
       '依赖方向',
+      '媒体与缓存',
+      'MediaService',
+      'MediaSettingsStore',
+      'INVALID_MEDIA_SETTINGS',
     ]) {
       expect(doc, `docs/ARCHITECTURE.md should mention ${keyword}`).toContain(keyword)
     }

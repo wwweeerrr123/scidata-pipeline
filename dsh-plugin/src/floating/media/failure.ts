@@ -70,19 +70,34 @@ export function normalizeDownloadFailure(
   return new DownloadFailure(`下载失败：${asset.name}（${message}）`, 'download-failed')
 }
 
-/** Primary URL, manifest fallback URLs, then configured mirror bases (deduplicated, order preserved). */
-export function expandAssetUrls(asset: MediaAsset, mirrorBases: readonly string[]): string[] {
+/** Manifest URLs + configured mirror bases (deduplicated, order preserved). */
+export function expandAssetUrls(
+  asset: MediaAsset,
+  mirrorBases: readonly string[],
+  mirrorMode: 'supplement' | 'replace' = 'supplement',
+): string[] {
   const urls: string[] = []
   const add = (value: string): void => {
     if (value && urls.indexOf(value) < 0) urls.push(value)
   }
-  add(asset.url)
-  for (const fallback of asset.fallbackUrls ?? []) add(fallback)
-  for (const base of mirrorBases) {
-    const expanded = base.includes('{name}')
-      ? base.split('{name}').join(encodeURIComponent(asset.name))
-      : `${base.replace(/\/+$/, '')}/${encodeURIComponent(asset.name)}`
-    add(expanded)
+  const addDefaults = (): void => {
+    add(asset.url)
+    for (const fallback of asset.fallbackUrls ?? []) add(fallback)
+  }
+  const addMirrors = (): void => {
+    for (const base of mirrorBases) {
+      const expanded = base.includes('{name}')
+        ? base.split('{name}').join(encodeURIComponent(asset.name))
+        : `${base.replace(/\/+$/, '')}/${encodeURIComponent(asset.name)}`
+      add(expanded)
+    }
+  }
+  if (mirrorMode === 'replace') {
+    addMirrors()
+    addDefaults()
+  } else {
+    addDefaults()
+    addMirrors()
   }
   return urls.length > 0 ? urls : [asset.url]
 }

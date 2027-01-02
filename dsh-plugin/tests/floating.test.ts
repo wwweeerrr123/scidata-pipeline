@@ -648,7 +648,7 @@ describe('floating host helpers', () => {
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.38')
+      expect(snapshot.pluginVersion).toBe('0.3.39')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)
@@ -965,6 +965,12 @@ describe('floating app (jsdom DOM behaviour)', () => {
     running: false, error: null, lastRun: null, history: [],
   }
   const cleaningPosts: Array<{ url: string; body: Record<string, any> }> = []
+  const mediaSettingsPosts: Array<{ url: string; body: Record<string, any> }> = []
+  const mediaSettingsState = {
+    schema: 'scidata-media-settings/v1', managed: true,
+    settings: { schema: 'scidata-media-settings/v1', backgroundPaused: false, concurrency: 4, rateLimitKBps: 0, mirrorMode: 'supplement', mirrorBases: [] as string[], updatedAt: '2027-01-02T00:00:00.000Z' },
+    status: { schema: 'scidata-wallpaper-status/v1', phase: 'downloading', ready: false, totalCount: 15, readyCount: 7, pendingCount: 8, paused: false, retrying: true, error: null as string | null },
+  }
   let cleanSeq = 0
   const cleanJson = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
 
@@ -976,6 +982,40 @@ describe('floating app (jsdom DOM behaviour)', () => {
     })
     globalThis.fetch = (async (input: any, init?: any) => {
       const url = String(input)
+      if (url.endsWith('/api/media/settings')) {
+        if ((init?.method ?? 'GET').toUpperCase() === 'POST') {
+          const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, any>
+          mediaSettingsPosts.push({ url, body })
+          if (body.backgroundPaused === true) {
+            mediaSettingsState.settings.backgroundPaused = true
+            mediaSettingsState.status.paused = true
+            mediaSettingsState.status.phase = 'paused'
+          } else if (body.backgroundPaused === false) {
+            mediaSettingsState.settings.backgroundPaused = false
+            mediaSettingsState.status.paused = false
+            if (mediaSettingsState.status.phase === 'paused') mediaSettingsState.status.phase = 'downloading'
+          }
+          for (const key of ['concurrency', 'rateLimitKBps', 'mirrorMode', 'mirrorBases'] as const) {
+            if (body[key] !== undefined) (mediaSettingsState.settings as Record<string, any>)[key] = body[key]
+          }
+          return cleanJson({ ok: true, ...mediaSettingsState })
+        }
+        return cleanJson({ ok: true, ...mediaSettingsState })
+      }
+      if (url.endsWith('/api/media/cache/clear')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, any>
+        mediaSettingsPosts.push({ url, body })
+        mediaSettingsState.status.readyCount = 0
+        mediaSettingsState.status.pendingCount = 15
+        mediaSettingsState.status.phase = mediaSettingsState.settings.backgroundPaused ? 'paused' : 'idle'
+        return cleanJson({ ok: true, ...mediaSettingsState })
+      }
+      if (url.endsWith('/api/media/retry')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, any>
+        mediaSettingsPosts.push({ url, body })
+        if (!mediaSettingsState.settings.backgroundPaused) mediaSettingsState.status.phase = 'downloading'
+        return cleanJson({ ok: true, ...mediaSettingsState.status })
+      }
       if (url.endsWith('/api/snapshot')) return new Response(JSON.stringify(snapshot), { status: 200, headers: { 'content-type': 'application/json' } })
       if (url.endsWith('/api/refresh')) return new Response(JSON.stringify({ ok: true, revision: 8, liveCheckedAt: snapshot.floating.liveCheckedAt }), { status: 200 })
       if (url.endsWith('/api/cleaning/state')) return cleanJson(cleanState)
@@ -2249,6 +2289,117 @@ describe('floating app (jsdom DOM behaviour)', () => {
       ;(URL as any).revokeObjectURL = originalRevoke
       HTMLAnchorElement.prototype.click = originalClick
     }
+  })
+
+  it('0.3.39: opens the Media & cache settings dialog from the titlebar, updates settings live, persists via API, confirms cache clearing and stays decoupled from cleaning data', async () => {
+    const trigger = container.querySelector<HTMLButtonElement>('[data-act="media-settings"]')
+    expect(trigger, 'titlebar settings button').not.toBeNull()
+    expect(trigger!.textContent).toContain('媒体与缓存')
+    expect(trigger!.getAttribute('aria-haspopup')).toBe('dialog')
+    const cleanPostsBefore = cleaningPosts.length
+    const cleanSnapshotBefore = JSON.stringify(cleanState)
+    trigger!.click()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    let dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog!.textContent).toContain('设置 · 媒体与缓存')
+    expect(dialog!.textContent).toContain('已缓存 7/15')
+    expect(dialog!.textContent).toContain('后台缓存中 · 已缓存 7/15 · 自动重试中')
+    expect(dialog!.textContent).toContain('并发连接数')
+    expect(dialog!.textContent).toContain('后台限速')
+    expect(dialog!.textContent).toContain('镜像源策略')
+    expect(dialog!.textContent).toContain('清理本地缓存')
+    // No byte-size / total-size / memory figures anywhere in the dialog.
+    expect(dialog!.textContent ?? '').not.toMatch(/\d+(?:\.\d+)?\s*(?:MB|GB|bytes|字节)/i)
+    expect(dialog!.textContent ?? '').not.toContain('70.5')
+    expect(dialog!.textContent ?? '').not.toContain('695.5')
+    expect(dialog!.textContent ?? '').not.toContain('内存')
+
+    // Concurrency select posts immediately and rerenders the model.
+    const concurrency = dialog!.querySelector<HTMLSelectElement>('[data-role="media-setting-concurrency"]')!
+    expect(concurrency.value).toBe('4')
+    concurrency.value = '6'
+    concurrency.dispatchEvent(new Event('change', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(mediaSettingsPosts.some((post) => post.url.endsWith('/api/media/settings') && post.body.concurrency === 6)).toBe(true)
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    expect(dialog.querySelector<HTMLSelectElement>('[data-role="media-setting-concurrency"]')!.value).toBe('6')
+
+    // Invalid rate stays local; valid rate posts and persists.
+    let rate = dialog.querySelector<HTMLInputElement>('[data-role="media-setting-rate"]')!
+    rate.value = '-5'
+    rate.dispatchEvent(new Event('change', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    expect(mediaSettingsPosts.some((post) => post.body.rateLimitKBps === -5)).toBe(false)
+    expect(container.querySelector('[data-region="toast"]')?.textContent).toContain('限速请输入 0–102400 KB/s')
+    rate = dialog.querySelector<HTMLInputElement>('[data-role="media-setting-rate"]')!
+    rate.value = '256'
+    rate.dispatchEvent(new Event('change', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(mediaSettingsPosts.some((post) => post.body.rateLimitKBps === 256)).toBe(true)
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    expect(dialog.textContent).toContain('当前：256 KB/s')
+
+    // Mirror mode select + mirror textarea save button.
+    const mirrorMode = dialog.querySelector<HTMLSelectElement>('[data-role="media-setting-mirror-mode"]')!
+    mirrorMode.value = 'replace'
+    mirrorMode.dispatchEvent(new Event('change', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(mediaSettingsPosts.some((post) => post.body.mirrorMode === 'replace')).toBe(true)
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    expect(dialog.querySelector('[data-role="media-settings-mirror-hint"]')?.textContent).toContain('回退默认资源')
+    const mirrors = dialog.querySelector<HTMLTextAreaElement>('[data-role="media-setting-mirrors"]')!
+    mirrors.value = 'https://mirror.example.test/{name}\nhttps://mirror2.example.test/root/'
+    dialog.querySelector<HTMLButtonElement>('[data-act="media-settings-save-mirrors"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(mediaSettingsPosts.some((post) => post.body.mirrorBases?.length === 2 && post.body.mirrorBases[0] === 'https://mirror.example.test/{name}')).toBe(true)
+
+    // Pause/resume background caching toggles immediately without touching cleaning.
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    dialog.querySelector<HTMLButtonElement>('[data-act="media-settings-toggle-pause"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(mediaSettingsPosts.some((post) => post.body.backgroundPaused === true)).toBe(true)
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    expect(dialog.textContent).toContain('已暂停后台缓存 · 已缓存 7/15')
+    const resumeBtn = dialog.querySelector<HTMLButtonElement>('[data-act="media-settings-toggle-pause"]')!
+    expect(resumeBtn.textContent).toContain('继续后台缓存')
+    resumeBtn.click()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    expect(mediaSettingsPosts.filter((post) => post.body.backgroundPaused === false).length).toBeGreaterThanOrEqual(1)
+    expect(dialog.querySelector<HTMLButtonElement>('[data-act="media-settings-toggle-pause"]')!.textContent).toContain('暂停后台缓存')
+
+    // Clear cache requires inline confirmation; cancel does nothing; confirm clears only cache.
+    dialog.querySelector<HTMLButtonElement>('[data-act="media-settings-clear"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    expect(dialog.querySelector('[data-role="media-settings-clear-confirm"]')).not.toBeNull()
+    expect(dialog.querySelector('[data-role="media-settings-clear-confirm"]')?.textContent).toContain('不删除设置、原始数据或派生结果')
+    expect(mediaSettingsPosts.some((post) => post.url.endsWith('/api/media/cache/clear'))).toBe(false)
+    dialog.querySelector<HTMLButtonElement>('[data-act="media-settings-clear-cancel"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    expect(dialog.querySelector('[data-role="media-settings-clear-confirm"]')).toBeNull()
+    expect(mediaSettingsPosts.some((post) => post.url.endsWith('/api/media/cache/clear'))).toBe(false)
+    dialog.querySelector<HTMLButtonElement>('[data-act="media-settings-clear"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    dialog.querySelector<HTMLButtonElement>('[data-act="media-settings-clear-confirm"]')!.click()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(mediaSettingsPosts.filter((post) => post.url.endsWith('/api/media/cache/clear'))).toHaveLength(1)
+    dialog = container.querySelector<HTMLElement>('[data-role="media-settings-dialog"]')!
+    expect(dialog.textContent).toContain('已缓存 0/15')
+    expect(container.querySelector('[data-region="toast"]')?.textContent).toContain('已清理本地缓存（设置与原始数据未受影响）')
+
+    // Modal is exclusive and Escape closes it; cleaning state was never posted/mutated.
+    expect(container.querySelector('[data-role="preset-dialog"]')).toBeNull()
+    expect(container.querySelector('[data-role="source-switch-dialog"]')).toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(container.querySelector('[data-role="media-settings-dialog"]')).toBeNull()
+    expect(cleaningPosts.length).toBe(cleanPostsBefore)
+    expect(JSON.stringify(cleanState)).toBe(cleanSnapshotBefore)
   })
 })
 
