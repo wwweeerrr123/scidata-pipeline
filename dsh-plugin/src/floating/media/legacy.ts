@@ -4,10 +4,11 @@
  */
 import { open, readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { MEDIA_NAME_RE, type MediaEntry, type MediaLayer, type MediaLayerOptions, type MediaStatus } from './contract.ts'
+import { MEDIA_NAME_RE, type MediaEntry, type MediaLayer, type MediaLayerOptions, type MediaRuntimeSettings, type MediaStatus } from './contract.ts'
 
 export class LegacyMediaLayer implements MediaLayer {
   readonly managed = false
+  readonly settingsCapable = false
   readonly cacheDir: string | null
   private readonly dir: string | null
   private readonly mediaFile: string | null
@@ -140,6 +141,10 @@ export class LegacyMediaLayer implements MediaLayer {
   start(): void {}
   async ensure(): Promise<MediaStatus> { return await this.status() }
   async retry(): Promise<MediaStatus> { return await this.status() }
+  /** Legacy local-directory mode is read-only: runtime settings are a no-op. */
+  applySettings(_settings: MediaRuntimeSettings): void {}
+  /** Never delete legacy/dev clips from the local checkout; report current state only. */
+  async clearCache(): Promise<MediaStatus> { return await this.status() }
   async close(): Promise<void> {}
 }
 

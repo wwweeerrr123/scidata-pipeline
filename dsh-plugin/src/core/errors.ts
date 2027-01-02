@@ -16,6 +16,18 @@ export const CORE_ERROR_CODES = {
 
 export type CoreErrorCode = (typeof CORE_ERROR_CODES)[keyof typeof CORE_ERROR_CODES]
 
+/**
+ * Media/cache settings error codes (0.3.39). Kept in the shared error module
+ * so HTTP adapters, the media service, and UI helpers share one vocabulary.
+ */
+export const MEDIA_ERROR_CODES = {
+  INVALID_SETTINGS: 'INVALID_MEDIA_SETTINGS',
+  UNAVAILABLE: 'MEDIA_UNAVAILABLE',
+  SETTINGS_UNSUPPORTED: 'MEDIA_SETTINGS_UNSUPPORTED',
+} as const
+
+export type MediaErrorCode = (typeof MEDIA_ERROR_CODES)[keyof typeof MEDIA_ERROR_CODES]
+
 /** Base class that gives every domain error a stable machine-readable code. */
 export class CodedError<Code extends string = string> extends Error {
   readonly code: Code

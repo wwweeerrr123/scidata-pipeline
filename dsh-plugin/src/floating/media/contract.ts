@@ -7,7 +7,17 @@
  * accidentally change how the wallpaper clips are described, verified or
  * cached.
  */
-export type MediaPhase = 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'offline' | 'error'
+export type MediaPhase = 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'paused' | 'offline' | 'error'
+export type MediaMirrorMode = 'supplement' | 'replace'
+
+/** Runtime-tunable media cache settings applied live by MediaService (0.3.39). */
+export interface MediaRuntimeSettings {
+  readonly backgroundPaused: boolean
+  readonly concurrency: number
+  readonly rateLimitKBps: number
+  readonly mirrorMode: MediaMirrorMode
+  readonly mirrorBases: readonly string[]
+}
 
 export interface MediaAsset {
   readonly name: string
@@ -67,6 +77,10 @@ export interface MediaStatus {
   readonly retrying?: boolean
   /** 0.3.35: clips not yet promoted to the verified cache. */
   readonly pendingCount?: number
+  /** 0.3.39: background cache pause flag + live settings summary (never rendered as sizes in the UI). */
+  readonly paused?: boolean
+  readonly rateLimitKBps?: number
+  readonly mirrorMode?: MediaMirrorMode
 }
 
 export interface MediaEntry {
@@ -80,6 +94,8 @@ export interface MediaEntry {
 
 export interface MediaLayer {
   readonly managed: boolean
+  /** 0.3.39: whether live settings (pause/rate/mirror/clear) are supported by this layer. */
+  readonly settingsCapable?: boolean
   readonly cacheDir: string | null
   status(): Promise<MediaStatus>
   /** Verified clips only (legacy semantics / permanent cache). */
@@ -93,6 +109,10 @@ export interface MediaLayer {
   start(): void
   ensure(): Promise<MediaStatus>
   retry(): Promise<MediaStatus>
+  /** 0.3.39: apply persisted settings live (pause/resume, concurrency, rate limit, mirrors). */
+  applySettings(settings: MediaRuntimeSettings): void
+  /** 0.3.39: clear only this layer's managed cache artifacts (verified clips, partials, sidecars). */
+  clearCache(): Promise<MediaStatus>
   close(): Promise<void>
 }
 
@@ -117,6 +137,14 @@ export interface MediaLayerOptions {
   readonly chunkSizeBytes?: number
   /** 0.3.35: optional extra mirror URLs/bases (fallback after manifest url + fallbackUrls). */
   readonly mirrorBaseUrls?: readonly string[]
+  /** 0.3.39: mirror mode — supplement (default source first) or replace (mirrors first, default fallback). */
+  readonly mirrorMode?: MediaMirrorMode
+  /** 0.3.39: background throughput cap in KiB/s (0 = unlimited). */
+  readonly rateLimitKBps?: number
+  /** 0.3.39: start with background downloads paused (persisted settings). */
+  readonly backgroundPaused?: boolean
+  /** 0.3.39: injectable clock for deterministic rate-limit tests. */
+  readonly rateLimiterClock?: { now(): number; sleep(ms: number): Promise<void> }
   /** 0.3.35: cap for exponential background retry delays (default 30s). */
   readonly maxRetryDelayMs?: number
   /** 0.3.35: base delay for per-clip background retries (tests/overrides). */

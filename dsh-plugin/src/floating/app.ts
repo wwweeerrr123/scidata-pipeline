@@ -113,6 +113,17 @@ import {
   scrollCleanerToTop as scrollRootCleaner,
   type ScrollMemoryEntry,
 } from './ui/scroll.ts'
+import {
+  buildReadonlyAuditSummary,
+  buildReadonlyAuditReportMarkdown,
+  buildReadonlyAuditReportJson,
+} from './exports/readonly-audit.ts'
+import {
+  MEDIA_MIRROR_MODE_OPTIONS,
+  buildMediaSettingsDialogModel,
+  parseMirrorLines,
+  type MediaSettingsDialogModel,
+} from './ui/media-settings.ts'
 
 export {
   ITEM_TYPES,
@@ -175,6 +186,11 @@ export {
   type CompareRow,
   compareRows,
 } from './ui/chart-model.ts'
+export {
+  buildReadonlyAuditSummary,
+  buildReadonlyAuditReportMarkdown,
+  buildReadonlyAuditReportJson,
+} from './exports/readonly-audit.ts'
 
 function captureScrollMemory(): ScrollMemoryEntry[] {
   return captureRootScroll(root)
@@ -265,6 +281,23 @@ let presetDialog: { mode: 'rename' | 'export' | 'import' | null; title: string; 
 }
 let sourceSwitchDialog: { open: boolean; path: string; latest: boolean; name: string; busy: boolean } = {
   open: false, path: '', latest: false, name: '', busy: false,
+}
+// 0.3.39: panel settings → "媒体与缓存" (pause/resume, concurrency, rate,
+// mirrors, clear managed cache). Reads/writes only /api/media/settings + clear.
+let mediaSettingsDialog: {
+  open: boolean
+  loading: boolean
+  busy: boolean
+  error: string | null
+  model: MediaSettingsDialogModel | null
+  clearConfirm: boolean
+} = {
+  open: false,
+  loading: false,
+  busy: false,
+  error: null,
+  model: null,
+  clearConfirm: false,
 }
 let toastState: { text: string; tone: 'ok' | 'fail' | 'info' | 'warn'; until: number } | null = null
 
@@ -357,6 +390,7 @@ function toast(text: string, tone: 'ok' | 'fail' | 'info' | 'warn' = 'info'): vo
 // --- title bar -------------------------------------------------------------
 
 const ICONS: Record<string, string> = {
+  media: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="2.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>',
   refresh: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7M13.2 2.6v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   theme: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2z" fill="currentColor"/></svg>',
   pin: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9.6 2.2l4.2 4.2-1.4 1.4-1.2-.4-2.4 2.4.5 2.5-1.2 1.2-2.6-2.6-3 3-.7-.7 3-3-2.6-2.6 1.2-1.2 2.5.5 2.4-2.4-.4-1.2z" fill="currentColor"/></svg>',
@@ -383,7 +417,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.38')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.39')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -397,6 +431,7 @@ function renderTitlebar(): void {
       <span class="tb-status">${esc(headerStatusText())}</span>
     </div>
     <div class="tb-right">
+      <button class="tbtn tbtn-settings" data-act="media-settings" title="设置 · 媒体与缓存" aria-label="媒体与缓存设置" aria-haspopup="dialog">${ICONS.media}<span class="tbtn-label">媒体与缓存</span></button>
       <button class="tbtn ${state.refreshing ? 'spin' : ''}" data-act="refresh" title="只读刷新 (r)" aria-label="只读刷新">${ICONS.refresh}</button>
       <button class="tbtn" data-act="theme" title="切换深色/浅色 (t)" aria-label="切换主题">${ICONS.theme}</button>
       ${state.native ? `
@@ -812,239 +847,6 @@ function exportChartPng(chartId: string): void {
   } catch {
     toast('PNG 导出失败', 'fail')
   }
-}
-
-/**
- * 0.3.38: one-click read-only audit summary + Markdown/JSON report. Built from
- * the current snapshot and cleaning state only; never triggers cleaning or
- * modifies any data.
- */
-function collectReadonlyAuditData(
-  snap: FloatingSnapshot | null,
-  st: CleaningStatePayload | null,
-  generatedAt: string,
-): AnyRec {
-  const live = rec(snap?.live)
-  const cleaning = rec(live.cleaning)
-  const gates = rec(live.gates)
-  const drift = rec(live.drift)
-  const input = rec(live.input)
-  const sourceInfo = rec(st?.source)
-  const baseline = rec(st?.baseline)
-  const rules = st?.draft ?? null
-  const confirmedRules = st?.lastRun?.rules ?? null
-  const baseRules = confirmedRules ?? st?.defaults ?? null
-  const dirty = Boolean(rules && baseRules && !sameCleaningRules(rules, baseRules))
-  const diffs = rules && baseRules ? diffCleaningRules(baseRules, rules) : []
-  const sourceSha = String(sourceInfo.sha256 ?? st?.input?.sha256 ?? input.sha256 ?? '')
-  const fingerprint = String(live.fingerprint ?? st?.lastRun?.results?.fingerprint ?? '')
-  const pending = cleaning.pending === true
-  const pythonCore = String(snap?.pythonVersion ?? live.version ?? '1.0.4')
-  const pluginVersion = String(snap?.pluginVersion ?? snap?.floating?.version ?? '')
-  const sourceKind = String(sourceInfo.kind ?? 'empty')
-  const sourceMode = String(sourceInfo.mode ?? st?.sourceMode ?? '')
-  return {
-    schema: 'scidata-readonly-audit-report/v1',
-    generatedAt,
-    readonly: true,
-    note: '只读审计，不修改原始数据；仅在用户确认后才清洗；未自动清洗、未自动改数。',
-    versions: {
-      plugin: pluginVersion,
-      pythonCore,
-      pythonRuntime: String(rec(live.runtime).python ?? ''),
-      pandas: String(rec(live.runtime).pandas ?? ''),
-    },
-    source: {
-      name: String(st?.input?.name ?? input.name ?? sourceInfo.label ?? '—'),
-      path: String(st?.input?.path ?? sourceInfo.path ?? input.path ?? ''),
-      kind: sourceKind,
-      mode: sourceMode,
-      label: String(sourceInfo.label ?? ''),
-      role: String(sourceInfo.role ?? (sourceInfo.derived === true ? 'derived-output' : 'raw-input')),
-      derived: sourceInfo.derived === true,
-      exists: Boolean(st?.input?.exists ?? input.path),
-      format: String(st?.format ?? ''),
-      rowCount: Number.isFinite(Number(st?.rowCount)) ? Number(st?.rowCount) : num(live.rows),
-      sha256: sourceSha || null,
-      inputSha256: String(st?.input?.sha256 ?? input.sha256 ?? '') || null,
-    },
-    rules: {
-      summary: rules ? cleaningRuleSummary(rules) : '',
-      current: rules,
-      confirmedSummary: confirmedRules ? cleaningRuleSummary(confirmedRules) : null,
-      confirmed: confirmedRules,
-      dirty,
-      diffs,
-      presetId: st?.draftPresetId ?? null,
-    },
-    cleaning: {
-      pending,
-      stateLabel: pending ? '原始只读画像（待确认清洗）' : '已确认清洗只读结果',
-      rowsIn: num(cleaning.rowsIn),
-      rowsOut: num(cleaning.rowsOut),
-      rowsDropped: num(cleaning.rowsDropped),
-      missingCells: num(cleaning.missingCells),
-      missingRate: num(cleaning.missingRate),
-      retainedRatio: num(cleaning.retainedRatio),
-      filled: num(cleaning.filled),
-      clipped: num(cleaning.clipped),
-      outlierCandidates: num(cleaning.outlierCandidates),
-      fillStrategy: cleaning.fillStrategy ?? null,
-      outlierMethod: cleaning.outlierMethod ?? null,
-    },
-    lastRun: st?.lastRun ? {
-      id: st.lastRun.id,
-      createdAt: st.lastRun.createdAt,
-      presetId: st.lastRun.presetId,
-      presetName: st.lastRun.presetName,
-      rules: st.lastRun.rules,
-      results: st.lastRun.results,
-    } : null,
-    gates: {
-      schema: String(gates.schema ?? '—'),
-      quality: String(gates.quality ?? '—'),
-      drift: String(gates.drift ?? '—'),
-      overall: String(gates.overall ?? '—'),
-    },
-    baseline: {
-      status: String(baseline.status ?? drift.baselineStatus ?? '—'),
-      applicable: baseline.applicable === true,
-      managed: baseline.managed === true,
-      source: String(baseline.source ?? drift.baselineSource ?? ''),
-      rows: baseline.rows ?? drift.baselineRows ?? null,
-      createdAt: baseline.createdAt ?? null,
-      inputSha256: baseline.inputSha256 ?? null,
-      contractSha256: baseline.contractSha256 ?? null,
-      message: String(baseline.message ?? drift.message ?? ''),
-      lastRunNeedsRecheck: st?.lastRunNeedsRecheck === true,
-    },
-    fingerprint: {
-      run: fingerprint || null,
-      sourceSha256: sourceSha || null,
-    },
-    provenance: String(snap?.provenance ?? ''),
-  }
-}
-
-export function buildReadonlyAuditSummary(
-  snap: FloatingSnapshot | null,
-  st: CleaningStatePayload | null,
-  generatedAt = new Date().toISOString(),
-): string {
-  const data = collectReadonlyAuditData(snap, st, generatedAt)
-  const src = rec(data.source)
-  const rules = rec(data.rules)
-  const cl = rec(data.cleaning)
-  const gates = rec(data.gates)
-  const base = rec(data.baseline)
-  const fp = rec(data.fingerprint)
-  const versions = rec(data.versions)
-  const srcKindLabel = src.kind === 'auto' ? '当前对话最新原始输入' : src.derived === true ? '当前对话派生结果' : src.kind === 'file' ? '当前对话历史原始输入' : '当前对话暂无数据'
-  const pending = cl.pending === true
-  const ruleStatus = rules.dirty === true ? '有未确认修改（不会自动清洗）' : rules.confirmed ? '已确认' : '默认规则（尚未确认清洗）'
-  const diffs = arr<string>(rules.diffs)
-  const lines = [
-    `SciData 只读审计摘要（插件 v${String(versions.plugin || '—')}）`,
-    `数据源：${String(src.name || '—')}（${srcKindLabel} · ${String(src.role || '—')} · ${String(src.format || '—')} · ${fmtInt(src.rowCount)} 行）`,
-    `规则：${String(rules.summary || '—')}（${ruleStatus}）`,
-  ]
-  if (diffs.length > 0) lines.push(`未确认差异：${diffs.join('；')}`)
-  lines.push(
-    `清洗结果：${pending ? '待确认清洗' : '已确认清洗'} · 保留 ${fmtInt(cl.rowsOut)}/${fmtInt(cl.rowsIn)} 行 · 缺失 ${fmtInt(cl.missingCells)} 格（填充 ${fmtInt(cl.filled)}）· 异常${pending ? '候选' : '截断'} ${fmtInt(pending ? cl.outlierCandidates : cl.clipped)} 处`,
-    `门禁/基线：门禁 ${String(gates.overall || '—')}（schema=${String(gates.schema || '—')} · quality=${String(gates.quality || '—')} · drift=${String(gates.drift || '—')}）· 基线 ${String(base.status || '—')}${base.applicable === true ? ' · 已就绪' : ' · 需重建/未就绪'} · 当前原始文件独立基线 ${base.managed === true ? '已保存' : '未保存'}`,
-    `SHA-256 指纹：数据文件 ${String(fp.sourceSha256 || '—')} · 运行指纹 ${String(fp.run || '—')}`,
-    `版本：Python 核心 ${String(versions.pythonCore || '—')} · 插件 v${String(versions.plugin || '—')}`,
-    '只读声明：只读审计，不修改原始数据；仅在点击确认后才清洗；未自动改数。',
-  )
-  return lines.join('\n')
-}
-
-function mdCell(value: unknown): string {
-  return String(value ?? '—').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
-}
-
-export function buildReadonlyAuditReportMarkdown(
-  snap: FloatingSnapshot | null,
-  st: CleaningStatePayload | null,
-  generatedAt = new Date().toISOString(),
-): string {
-  const data = collectReadonlyAuditData(snap, st, generatedAt)
-  const src = rec(data.source)
-  const rules = rec(data.rules)
-  const cl = rec(data.cleaning)
-  const gates = rec(data.gates)
-  const base = rec(data.baseline)
-  const fp = rec(data.fingerprint)
-  const versions = rec(data.versions)
-  const pending = cl.pending === true
-  const diffs = arr<string>(rules.diffs)
-  const lines = [
-    '# SciData 只读审计报告',
-    '',
-    `> 只读审计，不修改原始数据；仅在用户确认后才清洗；未自动改数。`,
-    '',
-    `- 生成时间：${generatedAt}`,
-    `- 插件版本：v${String(versions.plugin || '—')}`,
-    `- Python 核心：${String(versions.pythonCore || '—')}`,
-    '',
-    '## 数据源',
-    '',
-    '- 名称：' + mdCell(src.name),
-    '- 路径：' + mdCell(src.path),
-    '- 来源：' + mdCell(`${src.kind || '—'} / ${src.mode || '—'} · ${src.role || '—'}${src.derived === true ? '（派生结果）' : '（原始输入）'}`),
-    `- 行数：${fmtInt(src.rowCount)} · 格式：${mdCell(src.format || '—')}`,
-    `- 数据文件 SHA-256：${mdCell(fp.sourceSha256 || '—')}`,
-    '',
-    '## 清洗规则',
-    '',
-    '- 当前规则：' + mdCell(rules.summary || '—'),
-    '- 规则状态：' + (rules.dirty === true ? '有未确认修改（不会自动清洗）' : rules.confirmed ? '已确认' : '默认规则（尚未确认清洗）'),
-    '- 已确认规则：' + mdCell(rules.confirmedSummary || '—'),
-  ]
-  if (diffs.length > 0) {
-    lines.push('- 未确认差异：')
-    for (const item of diffs) lines.push(`  - ${mdCell(item)}`)
-  }
-  lines.push(
-    '',
-    '## 只读审计指标',
-    '',
-    `- 状态：${pending ? '待确认清洗（原始只读画像）' : '已确认清洗只读结果'}`,
-    `- 保留行：${fmtInt(cl.rowsOut)} / ${fmtInt(cl.rowsIn)}（丢弃 ${fmtInt(cl.rowsDropped)}，保留率 ${fmtPct(cl.retainedRatio, 1)}）`,
-    `- 缺失：${fmtInt(cl.missingCells)} 格（${fmtPct(cl.missingRate, 3)}），已填充 ${fmtInt(cl.filled)} 格`,
-    `- 异常：${pending ? '候选' : '截断'} ${fmtInt(pending ? cl.outlierCandidates : cl.clipped)} 处`,
-    `- 填充策略：${mdCell(cl.fillStrategy ?? '—')} · 异常方法：${mdCell(cl.outlierMethod ?? '—')}`,
-    '',
-    '## 质量门禁与基线',
-    '',
-    `- 门禁：overall=${mdCell(gates.overall)} · schema=${mdCell(gates.schema)} · quality=${mdCell(gates.quality)} · drift=${mdCell(gates.drift)}`,
-    `- 基线：status=${mdCell(base.status)} · applicable=${base.applicable === true} · managed=${base.managed === true}`,
-    `- 当前原始文件独立基线：${base.managed === true ? '已保存' : '未保存'}${base.rows === null || base.rows === undefined ? '' : ` · ${fmtInt(base.rows)} 行`}`,
-    `- 基线来源：${mdCell(base.source || '—')}`,
-    `- 基线契约 SHA-256：${mdCell(base.contractSha256 || '—')}`,
-    `- 基线提示：${mdCell(base.message || '—')}`,
-    '',
-    '## 证据指纹与版本',
-    '',
-    `- 运行指纹：${mdCell(fp.run || '—')}`,
-    `- 数据文件 SHA-256：${mdCell(fp.sourceSha256 || '—')}`,
-    `- Python 核心：${String(versions.pythonCore || '—')}（运行时 ${mdCell(versions.pythonRuntime || '—')} · pandas ${mdCell(versions.pandas || '—')}）`,
-    `- 插件版本：v${String(versions.plugin || '—')}`,
-    '',
-    '## 只读声明',
-    '',
-    data.note,
-    '',
-  )
-  return lines.join('\n')
-}
-
-export function buildReadonlyAuditReportJson(
-  snap: FloatingSnapshot | null,
-  st: CleaningStatePayload | null,
-  generatedAt = new Date().toISOString(),
-): string {
-  return `${JSON.stringify(collectReadonlyAuditData(snap, st, generatedAt), null, 2)}\n`
 }
 
 function copyTextWithFallback(text: string): Promise<boolean> {
@@ -2357,7 +2159,7 @@ function renderDerivedDeleteDialog(): void {
   if (!host) return
   const dialog = derivedDeleteDialog
   if (!dialog.open) {
-    if (!presetDialog.mode && !sourceSwitchDialog.open) host.innerHTML = ''
+    if (!presetDialog.mode && !sourceSwitchDialog.open && !mediaSettingsDialog.open) host.innerHTML = ''
     return
   }
   const isAll = dialog.mode === 'all'
@@ -2626,7 +2428,7 @@ function renderPresetDialog(): void {
   const host = root?.querySelector<HTMLElement>('[data-region="modal"]')
   if (!host) return
   if (!presetDialog.mode) {
-    if (!derivedDeleteDialog.open && !sourceSwitchDialog.open) host.innerHTML = ''
+    if (!derivedDeleteDialog.open && !sourceSwitchDialog.open && !mediaSettingsDialog.open) host.innerHTML = ''
     return
   }
   const mode = presetDialog.mode
@@ -2777,7 +2579,7 @@ function renderSourceSwitchDialog(): void {
   const host = root?.querySelector<HTMLElement>('[data-region="modal"]')
   if (!host) return
   if (!sourceSwitchDialog.open) {
-    if (!derivedDeleteDialog.open && !presetDialog.mode) host.innerHTML = ''
+    if (!derivedDeleteDialog.open && !presetDialog.mode && !mediaSettingsDialog.open) host.innerHTML = ''
     return
   }
   host.innerHTML = `<div class="modal-backdrop" data-role="source-switch-backdrop">
@@ -2799,6 +2601,254 @@ function closeSourceSwitchDialog(): void {
   if (sourceSwitchDialog.busy) return
   sourceSwitchDialog = { open: false, path: '', latest: false, name: '', busy: false }
   renderSourceSwitchDialog()
+}
+
+// ---------------------------------------------------------------------------
+// 0.3.39 media & cache settings dialog (panel settings)
+// ---------------------------------------------------------------------------
+
+function renderMediaSettingsDialog(): void {
+  const host = root?.querySelector<HTMLElement>('[data-region="modal"]')
+  if (!host) return
+  const dialog = mediaSettingsDialog
+  if (!dialog.open) {
+    if (!derivedDeleteDialog.open && !presetDialog.mode && !sourceSwitchDialog.open) host.innerHTML = ''
+    return
+  }
+  const model = dialog.model
+  const busy = dialog.busy || dialog.loading
+  let body = ''
+  if (dialog.loading && !model) {
+    body = '<div class="modal-warn" data-role="media-settings-loading">正在读取媒体与缓存设置…</div>'
+  } else if (!model) {
+    body = `<div class="modal-error" data-role="media-settings-error">${esc(dialog.error ?? '媒体与缓存设置暂不可用')}</div>
+      <div class="modal-actions"><button type="button" class="cl-btn ghost" data-act="media-settings-refresh">重新读取</button></div>`
+  } else {
+    const concurrencyOptions = [...new Set([1, 2, 3, 4, 6, 8, 12, 16, model.settings.concurrency])].sort((a, b) => a - b)
+    body = `
+      <div class="ms-status-row">
+        <span class="ms-status-main"><i class="ms-dot ${model.settings.backgroundPaused ? 'is-paused' : model.phaseLabel === '已全部缓存' ? 'is-ready' : ''}"></i><b data-role="media-settings-status">${esc(model.statusLabel)}</b></span>
+        <span class="ms-cached" data-role="media-settings-cached">${esc(model.cachedText)}</span>
+      </div>
+      ${!model.managed ? '<div class="modal-warn">当前使用本地目录媒体模式，仅支持只读播放，不支持后台缓存设置或清理。</div>' : `
+      <div class="ms-action-row">
+        <button type="button" class="cl-btn primary" data-act="media-settings-toggle-pause" ${busy ? 'disabled' : ''}>${esc(model.toggleLabel)}</button>
+        ${model.showRetry ? `<button type="button" class="cl-btn ghost" data-act="media-settings-retry" ${busy ? 'disabled' : ''}>${esc(model.retryLabel)}</button>` : ''}
+        <span class="ms-action-hint">播放画面与缓存提示不显示任何体积数值</span>
+      </div>
+      <div class="ms-form">
+        <label class="ms-field">
+          <span class="ms-label">并发连接数</span>
+          <select class="ms-input" data-role="media-setting-concurrency" ${busy ? 'disabled' : ''}>
+            ${concurrencyOptions.map((n) => `<option value="${n}" ${n === model.settings.concurrency ? 'selected' : ''}>${n}</option>`).join('')}
+          </select>
+          <span class="ms-hint">后台多连接 Range 分片并发上限（1–16），修改即时生效。</span>
+        </label>
+        <label class="ms-field">
+          <span class="ms-label">后台限速</span>
+          <span class="ms-inline">
+            <input class="ms-input" type="number" min="0" max="102400" step="64" inputmode="numeric" data-role="media-setting-rate" value="${model.settings.rateLimitKBps}" ${busy ? 'disabled' : ''}>
+            <span class="ms-unit">KB/s</span>
+          </span>
+          <span class="ms-hint">0 表示不限速；当前：${esc(model.rateLimitText)}。修改后对进行中的下载即时生效。</span>
+        </label>
+        <label class="ms-field">
+          <span class="ms-label">镜像源策略</span>
+          <select class="ms-input" data-role="media-setting-mirror-mode" ${busy ? 'disabled' : ''}>
+            ${MEDIA_MIRROR_MODE_OPTIONS.map((opt) => `<option value="${opt.value}" ${opt.value === model.settings.mirrorMode ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
+          </select>
+          <span class="ms-hint" data-role="media-settings-mirror-hint">${esc(model.mirrorModeHint)}</span>
+        </label>
+        <label class="ms-field">
+          <span class="ms-label">镜像源地址（每行一个，支持 {name} 模板）</span>
+          <textarea class="modal-textarea ms-textarea" rows="3" data-role="media-setting-mirrors" placeholder="https://mirror.example.com/media&#10;https://mirror.example.com/{name}" ${busy ? 'disabled' : ''}>${esc(model.mirrorText)}</textarea>
+          <span class="ms-hint">仅接受 http(s) 地址；失败自动回退，不硬编码第三方源；也支持环境变量 SCIDATA_MEDIA_MIRRORS。</span>
+          <span><button type="button" class="cl-btn ghost" data-act="media-settings-save-mirrors" ${busy ? 'disabled' : ''}>保存并应用镜像源</button></span>
+        </label>
+      </div>
+      <div class="ms-clear-zone">
+        ${dialog.clearConfirm ? `
+          <div class="ms-confirm" data-role="media-settings-clear-confirm">
+            <span>仅清理本地已缓存视频、断点与缓存清单；不删除设置、原始数据或派生结果，也不停止当前播放。</span>
+            <span class="ms-confirm-actions">
+              <button type="button" class="cl-btn ghost" data-act="media-settings-clear-cancel" ${busy ? 'disabled' : ''}>取消</button>
+              <button type="button" class="cl-btn danger" data-act="media-settings-clear-confirm" ${busy ? 'disabled' : ''}>确认清理本地缓存</button>
+            </span>
+          </div>` : `
+          <button type="button" class="cl-btn ghost" data-act="media-settings-clear" ${busy || model.clearDisabled ? 'disabled' : ''}>清理本地缓存</button>
+          <span class="ms-hint">只清理本插件托管缓存，释放本地空间；不影响设置与原始数据。</span>`}
+      </div>`}
+      ${dialog.error ? `<div class="modal-error" data-role="media-settings-error">${esc(dialog.error)}</div>` : ''}
+      <div class="modal-protect"><b>持久化与解耦：</b>设置保存后立即生效并写入插件状态目录；媒体层与规则/审计/图表互不影响，只读审计、确认后才清洗等规则不变。</div>`
+    if (!model.managed) {
+      // Local-directory mode has no settings form; still show status + refresh.
+      body += '<div class="modal-actions"><button type="button" class="cl-btn ghost" data-act="media-settings-refresh">刷新状态</button></div>'
+    }
+  }
+  host.innerHTML = `<div class="modal-backdrop" data-role="media-settings-backdrop">
+    <div class="modal-card is-wide ms-card" role="dialog" aria-modal="true" aria-label="设置 · 媒体与缓存" data-role="media-settings-dialog">
+      <div class="modal-head">
+        <b>设置 · 媒体与缓存</b>
+        <span class="modal-badge is-neutral">即时生效 · 持久化</span>
+      </div>
+      <div class="modal-body">${body}</div>
+      <div class="modal-actions">
+        <button type="button" class="cl-btn ghost" data-act="media-settings-refresh" ${dialog.loading ? 'disabled' : ''}>刷新状态</button>
+        <button type="button" class="cl-btn" data-act="media-settings-close">关闭</button>
+      </div>
+    </div>
+  </div>`
+}
+
+async function readMediaSettingsPayload(response: Response): Promise<MediaSettingsDialogModel> {
+  let payload: unknown = null
+  try { payload = await response.json() } catch { payload = null }
+  if (!response.ok) {
+    const recPayload = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : {}
+    throw new Error(String(recPayload.error ?? `媒体设置接口返回 HTTP ${response.status}`))
+  }
+  return buildMediaSettingsDialogModel(payload)
+}
+
+async function loadMediaSettingsDialogModel(): Promise<MediaSettingsDialogModel> {
+  const response = await fetch('/api/media/settings', { cache: 'no-store' })
+  return await readMediaSettingsPayload(response)
+}
+
+function closeMediaSettingsDialog(): void {
+  if (mediaSettingsDialog.busy) return
+  mediaSettingsDialog = { open: false, loading: false, busy: false, error: null, model: null, clearConfirm: false }
+  renderMediaSettingsDialog()
+}
+
+async function openMediaSettingsDialog(): Promise<void> {
+  if (mediaSettingsDialog.open) return
+  if (presetDialog.mode) closePresetDialog()
+  if (sourceSwitchDialog.open) closeSourceSwitchDialog()
+  if (derivedDeleteDialog.open) closeDerivedDeleteDialog()
+  mediaSettingsDialog = { open: true, loading: true, busy: false, error: null, model: null, clearConfirm: false }
+  renderMediaSettingsDialog()
+  try {
+    const model = await loadMediaSettingsDialogModel()
+    if (!mediaSettingsDialog.open) return
+    mediaSettingsDialog = { ...mediaSettingsDialog, loading: false, model, error: null }
+  } catch (error) {
+    if (!mediaSettingsDialog.open) return
+    mediaSettingsDialog = { ...mediaSettingsDialog, loading: false, error: error instanceof Error ? error.message : '媒体与缓存设置暂不可用' }
+  }
+  renderMediaSettingsDialog()
+}
+
+async function refreshMediaSettingsDialog(): Promise<void> {
+  if (!mediaSettingsDialog.open || mediaSettingsDialog.busy) return
+  mediaSettingsDialog = { ...mediaSettingsDialog, loading: true, error: null }
+  renderMediaSettingsDialog()
+  try {
+    const model = await loadMediaSettingsDialogModel()
+    if (!mediaSettingsDialog.open) return
+    mediaSettingsDialog = { ...mediaSettingsDialog, loading: false, model, error: null }
+  } catch (error) {
+    if (!mediaSettingsDialog.open) return
+    mediaSettingsDialog = { ...mediaSettingsDialog, loading: false, error: error instanceof Error ? error.message : '读取设置失败' }
+  }
+  renderMediaSettingsDialog()
+}
+
+async function postMediaSettings(patch: Record<string, unknown>, successText: string): Promise<void> {
+  if (!mediaSettingsDialog.open || mediaSettingsDialog.busy) return
+  mediaSettingsDialog = { ...mediaSettingsDialog, busy: true, error: null, clearConfirm: false }
+  renderMediaSettingsDialog()
+  try {
+    const response = await fetch('/api/media/settings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(patch),
+    })
+    const model = await readMediaSettingsPayload(response)
+    if (!mediaSettingsDialog.open) return
+    mediaSettingsDialog = { ...mediaSettingsDialog, busy: false, loading: false, model, error: null, clearConfirm: false }
+    renderMediaSettingsDialog()
+    toast(successText, 'ok')
+  } catch (error) {
+    if (!mediaSettingsDialog.open) return
+    const message = error instanceof Error ? error.message : '保存设置失败'
+    mediaSettingsDialog = { ...mediaSettingsDialog, busy: false, loading: false, error: message }
+    renderMediaSettingsDialog()
+    toast(`设置保存失败：${message}`, 'fail')
+  }
+}
+
+async function toggleMediaBackgroundPaused(): Promise<void> {
+  const model = mediaSettingsDialog.model
+  if (!model || mediaSettingsDialog.busy) return
+  const nextPaused = !model.settings.backgroundPaused
+  await postMediaSettings(
+    { backgroundPaused: nextPaused },
+    nextPaused ? '已暂停后台缓存（已缓存视频仍可正常播放）' : '已继续后台缓存',
+  )
+}
+
+async function saveMediaMirrorBases(): Promise<void> {
+  const model = mediaSettingsDialog.model
+  if (!model || mediaSettingsDialog.busy) return
+  const textarea = root?.querySelector<HTMLTextAreaElement>('[data-role="media-setting-mirrors"]')
+  const bases = parseMirrorLines(textarea?.value ?? model.mirrorText)
+  await postMediaSettings({ mirrorBases: bases }, `镜像源已保存并应用（${bases.length} 个）`)
+}
+
+async function retryMediaCacheFromSettings(): Promise<void> {
+  if (!mediaSettingsDialog.open || mediaSettingsDialog.busy) return
+  const model = mediaSettingsDialog.model
+  if (!model) return
+  mediaSettingsDialog = { ...mediaSettingsDialog, busy: true, error: null }
+  renderMediaSettingsDialog()
+  try {
+    const response = await fetch('/api/media/retry', { method: 'POST' })
+    let payload: unknown = null
+    try { payload = await response.json() } catch { payload = null }
+    if (!response.ok) {
+      const recPayload = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : {}
+      throw new Error(String(recPayload.error ?? `重试接口返回 HTTP ${response.status}`))
+    }
+    const recPayload = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload as Record<string, unknown> : {}
+    const nextModel = buildMediaSettingsDialogModel({
+      managed: model.managed,
+      settings: model.settings,
+      status: recPayload,
+    })
+    if (!mediaSettingsDialog.open) return
+    mediaSettingsDialog = { ...mediaSettingsDialog, busy: false, loading: false, model: nextModel, error: null }
+    renderMediaSettingsDialog()
+    toast('已开始后台缓存任务', 'ok')
+  } catch (error) {
+    if (!mediaSettingsDialog.open) return
+    const message = error instanceof Error ? error.message : '重试失败'
+    mediaSettingsDialog = { ...mediaSettingsDialog, busy: false, loading: false, error: message }
+    renderMediaSettingsDialog()
+    toast(`重试失败：${message}`, 'fail')
+  }
+}
+
+async function clearMediaCacheFromSettings(): Promise<void> {
+  if (!mediaSettingsDialog.open || mediaSettingsDialog.busy) return
+  const model = mediaSettingsDialog.model
+  if (!model) return
+  mediaSettingsDialog = { ...mediaSettingsDialog, busy: true, error: null, clearConfirm: false }
+  renderMediaSettingsDialog()
+  try {
+    const response = await fetch('/api/media/cache/clear', { method: 'POST' })
+    const nextModel = await readMediaSettingsPayload(response)
+    if (!mediaSettingsDialog.open) return
+    mediaSettingsDialog = { ...mediaSettingsDialog, busy: false, loading: false, model: nextModel, error: null, clearConfirm: false }
+    renderMediaSettingsDialog()
+    toast('已清理本地缓存（设置与原始数据未受影响）', 'ok')
+  } catch (error) {
+    if (!mediaSettingsDialog.open) return
+    const message = error instanceof Error ? error.message : '清理缓存失败'
+    mediaSettingsDialog = { ...mediaSettingsDialog, busy: false, loading: false, error: message }
+    renderMediaSettingsDialog()
+    toast(`清理缓存失败：${message}`, 'fail')
+  }
 }
 
 async function performSourceSelect(path: string, latest: boolean): Promise<void> {
@@ -3410,6 +3460,7 @@ function onClick(event: Event): void {
     if (derivedDeleteDialog.open) closeDerivedDeleteDialog()
     else if (presetDialog.mode) closePresetDialog()
     else if (sourceSwitchDialog.open) closeSourceSwitchDialog()
+    else if (mediaSettingsDialog.open) closeMediaSettingsDialog()
     return
   }
   if (state.dockOpen && !target.closest('.dock-wrap')) {
@@ -3437,6 +3488,23 @@ function onClick(event: Event): void {
   if (act === 'audit-copy-summary') { void copyReadonlyAuditSummaryAction(); return }
   if (act === 'audit-export-md') { exportReadonlyAuditReportAction('markdown'); return }
   if (act === 'audit-export-json') { exportReadonlyAuditReportAction('json'); return }
+  if (act === 'media-settings') { void openMediaSettingsDialog(); return }
+  if (act === 'media-settings-close') { closeMediaSettingsDialog(); return }
+  if (act === 'media-settings-refresh') { void refreshMediaSettingsDialog(); return }
+  if (act === 'media-settings-toggle-pause') { void toggleMediaBackgroundPaused(); return }
+  if (act === 'media-settings-save-mirrors') { void saveMediaMirrorBases(); return }
+  if (act === 'media-settings-retry') { void retryMediaCacheFromSettings(); return }
+  if (act === 'media-settings-clear') {
+    mediaSettingsDialog = { ...mediaSettingsDialog, clearConfirm: true, error: null }
+    renderMediaSettingsDialog()
+    return
+  }
+  if (act === 'media-settings-clear-cancel') {
+    mediaSettingsDialog = { ...mediaSettingsDialog, clearConfirm: false }
+    renderMediaSettingsDialog()
+    return
+  }
+  if (act === 'media-settings-clear-confirm') { void clearMediaCacheFromSettings(); return }
   if (act === 'cleaning-run-detail') { locateRunDetail(); return }
   if (act === 'cleaning-restore-confirmed') { restoreConfirmedRules(); return }
   if (act === 'cleaner-retry') { cleaningError = null; renderCleaner(); void fetchCleaningState(true); return }
@@ -3644,11 +3712,53 @@ function onChange(event: Event): void {
     })
     return
   }
+  if (target.dataset?.role === 'media-setting-concurrency') {
+    const value = Number((target as HTMLSelectElement).value)
+    if (Number.isFinite(value)) void postMediaSettings({ concurrency: Math.trunc(value) }, `并发连接数已更新为 ${Math.trunc(value)}`)
+    return
+  }
+  if (target.dataset?.role === 'media-setting-rate') {
+    const input = target as HTMLInputElement
+    const value = Number(input.value)
+    if (!Number.isFinite(value) || value < 0 || value > 102400) {
+      toast('限速请输入 0–102400 KB/s 之间的数字（0 = 不限速）', 'warn')
+      input.value = String(mediaSettingsDialog.model?.settings.rateLimitKBps ?? 0)
+      return
+    }
+    const rounded = Math.round(value)
+    void postMediaSettings(
+      { rateLimitKBps: rounded },
+      rounded === 0 ? '已取消限速' : `后台限速已更新为 ${rounded} KB/s`,
+    )
+    return
+  }
+  if (target.dataset?.role === 'media-setting-mirror-mode') {
+    const value = (target as HTMLSelectElement).value
+    if (value === 'supplement' || value === 'replace') {
+      void postMediaSettings(
+        { mirrorMode: value },
+        value === 'replace' ? '镜像源已设为「替代默认源」（失败仍回退默认源）' : '镜像源已设为「补充默认源」',
+      )
+    }
+    return
+  }
   if (typeof target.closest !== 'function' || !target.closest('[data-region="cleaner"]')) return
   onCleaningChange(event)
 }
 
 function onKeyDown(event: KeyboardEvent): void {
+  if (mediaSettingsDialog.open) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      if (mediaSettingsDialog.clearConfirm) {
+        mediaSettingsDialog = { ...mediaSettingsDialog, clearConfirm: false }
+        renderMediaSettingsDialog()
+      } else {
+        closeMediaSettingsDialog()
+      }
+    }
+    return
+  }
   if (presetDialog.mode) {
     if (event.key === 'Escape') {
       event.preventDefault()

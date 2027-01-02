@@ -100,6 +100,7 @@ const NS = 'scidataFeedback';
       dashboardVideoStatusVerifying: '正在校验视频完整性…',
       dashboardVideoStatusOffline: '网络不可用 · 可重试',
       dashboardVideoStatusError: '视频资源加载失败 · 可重试',
+      dashboardVideoStatusPaused: '后台缓存已暂停',
       dashboardVideoProvisionChecking: '正在准备壁纸视频…',
       dashboardVideoProvisionCheckingHint: '首次打开会自动下载并缓存到本机，之后可直接离线播放。',
       dashboardVideoProvisionDownloading: '正在缓存壁纸视频 {percent}%',
@@ -113,6 +114,8 @@ const NS = 'scidataFeedback';
       dashboardVideoProvisionServiceOffline: '本地媒体服务暂时不可用 · 点击重试',
       dashboardVideoProvisionServiceOfflineHint: '请稍候重试，本地服务恢复后会自动继续播放。',
       dashboardVideoProvisionError: '视频资源加载失败',
+      dashboardVideoProvisionPaused: '后台缓存已暂停',
+      dashboardVideoProvisionPausedHint: '已缓存的视频仍可正常播放；可在「媒体与缓存」设置中继续后台缓存。',
       dashboardVideoRetry: '重试下载',
       dashboardVideoRetrying: '正在重试…',
     };
@@ -194,6 +197,7 @@ const NS = 'scidataFeedback';
       dashboardVideoStatusVerifying: 'Verifying video integrity…',
       dashboardVideoStatusOffline: 'Offline · retry available',
       dashboardVideoStatusError: 'Video resource failed · retry available',
+      dashboardVideoStatusPaused: 'Background caching paused',
       dashboardVideoProvisionChecking: 'Preparing wallpaper videos…',
       dashboardVideoProvisionCheckingHint: 'Videos are downloaded and cached on first open, then play locally offline.',
       dashboardVideoProvisionDownloading: 'Caching wallpaper videos {percent}%',
@@ -207,6 +211,8 @@ const NS = 'scidataFeedback';
       dashboardVideoProvisionServiceOffline: 'Local media service temporarily unavailable · Retry',
       dashboardVideoProvisionServiceOfflineHint: 'Please retry in a moment; playback resumes automatically once the local service is back.',
       dashboardVideoProvisionError: 'Video resource failed to load',
+      dashboardVideoProvisionPaused: 'Background caching paused',
+      dashboardVideoProvisionPausedHint: 'Cached videos keep playing; resume background caching in Media & cache settings.',
       dashboardVideoRetry: 'Retry download',
       dashboardVideoRetrying: 'Retrying…',
     };
@@ -276,7 +282,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // unstyled (raw text / broken layout / missing video). Always refresh the
     // stylesheet when its content or version changed.
     const STYLES_ID = 'dsh-sd-styles';
-    const STYLES_VERSION = '0.3.38';
+    const STYLES_VERSION = '0.3.39';
     function ensureStyles() {
       if (typeof document === 'undefined' || !document.head) return undefined;
       const existing = document.getElementById(STYLES_ID);

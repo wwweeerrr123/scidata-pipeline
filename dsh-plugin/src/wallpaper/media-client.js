@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SciData wallpaper resource layer — client protocol helpers (0.3.38)
+// SciData wallpaper resource layer — client protocol helpers (0.3.39)
 //
 // Pure resource/playlist logic: URL resolution, /api/media + /api/media/status
 // parsing, download progress normalization and random clip selection. It knows
@@ -100,11 +100,13 @@ function normalizeWallpaperMediaStatus(payload) {
   if (!percent && totalBytes > 0) percent = Math.round((downloadedBytes / totalBytes) * 1000) / 10
   const rawPhase = phase
   const offline = payload.offline === true || rawPhase === 'offline'
+  const paused = payload.paused === true || rawPhase === 'paused'
   return {
     schema: typeof payload.schema === 'string' ? payload.schema : '',
     version: typeof payload.version === 'string' ? payload.version : '',
     phase: rawPhase,
     ready: payload.ready === true || rawPhase === 'ready',
+    paused,
     count: Math.trunc(number(payload.count)),
     totalCount,
     readyCount,

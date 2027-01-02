@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useMemo, useRef, useState } = React;
     // ===== BEGIN GENERATED: isolated wallpaper / video layer (edit src/wallpaper/*.js) =====
 // ---------------------------------------------------------------------------
-// SciData wallpaper resource layer — client protocol helpers (0.3.38)
+// SciData wallpaper resource layer — client protocol helpers (0.3.39)
 //
 // Pure resource/playlist logic: URL resolution, /api/media + /api/media/status
 // parsing, download progress normalization and random clip selection. It knows
@@ -109,11 +109,13 @@ function normalizeWallpaperMediaStatus(payload) {
   if (!percent && totalBytes > 0) percent = Math.round((downloadedBytes / totalBytes) * 1000) / 10
   const rawPhase = phase
   const offline = payload.offline === true || rawPhase === 'offline'
+  const paused = payload.paused === true || rawPhase === 'paused'
   return {
     schema: typeof payload.schema === 'string' ? payload.schema : '',
     version: typeof payload.version === 'string' ? payload.version : '',
     phase: rawPhase,
     ready: payload.ready === true || rawPhase === 'ready',
+    paused,
     count: Math.trunc(number(payload.count)),
     totalCount,
     readyCount,
@@ -189,7 +191,7 @@ function createSciDataWallpaperMediaClient(baseUrl) {
 }
 
 // ---------------------------------------------------------------------------
-// SciData wallpaper / video background layer (0.3.38)
+// SciData wallpaper / video background layer (0.3.39)
 //
 // Independent presentation + playback controller for the DSH 「数据面板」
 // video-only tab. All media protocol/caching lives in media-client.js and the
@@ -249,7 +251,7 @@ function createSciDataWallpaperLayer(React) {
   // its own CSS, so removing or upgrading cleaning/audit UI code can never
   // leave the video background unstyled (and this module works standalone).
   const WALLPAPER_STYLES_ID = 'dsh-sd-wallpaper-styles'
-  const WALLPAPER_STYLES_VERSION = '0.3.38'
+  const WALLPAPER_STYLES_VERSION = '0.3.39'
   function ensureWallpaperStyles() {
     if (typeof document === 'undefined' || !document.head) return undefined
     try {
@@ -319,6 +321,7 @@ function createSciDataWallpaperLayer(React) {
     verifying: 'dashboardVideoStatusVerifying',
     offline: 'dashboardVideoStatusOffline',
     error: 'dashboardVideoStatusError',
+    paused: 'dashboardVideoStatusPaused',
   }
 
   function DashboardVideoView(props) {
@@ -793,6 +796,16 @@ function createSciDataWallpaperLayer(React) {
             if (!cancelled) schedule(1100)
             return
           }
+          if (status.phase === 'paused' || status.paused === true) {
+            // 0.3.39: background caching paused from panel settings. Cached /
+            // streaming clips keep playing; poll slowly so resuming settings
+            // is picked up automatically without a reload.
+            if (!playableRef.current) setProvisioningFlag(true)
+            busy = false
+            await refreshPlaylistForBase(baseUrl, client)
+            if (!cancelled) schedule(1500)
+            return
+          }
           const needsRefresh = status.readyCount !== previousReady || status.phase !== previousPhase || currentSrcRef.current === ''
           busy = false
           if (needsRefresh) await refreshPlaylistForBase(baseUrl, client)
@@ -1071,6 +1084,7 @@ function createSciDataWallpaperLayer(React) {
     const hasPlayable = Boolean(videoSrc && playlistCount > 0)
     const baseShowProvisionCard = Boolean(provisioning || (!firstFrameReady && managedPending))
     const phaseFailed = baseShowProvisionCard && (phase === 'offline' || phase === 'error')
+    const phasePaused = baseShowProvisionCard && phase === 'paused'
     // 0.3.35: never show a failure/provisioning card while at least one clip
     // is playable — background clip failures stay silent.
     const showProvisionCard = Boolean(baseShowProvisionCard && !(hasPlayable && phaseFailed))
@@ -1099,14 +1113,18 @@ function createSciDataWallpaperLayer(React) {
                 : t('dashboardVideoProvisionOffline'))
             : phase === 'error'
               ? (hasPlayable ? t('dashboardVideoProvisionPartialOffline') : t('dashboardVideoProvisionError'))
-              : t('dashboardVideoProvisionChecking')
+              : phase === 'paused'
+                ? t('dashboardVideoProvisionPaused')
+                : t('dashboardVideoProvisionChecking')
     const phaseDetail = reconnecting
       ? t('dashboardVideoProvisionReconnectingHint')
       : phase === 'downloading'
         ? ''
         : phase === 'verifying'
           ? '校验 SHA-256 完整性'
-          : phaseFailed
+          : phase === 'paused'
+            ? t('dashboardVideoProvisionPausedHint')
+            : phaseFailed
             ? (serviceDown
                 ? (hasPlayable ? t('dashboardVideoProvisionPartialOfflineHint') : t('dashboardVideoProvisionServiceOfflineHint'))
                 : ((mediaStatus && mediaStatus.error) || (hasPlayable ? t('dashboardVideoProvisionPartialOfflineHint') : t('dashboardVideoProvisionOfflineHint'))))
@@ -1114,7 +1132,7 @@ function createSciDataWallpaperLayer(React) {
     const progressMeta = activeStatus && activeStatus.totalCount
       ? String(activeStatus.readyCount || 0) + '/' + String(activeStatus.totalCount) + ' 个视频'
       : Math.round(percent) + '%'
-    const showProgress = !phaseFailed && !reconnecting
+    const showProgress = !phaseFailed && !reconnecting && !phasePaused
     const provisioningNode = showProvisionCard ? h('div', {
       className: 'dsh-sd-video-provision',
       'data-role': 'video-provision',
@@ -1294,6 +1312,7 @@ const NS = 'scidataFeedback';
       dashboardVideoStatusVerifying: '正在校验视频完整性…',
       dashboardVideoStatusOffline: '网络不可用 · 可重试',
       dashboardVideoStatusError: '视频资源加载失败 · 可重试',
+      dashboardVideoStatusPaused: '后台缓存已暂停',
       dashboardVideoProvisionChecking: '正在准备壁纸视频…',
       dashboardVideoProvisionCheckingHint: '首次打开会自动下载并缓存到本机，之后可直接离线播放。',
       dashboardVideoProvisionDownloading: '正在缓存壁纸视频 {percent}%',
@@ -1307,6 +1326,8 @@ const NS = 'scidataFeedback';
       dashboardVideoProvisionServiceOffline: '本地媒体服务暂时不可用 · 点击重试',
       dashboardVideoProvisionServiceOfflineHint: '请稍候重试，本地服务恢复后会自动继续播放。',
       dashboardVideoProvisionError: '视频资源加载失败',
+      dashboardVideoProvisionPaused: '后台缓存已暂停',
+      dashboardVideoProvisionPausedHint: '已缓存的视频仍可正常播放；可在「媒体与缓存」设置中继续后台缓存。',
       dashboardVideoRetry: '重试下载',
       dashboardVideoRetrying: '正在重试…',
     };
@@ -1388,6 +1409,7 @@ const NS = 'scidataFeedback';
       dashboardVideoStatusVerifying: 'Verifying video integrity…',
       dashboardVideoStatusOffline: 'Offline · retry available',
       dashboardVideoStatusError: 'Video resource failed · retry available',
+      dashboardVideoStatusPaused: 'Background caching paused',
       dashboardVideoProvisionChecking: 'Preparing wallpaper videos…',
       dashboardVideoProvisionCheckingHint: 'Videos are downloaded and cached on first open, then play locally offline.',
       dashboardVideoProvisionDownloading: 'Caching wallpaper videos {percent}%',
@@ -1401,6 +1423,8 @@ const NS = 'scidataFeedback';
       dashboardVideoProvisionServiceOffline: 'Local media service temporarily unavailable · Retry',
       dashboardVideoProvisionServiceOfflineHint: 'Please retry in a moment; playback resumes automatically once the local service is back.',
       dashboardVideoProvisionError: 'Video resource failed to load',
+      dashboardVideoProvisionPaused: 'Background caching paused',
+      dashboardVideoProvisionPausedHint: 'Cached videos keep playing; resume background caching in Media & cache settings.',
       dashboardVideoRetry: 'Retry download',
       dashboardVideoRetrying: 'Retrying…',
     };
@@ -1470,7 +1494,7 @@ textarea.dsh-sf-input { resize: vertical; min-height: 112px; }
     // unstyled (raw text / broken layout / missing video). Always refresh the
     // stylesheet when its content or version changed.
     const STYLES_ID = 'dsh-sd-styles';
-    const STYLES_VERSION = '0.3.38';
+    const STYLES_VERSION = '0.3.39';
     function ensureStyles() {
       if (typeof document === 'undefined' || !document.head) return undefined;
       const existing = document.getElementById(STYLES_ID);

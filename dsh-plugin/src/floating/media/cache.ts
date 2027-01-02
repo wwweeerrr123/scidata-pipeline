@@ -22,7 +22,9 @@ import {
   type MediaLayer,
   type MediaLayerOptions,
   type MediaManifest,
+  type MediaMirrorMode,
   type MediaPhase,
+  type MediaRuntimeSettings,
   type MediaStatus,
 } from './contract.ts'
 export type { MediaEntry, MediaLayer, MediaLayerOptions } from './contract.ts'
@@ -51,6 +53,12 @@ import {
   type AssetFailureRecord,
   type FailureNormalizeOptions,
 } from './failure.ts'
+import { TokenBucketRateLimiter } from './rate-limit.ts'
+import {
+  MEDIA_CONCURRENCY_MAX,
+  MEDIA_CONCURRENCY_MIN,
+  MEDIA_RATE_LIMIT_MAX_KBPS,
+} from './settings.ts'
 import {
   PartialProgress,
   cancelResponse,
@@ -69,6 +77,7 @@ import {
 
 class ManagedMediaLayer implements MediaLayer {
   readonly managed = true
+  readonly settingsCapable = true
   readonly cacheDir: string
   private readonly manifest: MediaManifest
   private readonly fetchImpl: typeof fetch
@@ -79,11 +88,17 @@ class ManagedMediaLayer implements MediaLayer {
   private readonly requestTimeoutMs: number
   private readonly idleTimeoutMs: number
   private readonly now: () => number
-  private readonly configuredConcurrency: number
+  private configuredConcurrency: number
   private readonly configuredChunkSizeBytes: number
   private downloadConcurrency: number
   private chunkSizeBytes: number
-  private readonly mirrorBases: readonly string[]
+  private mirrorBases: string[]
+  private mirrorMode: MediaMirrorMode
+  private rateLimitKBps: number
+  private readonly rateLimiter: TokenBucketRateLimiter
+  private paused: boolean
+  /** 0.3.39: after an explicit cache clear, pollers must not immediately refill it. */
+  private clearedHold = false
 
   private initPromise: Promise<void> | null = null
   private runPromise: Promise<void> | null = null
@@ -92,6 +107,8 @@ class ManagedMediaLayer implements MediaLayer {
   private readonly activeControllers = new Set<AbortController>()
   private readonly assetFailures = new Map<string, AssetFailureRecord>()
   private disposed = false
+  /** Bumped by clearCache() so stale aborted runs cannot schedule retries or restore state. */
+  private generation = 0
 
   private verified = new Map<string, MediaEntry>()
   private partialBytes = new Map<string, number>()
@@ -126,18 +143,34 @@ class ManagedMediaLayer implements MediaLayer {
     this.requestTimeoutMs = Math.max(25, Math.trunc(options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS))
     this.idleTimeoutMs = Math.max(25, Math.trunc(options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS))
     this.now = options.now ?? (() => Date.now())
-    const concurrency = Math.max(1, Math.min(16, Math.trunc(options.downloadConcurrency ?? DEFAULT_DOWNLOAD_CONCURRENCY)))
+    const concurrency = Math.max(
+      MEDIA_CONCURRENCY_MIN,
+      Math.min(MEDIA_CONCURRENCY_MAX, Math.trunc(options.downloadConcurrency ?? DEFAULT_DOWNLOAD_CONCURRENCY)),
+    )
     const chunkSize = Math.max(1024, Math.trunc(options.chunkSizeBytes ?? DEFAULT_CHUNK_SIZE_BYTES))
     this.configuredConcurrency = concurrency
     this.configuredChunkSizeBytes = chunkSize
     this.downloadConcurrency = concurrency
     this.chunkSizeBytes = chunkSize
     this.mirrorBases = normalizeMirrorBaseUrls(options.mirrorBaseUrls)
+    this.mirrorMode = options.mirrorMode === 'replace' ? 'replace' : 'supplement'
+    const rate = typeof options.rateLimitKBps === 'number' && Number.isFinite(options.rateLimitKBps)
+      ? Math.max(0, Math.min(MEDIA_RATE_LIMIT_MAX_KBPS, Math.round(options.rateLimitKBps)))
+      : 0
+    this.rateLimitKBps = rate
+    this.rateLimiter = new TokenBucketRateLimiter(rate * 1024, options.rateLimiterClock)
+    this.paused = options.backgroundPaused === true
     this.updatedAt = sessionTimestamp(this.now)
   }
 
   private urlsForAsset(asset: MediaAsset): string[] {
-    return expandAssetUrls(asset, this.mirrorBases)
+    return expandAssetUrls(asset, this.mirrorBases, this.mirrorMode)
+  }
+
+  /** Apply a rate-limit delay for transferred bytes (0 requires no wait). */
+  private async throttle(bytes: number, signal?: AbortSignal): Promise<void> {
+    if (this.rateLimitKBps <= 0 || bytes <= 0) return
+    await this.rateLimiter.acquire(bytes, signal)
   }
 
   private hasUsablePlayable(): boolean {
@@ -424,6 +457,10 @@ class ManagedMediaLayer implements MediaLayer {
       this.phase = 'idle'
       this.source = 'cache'
     }
+    if (this.paused && this.verified.size < this.manifest.items.length) {
+      this.phase = 'paused'
+      this.current = null
+    }
   }
 
   private async writeMetadata(): Promise<void> {
@@ -500,6 +537,9 @@ class ManagedMediaLayer implements MediaLayer {
       chunkSizeBytes: this.chunkSizeBytes,
       retrying: this.assetFailures.size > 0 || this.retryTimer !== null,
       pendingCount: Math.max(0, this.manifest.items.length - readyCount),
+      paused: this.paused,
+      rateLimitKBps: this.rateLimitKBps,
+      mirrorMode: this.mirrorMode,
     }
   }
 
@@ -526,7 +566,7 @@ class ManagedMediaLayer implements MediaLayer {
 
   async playable(): Promise<MediaEntry[]> {
     await this.init()
-    if (this.verified.size < this.manifest.items.length && !this.runPromise && !this.retryTimer && this.phase !== 'offline' && this.phase !== 'error') {
+    if (this.verified.size < this.manifest.items.length && !this.paused && !this.runPromise && !this.retryTimer && this.phase !== 'offline' && this.phase !== 'error') {
       this.beginRun()
     }
     const out: MediaEntry[] = []
@@ -554,7 +594,7 @@ class ManagedMediaLayer implements MediaLayer {
     if (verified) return verified
     const asset = this.manifest.items.find((item) => item.name === name)
     if (!asset || asset.name !== this.streamableName()) return null
-    if (this.disposed || this.phase === 'offline' || this.phase === 'error') return null
+    if (this.disposed || this.paused || this.phase === 'offline' || this.phase === 'error') return null
     if (this.verified.size < this.manifest.items.length && !this.canStreamPrimary() && !this.runPromise && !this.retryTimer) this.beginRun()
     return this.canStreamPrimary() ? this.streamEntry(asset) : null
   }
@@ -567,7 +607,7 @@ class ManagedMediaLayer implements MediaLayer {
       throw new Error('invalid media range')
     }
     if (!this.verified.has(name)) {
-      const canResolve = name === this.streamableName() && !this.disposed && this.phase !== 'offline' && this.phase !== 'error'
+      const canResolve = name === this.streamableName() && !this.disposed && !this.paused && this.phase !== 'offline' && this.phase !== 'error'
       if (!canResolve) throw new Error('media unavailable')
       if (!this.canStreamPrimary() && !this.runPromise && !this.retryTimer) this.beginRun()
       if (!this.canStreamPrimary()) throw new Error('media unavailable')
@@ -625,7 +665,7 @@ class ManagedMediaLayer implements MediaLayer {
             continue
           }
           const active = this.isActivePhase()
-          if (!active && !this.runPromise) throw new Error('media stream unavailable')
+          if ((!active && !this.runPromise) || this.paused) throw new Error('media stream unavailable')
           await this.waitForProgress(name, position, signal)
         }
       }
@@ -638,8 +678,156 @@ class ManagedMediaLayer implements MediaLayer {
     void this.ensure().catch(() => {})
   }
 
+  /** 0.3.39: apply persisted/live settings without restarting the server. */
+  applySettings(settings: MediaRuntimeSettings): void {
+    if (this.disposed) return
+    const concurrency = Math.max(
+      MEDIA_CONCURRENCY_MIN,
+      Math.min(MEDIA_CONCURRENCY_MAX, Math.trunc(settings.concurrency)),
+    )
+    if (concurrency !== this.configuredConcurrency) {
+      this.configuredConcurrency = concurrency
+      // Explicit user change replaces any failure-adaptive reduction immediately.
+      this.downloadConcurrency = concurrency
+    }
+    const rate = Math.max(0, Math.min(MEDIA_RATE_LIMIT_MAX_KBPS, Math.round(settings.rateLimitKBps)))
+    if (rate !== this.rateLimitKBps) {
+      this.rateLimitKBps = rate
+      this.rateLimiter.setRate(rate * 1024)
+    }
+    const nextMirrorBases = normalizeMirrorBaseUrls(settings.mirrorBases)
+    const nextMirrorMode: MediaMirrorMode = settings.mirrorMode === 'replace' ? 'replace' : 'supplement'
+    const mirrorChanged = nextMirrorMode !== this.mirrorMode
+      || nextMirrorBases.length !== this.mirrorBases.length
+      || nextMirrorBases.some((value, index) => value !== this.mirrorBases[index])
+    this.mirrorBases = nextMirrorBases
+    this.mirrorMode = nextMirrorMode
+    if (mirrorChanged) {
+      // Let the new source/host rotation take effect on the next request.
+      for (const failure of this.assetFailures.values()) failure.nextRetryAt = 0
+      if (this.retryTimer) this.cancelRetryTimer()
+    }
+    if (settings.backgroundPaused !== this.paused) {
+      if (settings.backgroundPaused) this.pauseDownloads()
+      else this.resumeDownloads()
+    } else if (mirrorChanged && !this.paused && !this.runPromise && this.verified.size < this.manifest.items.length && this.phase !== 'idle') {
+      this.beginRun(true)
+    } else if (mirrorChanged && !this.paused && !this.clearedHold && !this.runPromise && this.verified.size < this.manifest.items.length && !this.runPromise && this.phase === 'idle') {
+      this.scheduleNextRetry()
+    }
+    this.updatedAt = sessionTimestamp(this.now)
+    this.notifyAll()
+  }
+
+  private pauseDownloads(): void {
+    // Flip the flag before aborting so aborted requests are never classified
+    // as failures or scheduled for background retry while paused.
+    this.paused = true
+    this.cancelRetryTimer()
+    for (const failure of this.assetFailures.values()) failure.nextRetryAt = 0
+    this.current = null
+    this.phase = this.verified.size === this.manifest.items.length ? 'ready' : 'paused'
+    this.updatedAt = sessionTimestamp(this.now)
+    try { this.controller?.abort() } catch { /* already aborted */ }
+    for (const controller of [...this.activeControllers]) {
+      try { controller.abort() } catch { /* already aborted */ }
+    }
+    this.notifyAll()
+  }
+
+  private resumeDownloads(): void {
+    this.paused = false
+    this.clearedHold = false
+    if (this.disposed) return
+    if (this.verified.size === this.manifest.items.length) {
+      this.phase = 'ready'
+      this.error = null
+      this.errorCode = null
+      this.current = null
+      this.updatedAt = sessionTimestamp(this.now)
+      this.notifyAll()
+      return
+    }
+    for (const failure of this.assetFailures.values()) failure.nextRetryAt = 0
+    this.error = null
+    this.errorCode = null
+    this.updatedAt = sessionTimestamp(this.now)
+    if (!this.runPromise) this.beginRun(true)
+    this.notifyAll()
+  }
+
+  /**
+   * 0.3.39: remove only this managed layer's cached clips/partials/sidecars
+   * and metadata. Settings, raw user files, and other directories are untouched.
+   */
+  async clearCache(): Promise<MediaStatus> {
+    await this.init()
+    if (this.disposed) return this.snapshot()
+    this.generation += 1
+    const generation = this.generation
+    this.cancelRetryTimer()
+    try { this.controller?.abort() } catch { /* already aborted */ }
+    for (const controller of [...this.activeControllers]) {
+      try { controller.abort() } catch { /* already aborted */ }
+    }
+    const pendingRun = this.runPromise
+    this.runPromise = null
+    this.controller = null
+    if (pendingRun) {
+      await Promise.race([
+        pendingRun.catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, 1200)),
+      ])
+    }
+    if (generation !== this.generation) return this.snapshot()
+    await Promise.allSettled([...this.progressWrites.values()])
+    this.progressWrites.clear()
+    const itemNames = new Set(this.manifest.items.map((asset) => asset.name))
+    const isManagedArtifact = (name: string): boolean => {
+      if (name === CACHE_MANIFEST) return true
+      if (itemNames.has(name)) return true
+      for (const itemName of itemNames) {
+        if (name === `.${itemName}.partial` || name === `.${itemName}.partial.json`) return true
+        if (name.startsWith(`.${itemName}.`) && name.endsWith('.tmp')) return true
+      }
+      return false
+    }
+    try {
+      for (const asset of this.manifest.items) {
+        await rm(this.filePath(asset.name), { force: true }).catch(() => {})
+        await rm(this.partialPath(asset.name), { force: true }).catch(() => {})
+        await rm(this.partialStatePath(asset.name), { force: true }).catch(() => {})
+      }
+      await rm(this.metadataPath(), { force: true }).catch(() => {})
+      const entries = await readdir(this.cacheDir, { withFileTypes: true }).catch(() => [])
+      for (const entry of entries) {
+        if (entry.isFile() && isManagedArtifact(entry.name)) {
+          await rm(join(this.cacheDir, entry.name), { force: true }).catch(() => {})
+        }
+      }
+    } catch { /* best effort; state reset below still reflects an empty cache */ }
+    this.verified.clear()
+    this.partialBytes.clear()
+    this.progressByAsset.clear()
+    this.assetFailures.clear()
+    this.attempts = 0
+    this.cacheHit = false
+    this.source = 'none'
+    this.downloadMode = 'none'
+    this.current = null
+    this.error = null
+    this.errorCode = null
+    this.rangeSupported = null
+    this.phase = this.paused ? 'paused' : 'idle'
+    this.clearedHold = true
+    this.rateLimiter.setRate(this.rateLimitKBps * 1024)
+    this.updatedAt = sessionTimestamp(this.now)
+    this.notifyAll()
+    return this.snapshot()
+  }
+
   private beginRun(background = false): void {
-    if (this.disposed || this.runPromise) return
+    if (this.disposed || this.paused || this.clearedHold || this.runPromise) return
     if (this.verified.size === this.manifest.items.length) return
     if (!background) {
       this.cancelRetryTimer()
@@ -653,8 +841,16 @@ class ManagedMediaLayer implements MediaLayer {
       this.phase = 'checking'
     }
     this.updatedAt = sessionTimestamp(this.now)
-    const pending = this.run(background).catch((error: unknown) => {
-      if (this.disposed) return
+    const generation = this.generation
+    const pending = this.run(background, generation).catch((error: unknown) => {
+      if (this.disposed || generation !== this.generation) return
+      if (this.paused || (error instanceof DownloadFailure && error.message === '下载已取消')) {
+        this.current = null
+        this.phase = this.verified.size === this.manifest.items.length ? 'ready' : this.paused ? 'paused' : 'checking'
+        this.updatedAt = sessionTimestamp(this.now)
+        this.notifyAll()
+        return
+      }
       const failure = this.normalizeFailure(this.manifest.items[0]!, error)
       if (this.hasUsablePlayable()) {
         this.phase = 'downloading'
@@ -670,9 +866,13 @@ class ManagedMediaLayer implements MediaLayer {
       if (this.verified.size < this.manifest.items.length) this.scheduleNextRetry()
       this.notifyAll()
     }).finally(() => {
-      this.runPromise = null
-      this.controller = null
-      if (!this.disposed && this.verified.size < this.manifest.items.length && !this.retryTimer) this.scheduleNextRetry()
+      if (generation === this.generation) {
+        this.runPromise = null
+        this.controller = null
+      }
+      if (generation === this.generation && !this.disposed && !this.paused && this.verified.size < this.manifest.items.length && !this.retryTimer) {
+        this.scheduleNextRetry()
+      }
       this.notifyAll()
     })
     this.runPromise = pending
@@ -692,6 +892,7 @@ class ManagedMediaLayer implements MediaLayer {
       }
       return this.snapshot()
     }
+    if (this.paused || this.clearedHold) return this.snapshot()
     this.beginRun(false)
     if (this.runPromise) await this.runPromise
     return this.snapshot()
@@ -700,7 +901,9 @@ class ManagedMediaLayer implements MediaLayer {
   async retry(): Promise<MediaStatus> {
     await this.init()
     if (this.verified.size === this.manifest.items.length) return this.snapshot()
+    if (this.paused || this.disposed) return this.snapshot()
     this.cancelRetryTimer()
+    this.clearedHold = false
     this.assetFailures.clear()
     // A manual retry starts fresh with the configured transfer settings.
     this.downloadConcurrency = this.configuredConcurrency
@@ -714,7 +917,8 @@ class ManagedMediaLayer implements MediaLayer {
     return this.snapshot()
   }
 
-  private async run(background = false): Promise<void> {
+  private async run(background = false, generation = this.generation): Promise<void> {
+    if (this.disposed || this.paused || generation !== this.generation) return
     const preserveFailure = background && !this.hasUsablePlayable() && (this.phase === 'offline' || this.phase === 'error')
     if (!preserveFailure) {
       this.phase = 'checking'
@@ -731,7 +935,7 @@ class ManagedMediaLayer implements MediaLayer {
       return 0
     })
     for (const asset of queue) {
-      if (this.disposed) return
+      if (this.disposed || this.paused || generation !== this.generation) return
       if (this.verified.has(asset.name)) continue
       const prior = this.assetFailures.get(asset.name)
       if (prior && prior.nextRetryAt > this.now()) continue
@@ -740,13 +944,16 @@ class ManagedMediaLayer implements MediaLayer {
       try {
         this.attempts += 1
         await this.downloadAsset(asset, attemptOrdinal, silent)
+        if (generation !== this.generation) return
         this.assetFailures.delete(asset.name)
         if (this.verified.size === this.manifest.items.length) break
       } catch (error) {
-        if (this.disposed) return
+        if (this.disposed || generation !== this.generation) return
+        if (error instanceof DownloadFailure && error.message === '下载已取消') return
         const failure = this.normalizeFailure(asset, error)
         if (failure.code === 'integrity-failed') {
           await this.clearPartialArtifacts(asset)
+          if (generation !== this.generation) return
           this.notifyData(asset.name)
         }
         const attempts = (this.assetFailures.get(asset.name)?.attempts ?? 0) + 1
@@ -760,9 +967,11 @@ class ManagedMediaLayer implements MediaLayer {
         // Repeated failures only slow down / shrink chunks for this and later
         // background attempts; successful clips are never evicted or stopped.
         await this.adaptTransferSettings(asset, attempts).catch(() => {})
+        if (generation !== this.generation) return
         this.notifyData(asset.name)
       }
     }
+    if (generation !== this.generation) return
     if (this.verified.size === this.manifest.items.length) {
       this.phase = 'ready'
       this.current = null
@@ -777,8 +986,12 @@ class ManagedMediaLayer implements MediaLayer {
       this.notifyAll()
       return
     }
-    if (this.disposed) return
+    if (this.disposed || this.paused) return
     this.refreshFailureState()
+    if (this.paused) {
+      this.phase = 'paused'
+      this.current = null
+    }
     this.scheduleNextRetry()
     this.notifyAll()
   }
@@ -805,7 +1018,7 @@ class ManagedMediaLayer implements MediaLayer {
   }
 
   private scheduleNextRetry(): void {
-    if (this.disposed || this.verified.size === this.manifest.items.length) return
+    if (this.disposed || this.paused || this.clearedHold || this.verified.size === this.manifest.items.length) return
     if (this.retryTimer) return
     let nextAt = Infinity
     for (const asset of this.manifest.items) {
@@ -1202,6 +1415,9 @@ class ManagedMediaLayer implements MediaLayer {
             if (received + buffer.length > length) {
               throw new DownloadFailure(`下载失败：${asset.name}（分片超出预期大小）`, 'integrity-failed')
             }
+            if (timeout) { clearTimeout(timeout); timeout = null }
+            await this.throttle(buffer.length, attemptController.signal)
+            if (this.disposed || attemptController.signal.aborted) throw new DownloadFailure('下载已取消', 'download-failed')
             await handle.write(buffer, 0, buffer.length, start + received)
             hash.update(buffer)
             received += buffer.length
@@ -1218,6 +1434,9 @@ class ManagedMediaLayer implements MediaLayer {
             if (received + buffer.length > length) {
               throw new DownloadFailure(`下载失败：${asset.name}（分片超出预期大小）`, 'integrity-failed')
             }
+            if (timeout) { clearTimeout(timeout); timeout = null }
+            await this.throttle(buffer.length, attemptController.signal)
+            if (this.disposed || attemptController.signal.aborted) throw new DownloadFailure('下载已取消', 'download-failed')
             await handle.write(buffer, 0, buffer.length, start + received)
             hash.update(buffer)
             received += buffer.length
@@ -1354,6 +1573,9 @@ class ManagedMediaLayer implements MediaLayer {
             if (chunk.done) break
             if (!chunk.value || chunk.value.length === 0) continue
             const buffer = Buffer.from(chunk.value.buffer, chunk.value.byteOffset, chunk.value.byteLength)
+            if (timeout) { clearTimeout(timeout); timeout = null }
+            await this.throttle(buffer.length, activeController.signal)
+            if (this.disposed || activeController.signal.aborted) throw new DownloadFailure('下载已取消', 'download-failed')
             await handle.write(buffer, 0, buffer.length, position)
             position += buffer.length
             this.partialBytes.set(asset.name, position)
@@ -1366,6 +1588,9 @@ class ManagedMediaLayer implements MediaLayer {
         } else {
           const buffer = Buffer.from(await response.arrayBuffer())
           if (buffer.length > 0) {
+            if (timeout) { clearTimeout(timeout); timeout = null }
+            await this.throttle(buffer.length, activeController.signal)
+            if (this.disposed || activeController.signal.aborted) throw new DownloadFailure('下载已取消', 'download-failed')
             await handle.write(buffer, 0, buffer.length, position)
             position += buffer.length
             this.partialBytes.set(asset.name, position)

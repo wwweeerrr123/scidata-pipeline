@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SciData wallpaper / video background layer (0.3.38)
+// SciData wallpaper / video background layer (0.3.39)
 //
 // Independent presentation + playback controller for the DSH 「数据面板」
 // video-only tab. All media protocol/caching lives in media-client.js and the
@@ -59,7 +59,7 @@ function createSciDataWallpaperLayer(React) {
   // its own CSS, so removing or upgrading cleaning/audit UI code can never
   // leave the video background unstyled (and this module works standalone).
   const WALLPAPER_STYLES_ID = 'dsh-sd-wallpaper-styles'
-  const WALLPAPER_STYLES_VERSION = '0.3.38'
+  const WALLPAPER_STYLES_VERSION = '0.3.39'
   function ensureWallpaperStyles() {
     if (typeof document === 'undefined' || !document.head) return undefined
     try {
@@ -129,6 +129,7 @@ function createSciDataWallpaperLayer(React) {
     verifying: 'dashboardVideoStatusVerifying',
     offline: 'dashboardVideoStatusOffline',
     error: 'dashboardVideoStatusError',
+    paused: 'dashboardVideoStatusPaused',
   }
 
   function DashboardVideoView(props) {
@@ -603,6 +604,16 @@ function createSciDataWallpaperLayer(React) {
             if (!cancelled) schedule(1100)
             return
           }
+          if (status.phase === 'paused' || status.paused === true) {
+            // 0.3.39: background caching paused from panel settings. Cached /
+            // streaming clips keep playing; poll slowly so resuming settings
+            // is picked up automatically without a reload.
+            if (!playableRef.current) setProvisioningFlag(true)
+            busy = false
+            await refreshPlaylistForBase(baseUrl, client)
+            if (!cancelled) schedule(1500)
+            return
+          }
           const needsRefresh = status.readyCount !== previousReady || status.phase !== previousPhase || currentSrcRef.current === ''
           busy = false
           if (needsRefresh) await refreshPlaylistForBase(baseUrl, client)
@@ -881,6 +892,7 @@ function createSciDataWallpaperLayer(React) {
     const hasPlayable = Boolean(videoSrc && playlistCount > 0)
     const baseShowProvisionCard = Boolean(provisioning || (!firstFrameReady && managedPending))
     const phaseFailed = baseShowProvisionCard && (phase === 'offline' || phase === 'error')
+    const phasePaused = baseShowProvisionCard && phase === 'paused'
     // 0.3.35: never show a failure/provisioning card while at least one clip
     // is playable — background clip failures stay silent.
     const showProvisionCard = Boolean(baseShowProvisionCard && !(hasPlayable && phaseFailed))
@@ -909,14 +921,18 @@ function createSciDataWallpaperLayer(React) {
                 : t('dashboardVideoProvisionOffline'))
             : phase === 'error'
               ? (hasPlayable ? t('dashboardVideoProvisionPartialOffline') : t('dashboardVideoProvisionError'))
-              : t('dashboardVideoProvisionChecking')
+              : phase === 'paused'
+                ? t('dashboardVideoProvisionPaused')
+                : t('dashboardVideoProvisionChecking')
     const phaseDetail = reconnecting
       ? t('dashboardVideoProvisionReconnectingHint')
       : phase === 'downloading'
         ? ''
         : phase === 'verifying'
           ? '校验 SHA-256 完整性'
-          : phaseFailed
+          : phase === 'paused'
+            ? t('dashboardVideoProvisionPausedHint')
+            : phaseFailed
             ? (serviceDown
                 ? (hasPlayable ? t('dashboardVideoProvisionPartialOfflineHint') : t('dashboardVideoProvisionServiceOfflineHint'))
                 : ((mediaStatus && mediaStatus.error) || (hasPlayable ? t('dashboardVideoProvisionPartialOfflineHint') : t('dashboardVideoProvisionOfflineHint'))))
@@ -924,7 +940,7 @@ function createSciDataWallpaperLayer(React) {
     const progressMeta = activeStatus && activeStatus.totalCount
       ? String(activeStatus.readyCount || 0) + '/' + String(activeStatus.totalCount) + ' 个视频'
       : Math.round(percent) + '%'
-    const showProgress = !phaseFailed && !reconnecting
+    const showProgress = !phaseFailed && !reconnecting && !phasePaused
     const provisioningNode = showProvisionCard ? h('div', {
       className: 'dsh-sd-video-provision',
       'data-role': 'video-provision',
