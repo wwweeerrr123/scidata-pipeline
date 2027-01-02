@@ -5,7 +5,7 @@
  *   - Loading defaults, columns, presets and history never runs Python and
  *     never modifies any source file.
  *   - Only `confirm()` (POST /api/cleaning/confirm, i.e. a human clicking the
- *     「确认并清洗」 button in a panel) invokes the existing Python Core 1.0.4
+ *     「确认并清洗」 button in a panel) invokes the existing Python Core 1.1.0
  *     CLI on a derived config written inside the plugin state dir.
  *   - Original input / config / audit artifacts are only read; SHA-256 before
  *     and after proves the original file stayed unchanged. Outputs live in a
@@ -660,12 +660,12 @@ function encodeCsvCell(value: string): string {
 }
 
 /**
- * 0.3.21: Python Core 1.0.4 `profile`/`validate` read CSV with pandas' default
+ * 0.3.21: Python Core 1.1.0 `profile`/`validate` read CSV with pandas' default
  * NA list, which recognizes `N/A` / empty but not `--` / `?` — even though the
  * plugin's read-only audit and cleaning numeric inference already treat both
  * as missing. Normalize only those non-pandas missing markers in a derived
  * copy used by profile/validate so baseline and gate compare like-for-like
- * without touching the original input or Python core 1.0.4.
+ * without touching the original input or Python core 1.1.0.
  */
 function normalizeCoreCsvText(text: string): { text: string; cells: number } {
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
@@ -1276,7 +1276,7 @@ export class CleaningManager {
 
   private async loadSources(initializePanels: boolean): Promise<void> {
     // Same source as conversation calls: `configs/demo.yaml` read by Python
-    // Core 1.0.4 (`scidata_demo` / `scidata_run` default config path).
+    // Core 1.1.0 (`scidata_demo` / `scidata_run` default config path).
     this.baseConfig = null
     this.baseConfigFound = false
     const configText = await readTextOrNull(this.defaultsConfigPath)
@@ -3517,7 +3517,7 @@ export class CleaningManager {
       }
       const trace = {
         readonlySource: true,
-        note: '仅在面板点击「确认并清洗」后由 Python Core 1.0.4 生成派生结果；原始输入/配置只读且哈希前后一致。',
+        note: '仅在面板点击「确认并清洗」后由 Python Core 1.1.0 生成派生结果；原始输入/配置只读且哈希前后一致。',
         ...record,
         source: this.currentSourceInfo(),
         baseline,

@@ -316,7 +316,7 @@ export function buildItems(snapshot: FloatingSnapshot): BrowserItem[] {
       ['baselineManaged / createdAt', `${drift.baselineManaged === true ? 'true · 插件派生目录' : 'false'} / ${String(drift.baselineCreatedAt ?? '—')}`],
       ['needsRebuild', 'false · 基线已就绪'],
       ['说明', String(drift.message ?? '当前数据基线已保存；确认清洗后执行真实校验')],
-      ['口径', '确认清洗后由 Python Core 1.0.4 输出 PASS/FAIL；未确认前不自动清洗'],
+      ['口径', '确认清洗后由 Python Core 1.1.0 输出 PASS/FAIL；未确认前不自动清洗'],
     ] : [
       ['checked', fmtInt(drift.checked)],
       ['passed / warned / failed', `${fmtInt(drift.passed)} / ${fmtInt(drift.warned)} / ${fmtInt(drift.failed)}`],

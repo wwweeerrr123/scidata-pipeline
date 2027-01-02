@@ -1,6 +1,6 @@
 contract_version: 1
 tool: scidata-pipeline
-generated_at: '2026-12-24T05:54:23Z'
+generated_at: '2027-01-02T08:20:36Z'
 source: examples/sample_raw.csv
 rows: 30
 columns:

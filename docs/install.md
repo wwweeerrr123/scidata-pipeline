@@ -18,8 +18,8 @@ pip install -e ".[dev]"
 ### 2. 从本地构建的 wheel 装
 
 ```bash
-python -m build                       # 产出 dist/scidata_pipeline-1.0.4-py3-none-any.whl
-pip install dist/scidata_pipeline-1.0.4-py3-none-any.whl
+python -m build                       # 产出 dist/scidata_pipeline-1.1.0-py3-none-any.whl
+pip install dist/scidata_pipeline-1.1.0-py3-none-any.whl
 scidata version
 ```
 
@@ -39,6 +39,12 @@ python src/run_batch.py --config configs/demo.yaml
 | `dev` | ruff, mypy, coverage, build, pytest | 本地开发 / 贡献 |
 | `docs` | mkdocs, mkdocs-material | 本地 `mkdocs serve` |
 | `parquet` | pyarrow | 读写 `.parquet` |
+| `hdf5` | h5py | 读写 `.h5` / `.hdf5`（科研仿真常用） |
+| `netcdf` | xarray, netCDF4 | 读写 `.nc` / `.nc4` / `.netcdf`（科研仿真常用） |
+| `science` | h5py, xarray, netCDF4 | 同时启用 HDF5 与 NetCDF |
+
+重型科研格式依赖**只放在 extras**，默认 `pip install scidata-pipeline` 不会安装 h5py / xarray / netCDF4 / pyarrow；
+缺依赖时读取会抛出包含上述安装命令的 `ImportError`，CLI 打印可读错误并以退出码 1 退出。
 
 ## 不发布 PyPI 的说明
 

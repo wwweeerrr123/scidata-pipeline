@@ -3,7 +3,7 @@
 **Scientific data cleaning for simulation logs — reproducible, auditable, pandas-based.**
 面向科研仿真 / 实验日志的清洗与批量评测工具链：一份 YAML，一条命令，一份能被评审复现的指标。
 
-当前版本 1.0.4 · Python 3.9+ · 依赖仅 `pandas` / `numpy` / `PyYAML` · MIT
+当前版本 1.1.0 · Python 3.9+ · 依赖仅 `pandas` / `numpy` / `PyYAML`（Parquet / HDF5 / NetCDF 为可选 extras）· MIT
 
 > **关键词**：scientific data cleaning · simulation logs · reproducible research ·
 > pandas pipeline · research data quality · batch metrics · audit manifest
@@ -50,7 +50,7 @@ scidata demo          # 等价：python -m scidata_pipeline demo
 ## 配置参考（最小可用）
 
 ```yaml
-input: demo_raw.csv                 # csv / jsonl / ndjson / json / parquet
+input: demo_raw.csv                 # csv / jsonl / ndjson / json / parquet（可选 h5/hdf5 / nc/nc4/netcdf）
 output_cleaned: out/cleaned.csv
 output_summary: out/summary.json
 value_columns: [value]              # 做缺失填充 + 异常截断的指标列

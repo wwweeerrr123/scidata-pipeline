@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Python Core 1.1.0（2027-01-02，生态化连接与开放接口）
+
+- **可导入 Python API（`scidata-api/v1`）**：新增 `src/scidata_pipeline/api.py`，顶层导出 `scidata_pipeline.audit` / `profile` / `validate` / `run` / `rules_snapshot`；支持配置对象（`PipelineConfig` / 映射 / YAML 路径）与内存 `DataFrame`，返回可 `json.dumps` 的结构化结果，包含 `summary`、`audit`、`gates`、`manifest` / `fingerprint`、`rules` / `cleaning_rules`、`input`、`paths` / `artifacts`。默认严格只读：只有显式传配置调用 `run(config, ...)` 才执行清洗，拒绝任何把输出写回输入文件的配置，运行前后校验原始输入 SHA-256。`validate` 的 `baseline` 同时支持 `contract.yaml` 路径与 `profile()["contract"]` 内联契约；`audit` 支持数据源只读审计与既有 summary / manifest / validation / contract 产物整理两种模式。底层 `pipeline.run` 与旧符号保持兼容。
+- **科研数据格式可选扩展**：新增 `extras`：`hdf5 = ["h5py>=3.8"]`、`netcdf = ["xarray>=2023.1", "netCDF4>=1.6"]`、`science`（两者）；默认依赖仍仅 `pandas` / `numpy` / `PyYAML`，不污染默认安装。`io.py` 支持 `.h5` / `.hdf5`（优先 `data` 数据集、compound / 2D 矩阵 / 多个等长 1D 列）与 `.nc` / `.nc4` / `.netcdf`（保留坐标与列顺序）；缺依赖抛出带 `pip install 'scidata-pipeline[hdf5|netcdf]'` 的 `ImportError`，CLI 打印可读错误并以退出码 1 优雅降级。CSV / JSONL / JSON / Parquet 既有行为不变。
+- **示例、文档与测试**：新增 `examples/api_quickstart.py`、`examples/notebook_quickstart.ipynb`、`docs/api.md`（API / formats / 兼容层），更新 `docs/install.md`、`docs/index.md`、`docs/architecture.md`、`docs/data_dictionary.md`、`docs/faq.md`；新增 `tests/test_api.py`、`tests/test_formats_optional.py`、`tests/test_examples.py`。版本、`CITATION.cff` 与包元数据升至 **1.1.0**；Python 全量测试、ruff、mypy、coverage（≥85%）与 sdist/wheel 构建验证通过。
+- 配套 DSH 插件 **0.3.40** 新增结构化生态接口（`scidata-audit-card/v1`、`/scidata-audit card`、Cordis `scidata` 服务与 `createScidataBundle().ecosystem`），详见 `dsh-plugin/CHANGELOG.md`；UI、4 个工具、只读审计与确认后才清洗原则不变。
+
 ### DSH Plugin 0.3.24（`dsh-scidata-plugin`，2026-12-29，配合 Python 核心 1.0.4）
 
 - **修复界面问题 1（派生卡片选中框）**：左侧「当前对话数据」列表中派生结果卡片右侧、「删除」按钮上方的「选中」勾选框（`.cl-derived-check` / `input[data-clean-field="derived-check"]`）与对应样式/事件分支已移除；派生行只保留「删除」按钮，保留顶部「全选派生 → 删除所选（N）」批量操作、二次确认弹窗、单条删除确认、原始输入保护及 API 403 `RAW_INPUT_PROTECTED`。

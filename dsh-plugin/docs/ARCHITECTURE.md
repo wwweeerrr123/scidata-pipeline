@@ -1,6 +1,6 @@
-# dsh-scidata-plugin 架构说明（0.3.36）
+# dsh-scidata-plugin 架构说明（0.3.40）
 
-0.3.36 只做结构性重构：把宿主适配、回环服务、媒体缓存/下载、界面渲染、清洗与反馈等边界拆清，统一契约/错误码/配置/生命周期。外部行为、界面样式、视频观感与下载策略、只读审计、确认后才清洗、36 行 `raw.csv`、Python 核心 1.0.4 均保持不变。
+本文档以 0.3.36 结构性重构与 0.3.39 方向 D 解耦为基础；0.3.40 仅新增开放式的生态接口边界（Python 核心同步升至 1.1.0），不改变既有 UI、视频层、只读审计与确认后才清洗的边界。外部行为、界面样式、视频观感与下载策略、只读审计、确认后才清洗、36 行 `raw.csv`、Python 核心 1.0.4 历史兼容行为均保持不变。
 
 ## 1. 依赖方向
 
@@ -109,7 +109,19 @@
 - **「媒体与缓存」设置入口**：面板标题栏新增「媒体与缓存」按钮（`data-act="media-settings"`）打开模态框，支持暂停/继续后台缓存、并发数 1–16、限速 0–102400 KB/s、镜像源策略与地址（每行一个）、清理本地缓存（内联二次确认）；所有变更即时生效并持久化，状态只显示已缓存数量/状态与限速配置，不显示文件大小/总容量/内存数值。壁纸层仅在 `paused` 状态展示「后台缓存已暂停」中性提示，已缓存/流式视频继续播放轮询，恢复后自动继续。
 - **外部行为不变**：满幅清晰、边缘平滑渐隐、无空隙、播完随机瞬时切换、内嵌纯视频面板与独立悬浮窗、DSH 启动后台多连接缓存、首视频边下边播、静默重试、只读审计、确认后才清洗、原始文件只读、36 行 `raw.csv`、派生单删/批量删、滚动不回顶、图表无缩放与底拖线、基线一步复验、复制/导出、Star/反馈按钮、Python 核心 1.0.4 均保持不变。
 
-## 7. 架构回归测试
+## 7. 0.3.40 生态接口（开放 API 边界，Python 核心 1.1.0）
+
+- **新增模块边界**：
+  - `src/scidata/execution.ts`：从 `tools.ts` 抽出的 demo / run / validate 执行适配函数（`executeScidataDemo` / `executeScidataRun` / `executeScidataValidate`、`ScidataCallOptions{signal?, workspaceDir?}`），复用与 4 个 DSH 工具完全相同的 CLI 调用、workspace 解析与错误映射；`tools.ts` 保持薄注册层。
+  - `src/scidata/audit-card.ts`：纯数据模块（不依赖 DSH、DOM、UI、服务端），`AUDIT_CARD_SCHEMA='scidata-audit-card/v1'`；`buildAuditCard(snapshot, options)` 将只读 `scidata-audit/v1` 快照转换为结构化卡片（`readonly:true`、`available`、`badges`、`metrics`、`sections.{source,gates,cleaning,drift,evidence,versions,runtime}`、`markdown`、`snapshot`），`formatAuditCardMarkdown(card)` 生成 Markdown 片段。版本字段如实取自快照（旧产物仍显示其真实版本），不伪造升级后的版本。
+  - `src/scidata/ecosystem.ts`：`ECOSYSTEM_API_SCHEMA='scidata-ecosystem/v1'`；`createScidataEcosystemService({ cli, projectRoot?, env? })` 返回冻结服务，暴露 `schema/pluginVersion/pythonCoreVersion/readonly:true` 与 `auditSnapshot`、`auditCard`、`auditCardFromSnapshot`、`formatAuditText`、`formatAuditCardMarkdown`、`demo`、`run`、`validate`。审计入口全程只读，执行入口复用 `execution.ts` 的同一套工具适配器。
+  - `src/plugin.ts`：`ScidataPluginBundle` 新增 `ecosystem` 与别名 `api`；`scidataFeature` 注册 `services.ecosystem`，现有 4 个工具（`scidata_demo` / `scidata_run` / `scidata_validate` / `scidata_feedback`）与 `/scidata-audit` 命令保持不变。
+  - `src/index.ts`：`apply()` 在支持 `ctx.provide` 的 Cordis 上下文中通过 `ctx.effect` 注册并释放 `ctx.provide('scidata', bundle.ecosystem)`；对无 `provide` 的轻量测试上下文保持兼容；卸载时仍清理预热任务、bundle 与本地回环/悬浮窗运行时。
+- **命令与复用面**：`/scidata-audit [snapshot|text|card]` 新增 `card` 模式（返回 `scidata-audit-card/v1` JSON 文本，不改变 `snapshot`/`text`）；其它 DSH 插件可通过 Cordis 服务 `scidata` 或 `createScidataBundle().ecosystem` 复用只读审计卡片与结构化结果供报告生成等场景消费，不接触壁纸/视频层与 UI 内部状态。
+- **依赖方向约束**：`src/scidata/audit-card.ts` 只依赖 `src/version.ts`，不导入 UI/DOM/服务端/媒体/清洗管理器；`src/scidata/ecosystem.ts` 只依赖 `scidata/` 内部模块与 `version.ts`；`src/wallpaper/`、`src/floating/media/`、`src/floating/ui/`、`src/floating/exports/` 的既有边界不变；Python 核心 1.1.0 新增 `api.py` 与可选 HDF5/NetCDF IO 不改变 4 个工具的参数/输出契约与只读审计快照 schema。
+- **文档与测试**：新增 `docs/ECOSYSTEM_API.md`（给其他插件/命令/报告工具的接入说明与数据契约），更新本文件、`README.md` 与 `CHANGELOG.md`；新增 `tests/ecosystem.test.ts`（卡片构建与诚实空态、`/scidata-audit card`、bundle 服务与 validate 复用、直接构造服务、Cordis `ctx.provide` 生命周期），并保持既有 13 个测试文件与架构边界回归全绿。`bench/quality` 审计产物由 Python 1.1.0 重新生成（manifest/audit `version=1.1.0`，同源 sample 30 行语义不变），使卡片版本与当前 Python 核心一致。
+
+## 8. 架构回归测试
 
 - `tests/architecture.test.ts` 解析 `src/**/*.ts` 的相对 import 图：断言无环、`src/core` 无业务反向依赖、`src/floating/media` 仅依赖 media/core、纯 UI 模块（含 `ui/media-settings.ts`）无 DOM 全局且不导入 `app.ts`、`src/floating/exports` 纯模块不依赖 app/cleaning/server/UI 且不访问 DOM、服务端助手模块不依赖 cleaning/host/UI、宿主路径模块零 import、壁纸脚本不含清洗 API 引用、架构文档存在且覆盖关键模块/媒体设置契约。
 - `tests/media-settings.test.ts`（0.3.39）覆盖设置 schema 严格校验/损坏容错/原子持久化/env 镜像追加、令牌桶限速器、镜像 URL 顺序（supplement/replace）、媒体层暂停/恢复/镜像热切换/受控清理、真实回环服务 `/api/media/settings` + `/api/media/cache/clear` 集成、纯 UI 视图模型（只显示数量/状态，不含体积数字）。

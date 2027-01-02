@@ -53,7 +53,7 @@ export function collectReadonlyAuditData(
   const sourceSha = String(sourceInfo.sha256 ?? stInput.sha256 ?? input.sha256 ?? '')
   const fingerprint = String(live.fingerprint ?? lastRunResults.fingerprint ?? '')
   const pending = cleaning.pending === true
-  const pythonCore = String(snap?.pythonVersion ?? live.version ?? '1.0.4')
+  const pythonCore = String(snap?.pythonVersion ?? live.version ?? '1.1.0')
   const pluginVersion = String(snap?.pluginVersion ?? snap?.floating?.version ?? '')
   const sourceKind = String(sourceInfo.kind ?? 'empty')
   const sourceMode = String(sourceInfo.mode ?? st?.sourceMode ?? '')

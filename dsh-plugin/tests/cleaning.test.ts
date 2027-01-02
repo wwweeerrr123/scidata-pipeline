@@ -133,7 +133,7 @@ afterEach(async () => {
 })
 
 describe('shared cleaning rule model (0.3.15)', () => {
-  it('defaults are the same source as conversation calls: configs/demo.yaml + Python Core 1.0.4 PipelineConfig defaults', () => {
+  it('defaults are the same source as conversation calls: configs/demo.yaml + Python Core 1.1.0 PipelineConfig defaults', () => {
     const demo = readFileSync(join(PROJECT_ROOT, 'configs', 'demo.yaml'), 'utf8')
     expect(demo).toContain('value_columns:')
     expect(demo).toContain('- value')
@@ -299,7 +299,7 @@ describe('CleaningManager (confirm-gated, read-only source)', () => {
     await expect(manager2.selectPreset('missing')).rejects.toMatchObject({ code: 'PRESET_NOT_FOUND' })
   })
 
-  it('confirm runs Python Core 1.0.4 on derived output only, keeps original input/config unchanged, writes trace and restores read-only', async () => {
+  it('confirm runs Python Core 1.1.0 on derived output only, keeps original input/config unchanged, writes trace and restores read-only', async () => {
     const ws = await realConversationWorkspace('scidata-clean-confirm-')
     const stateDir = ws.stateDir
     const inputPath = ws.inputPath

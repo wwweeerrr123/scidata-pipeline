@@ -1,7 +1,7 @@
 /**
  * Shared cleaning-rule model for both data panels (0.3.15).
  *
- * The built-in default matches the canonical Python-Core 1.0.4
+ * The built-in default matches the canonical Python-Core 1.1.0
  * `PipelineConfig` defaults and is refined at runtime from the same
  * `configs/demo.yaml` file that `scidata_demo` / `scidata_run` use, so the
  * panels and normal conversation calls share one source of truth. Pure module
@@ -29,7 +29,7 @@ export interface CleaningRules {
   readonly percentileHigh: number
 }
 
-/** Canonical defaults: identical to Python Core 1.0.4 PipelineConfig + configs/demo.yaml. */
+/** Canonical defaults: identical to Python Core 1.1.0 PipelineConfig + configs/demo.yaml. */
 export const DEFAULT_CLEANING_RULES: CleaningRules = {
   valueColumns: ['value'],
   costColumn: 'cost_ms',
@@ -44,7 +44,7 @@ export const DEFAULT_CLEANING_RULES: CleaningRules = {
   percentileHigh: 99,
 }
 
-export const DEFAULT_CLEANING_SOURCE = 'configs/demo.yaml + Python Core 1.0.4 PipelineConfig defaults'
+export const DEFAULT_CLEANING_SOURCE = 'configs/demo.yaml + Python Core 1.1.0 PipelineConfig defaults'
 export const CLEANING_PRESETS_SCHEMA = 'scidata-cleaning-presets/v1'
 export const CLEANING_TRACE_SCHEMA = 'scidata-cleaning-trace/v1'
 
@@ -130,7 +130,7 @@ export function rulesFromConfig(config: unknown, base: CleaningRules = DEFAULT_C
   }
 }
 
-/** Convert normalized rules to the snake_case YAML keys expected by Python Core 1.0.4. */
+/** Convert normalized rules to the snake_case YAML keys expected by Python Core 1.1.0. */
 export function rulesToConfigFields(rules: CleaningRules): Record<string, unknown> {
   return {
     value_columns: [...rules.valueColumns],
@@ -307,7 +307,7 @@ function ruleNumber(value: number): string {
 
 /**
  * 0.3.38: plain-language description of what each target-column checkbox does
- * in Python Core 1.0.4: value columns are numericized + filled + outlier
+ * in Python Core 1.1.0: value columns are numericized + filled + outlier
  * clipped; the cost column is only numericized + filled/aggregated, never
  * clipped.
  */

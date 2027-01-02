@@ -222,4 +222,44 @@ describe('architecture boundaries', () => {
     }
     expect(normalize(docPath)).toContain('ARCHITECTURE.md')
   })
+
+  it('keeps the 0.3.40 ecosystem API modules pure, bounded, and documented', () => {
+    const cardFile = join(SRC, 'scidata', 'audit-card.ts')
+    const ecoFile = join(SRC, 'scidata', 'ecosystem.ts')
+    const execFile = join(SRC, 'scidata', 'execution.ts')
+    const docFile = join(ROOT, 'docs', 'ECOSYSTEM_API.md')
+    for (const file of [cardFile, ecoFile, execFile, docFile]) {
+      expect(existsSync(file), `${rel(file)} exists`).toBe(true)
+    }
+    const cardSource = readFileSync(cardFile, 'utf8')
+    expect(cardSource).toContain("AUDIT_CARD_SCHEMA = 'scidata-audit-card/v1'")
+    expect(cardSource).toContain('export function buildAuditCard')
+    expect(cardSource).toContain('export function formatAuditCardMarkdown')
+    expect(cardSource).not.toMatch(/\b(document|window|localStorage|sessionStorage)\s*\.|:\s*HTMLElement\b/)
+    for (const dep of graph.get(resolve(cardFile)) ?? []) {
+      expect(rel(dep), `audit-card has forbidden dependency ${rel(dep)}`).toBe('src/version.ts')
+    }
+    const ecoSource = readFileSync(ecoFile, 'utf8')
+    expect(ecoSource).toContain("ECOSYSTEM_API_SCHEMA = 'scidata-ecosystem/v1'")
+    expect(ecoSource).toContain('export function createScidataEcosystemService')
+    expect(ecoSource).not.toMatch(/\b(document|window|localStorage|sessionStorage)\s*\.|:\s*HTMLElement\b/)
+    for (const dep of graph.get(resolve(ecoFile)) ?? []) {
+      const depRel = rel(dep)
+      expect(
+        depRel === 'src/version.ts' || depRel.startsWith('src/scidata/'),
+        `ecosystem service has forbidden dependency ${depRel}`,
+      ).toBe(true)
+    }
+    const execSource = readFileSync(execFile, 'utf8')
+    expect(execSource).toContain('export async function executeScidataDemo')
+    expect(execSource).toContain('export async function executeScidataRun')
+    expect(execSource).toContain('export async function executeScidataValidate')
+    const doc = readFileSync(docFile, 'utf8')
+    for (const keyword of ['scidata-audit-card/v1', 'scidata-ecosystem/v1', '/scidata-audit card', 'bundle.ecosystem', 'ctx.provide', 'readonly']) {
+      expect(doc, `ECOSYSTEM_API.md should mention ${keyword}`).toContain(keyword)
+    }
+    const toolsSource = readFileSync(join(SRC, 'scidata', 'tools.ts'), 'utf8')
+    expect(toolsSource).toContain("from './execution.ts'")
+    expect(toolsSource).toContain("services: { runner, cli, ecosystem }")
+  })
 })

@@ -1158,7 +1158,7 @@ describe('client.js video data panel (0.3.14)', () => {
       await flush()
       const style = document.getElementById('dsh-sd-styles')!
       expect(style).toBe(stale)
-      expect(style.getAttribute('data-version')).toBe('0.3.39')
+      expect(style.getAttribute('data-version')).toBe('0.3.40')
       expect(style.textContent).toContain('.dsh-sd-dashboard-shell')
       expect(style.textContent).toContain('.dsh-sd-dashboard-main')
       expect(style.textContent).toContain('.dsh-sd-video-page')
@@ -1897,8 +1897,8 @@ describe('client.js video data panel (0.3.14)', () => {
     expect(generated).not.toContain('formatWallpaperBytes')
     expect(videoLayerSource).toContain('bottom: clamp(48px, 7vh, 72px)')
     expect(videoLayerSource).toContain('width: min(330px, 100%)')
-    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.39'")
-    // 0.3.39: paused background caching uses a neutral count/status prompt (no sizes) and keeps polling to resume.
+    expect(videoLayerSource).toContain("WALLPAPER_STYLES_VERSION = '0.3.40'")
+    // 0.3.40: paused background caching uses a neutral count/status prompt (no sizes) and keeps polling to resume.
     const mediaClientSource = readFileSync(resolve(process.cwd(), 'src', 'wallpaper', 'media-client.js'), 'utf8')
     expect(mediaClientSource).toContain('const paused = payload.paused === true || rawPhase === \'paused\'')
     expect(mediaClientSource).toContain('paused,')

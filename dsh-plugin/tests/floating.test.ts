@@ -648,7 +648,7 @@ describe('floating host helpers', () => {
       const snapshot = await (await fetch(`${opened.url}api/snapshot`)).json() as FloatingSnapshot
       // 0.3.23: startup always syncs the active current-conversation view (empty when no data), so the first snapshot source is 'refresh'.
       expect(snapshot.floating.source).toBe('refresh')
-      expect(snapshot.pluginVersion).toBe('0.3.39')
+      expect(snapshot.pluginVersion).toBe('0.3.40')
       expect(snapshot.live?.readonly).toBe(true)
 
       const status = await getFloatingStatus(options)
@@ -956,7 +956,7 @@ describe('floating app (jsdom DOM behaviour)', () => {
   }
   const cleanState: Record<string, any> = {
     ok: true, schema: 'scidata-cleaning-state/v1', pluginVersion: '0.3.15', readonly: true,
-    defaults: cleanDefaults, defaultsSource: 'configs/demo.yaml + Python Core 1.0.4 PipelineConfig defaults', defaultsConfig: 'configs/demo.yaml',
+    defaults: cleanDefaults, defaultsSource: 'configs/demo.yaml + Python Core 1.1.0 PipelineConfig defaults', defaultsConfig: 'configs/demo.yaml',
     defaultsConfigSha256: 'a'.repeat(64), availableColumns: ['value', 'cost_ms'], numericColumns: ['value', 'cost_ms'],
     idColumns: ['sim_id', 'step'], rowCount: 30,
     input: { path: 'C:/repo/examples/sample_raw.csv', name: 'sample_raw.csv', exists: true, bytes: 800, sha256: 'b'.repeat(64) },
@@ -2202,7 +2202,7 @@ describe('floating app (jsdom DOM behaviour)', () => {
     }
     const auditSnapshot: FloatingSnapshot = {
       ...snapshot,
-      pythonVersion: '1.0.4',
+      pythonVersion: '1.1.0',
       pluginVersion: '0.3.38',
       floating: { ...snapshot.floating, version: '0.3.38' },
       live: {
@@ -2226,13 +2226,13 @@ describe('floating app (jsdom DOM behaviour)', () => {
       '基线 applicable',
       'SHA-256 指纹',
       'a'.repeat(64),
-      'Python 核心 1.0.4',
+      'Python 核心 1.1.0',
       '插件 v0.3.38',
       '只读审计，不修改原始数据',
     ]) expect(summary).toContain(expected)
 
     const md = buildReadonlyAuditReportMarkdown(auditSnapshot, auditState as any, '2027-01-01T12:00:00.000Z')
-    for (const expected of ['# SciData 只读审计报告', '## 数据源', '## 清洗规则', '## 只读审计指标', '## 质量门禁与基线', '## 证据指纹与版本', 'SHA-256', 'Python 核心：1.0.4', '插件版本：v0.3.38', 'IQR 系数 k：1.5 → 1']) {
+    for (const expected of ['# SciData 只读审计报告', '## 数据源', '## 清洗规则', '## 只读审计指标', '## 质量门禁与基线', '## 证据指纹与版本', 'SHA-256', 'Python 核心：1.1.0', '插件版本：v0.3.38', 'IQR 系数 k：1.5 → 1']) {
       expect(md).toContain(expected)
     }
     const reportJson = JSON.parse(buildReadonlyAuditReportJson(auditSnapshot, auditState as any, '2027-01-01T12:00:00.000Z')) as Record<string, any>
@@ -2240,7 +2240,7 @@ describe('floating app (jsdom DOM behaviour)', () => {
       schema: 'scidata-readonly-audit-report/v1',
       readonly: true,
       generatedAt: '2027-01-01T12:00:00.000Z',
-      versions: { plugin: '0.3.38', pythonCore: '1.0.4' },
+      versions: { plugin: '0.3.38', pythonCore: '1.1.0' },
       source: { name: 'raw.csv', sha256: 'a'.repeat(64) },
       gates: { overall: 'PASS' },
       baseline: { status: 'applicable', applicable: true, managed: true },
@@ -2291,7 +2291,7 @@ describe('floating app (jsdom DOM behaviour)', () => {
     }
   })
 
-  it('0.3.39: opens the Media & cache settings dialog from the titlebar, updates settings live, persists via API, confirms cache clearing and stays decoupled from cleaning data', async () => {
+  it('0.3.40: opens the Media & cache settings dialog from the titlebar, updates settings live, persists via API, confirms cache clearing and stays decoupled from cleaning data', async () => {
     const trigger = container.querySelector<HTMLButtonElement>('[data-act="media-settings"]')
     expect(trigger, 'titlebar settings button').not.toBeNull()
     expect(trigger!.textContent).toContain('媒体与缓存')
@@ -2407,12 +2407,12 @@ describe('0.3.23 — empty conversation read-only presentation', () => {
   it('renders no demo KPIs/items/series for the explicit empty snapshot and keeps the honest empty copy', () => {
     const empty = {
       pluginVersion: '0.3.24',
-      pythonVersion: '1.0.4',
+      pythonVersion: '1.1.0',
       generatedAt: '2026-12-28T00:00:00.000Z',
       mode: 'empty',
       live: {
         schema: 'scidata-audit/v1', readonly: true, available: true, empty: true, rows: 0,
-        auditMode: 'empty-conversation', generatedAt: '2026-12-28T00:00:00.000Z', tool: 'scidata-pipeline', version: '1.0.4',
+        auditMode: 'empty-conversation', generatedAt: '2026-12-28T00:00:00.000Z', tool: 'scidata-pipeline', version: '1.1.0',
         columns: [], columnTypes: {}, gates: { schema: 'EMPTY', quality: 'EMPTY', drift: 'EMPTY', overall: 'EMPTY' },
         summary: { samples: 0, primaryMetric: null, mean: null, std: null, metrics: {}, groups: { idColumns: [], unique: {} }, cost: { count: null, mean: null, p50: null, max: null, total: null } },
         fingerprint: null, input: { path: '', name: '', sha256: null, bytes: 0 },

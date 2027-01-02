@@ -1,5 +1,6 @@
 import type { CommandDefinition, CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import { PYTHON_CORE_VERSION } from '../version.ts'
+import { buildAuditCard } from './audit-card.ts'
 
 // Node builtins (`node:crypto`, `node:fs/promises`, `node:path`) are loaded
 // lazily inside the async loaders below: `buildAuditFromArtifacts` stays a pure
@@ -320,27 +321,35 @@ export function formatAuditText(snapshot: JsonObject): string {
 export interface AuditCommandOptions extends AuditSnapshotOptions {}
 
 /**
- * `/scidata-audit [snapshot|text]` — read-only host command used by the
- * dashboard's live adapter. `snapshot` (default) returns the JSON envelope the
- * client merges; `text` prints the compact summary.
+ * `/scidata-audit [snapshot|text|card]` — read-only host command used by the
+ * dashboard's live adapter and reusable by other DSH plugins/commands.
+ * `snapshot` (default) returns the JSON envelope the client merges; `text`
+ * prints the compact summary; `card` (0.3.40) returns the structured
+ * `scidata-audit-card/v1` JSON card for report generators / ecosystem reuse.
  */
 export function createAuditCommand(options: AuditCommandOptions = {}): CommandDefinition {
   return {
     name: 'scidata-audit',
     description: 'Read-only SciData audit snapshot (summary/manifest/validate artifacts). Never modifies data.',
     input: {
-      hint: 'snapshot (JSON envelope for the dashboard) or text (compact summary)',
+      hint: 'snapshot (JSON envelope for the dashboard), text (compact summary), or card (structured audit card)',
     },
     recordInput: false,
     handler: async (invocation: CommandInvocation): Promise<CommandResult> => {
       const raw = invocation.rawInput.trim()
       const mode = raw === '' ? 'snapshot' : raw
-      if (mode !== 'snapshot' && mode !== 'text') {
-        return { kind: 'error', text: `Unknown scidata-audit mode "${raw}" (expected: snapshot | text)` }
+      if (mode !== 'snapshot' && mode !== 'text' && mode !== 'card') {
+        return { kind: 'error', text: `Unknown scidata-audit mode "${raw}" (expected: snapshot | text | card)` }
       }
       try {
         const snapshot = await loadAuditSnapshot(options)
         if (mode === 'text') return { kind: 'success', text: formatAuditText(snapshot) }
+        if (mode === 'card') {
+          const card = buildAuditCard(snapshot, {
+            checkedAt: typeof snapshot.checkedAt === 'string' ? snapshot.checkedAt : null,
+          })
+          return { kind: 'success', text: JSON.stringify(card) }
+        }
         return { kind: 'success', text: JSON.stringify(snapshot) }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)

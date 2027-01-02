@@ -417,7 +417,7 @@ function renderTitlebar(): void {
   const bar = root?.querySelector<HTMLElement>('[data-region="titlebar"]')
   if (!bar) return
   const snap = snapshot()
-  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.39')
+  const version = String(snap?.floating.version ?? snap?.pluginVersion ?? '0.3.40')
   const sseTone = state.sse === 'live' ? 'ok' : state.sse === 'connecting' ? 'warn' : 'off'
   const sseLabel = state.collapsed ? '已折叠' : state.sse === 'live' ? '实时' : state.sse === 'connecting' ? '连接中' : '重连中'
   bar.innerHTML = `
@@ -1354,7 +1354,7 @@ function renderStatusbar(): void {
     <span class="sb-item">${flashText || esc(`下发 ${served} · 审计核验 ${clockTime(floating.liveCheckedAt)}`)}</span>
     <span class="sb-spacer"></span>
     <span class="sb-item sb-ro">只读 · 无 LLM · 不修改数据</span>
-    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.0.4'))} · 插件 ${esc(String(floating.version ?? '0.3.27'))}</span>`
+    <span class="sb-item">Python ${esc(String(snap?.pythonVersion ?? rec(snap?.live).version ?? '1.1.0'))} · 插件 ${esc(String(floating.version ?? '0.3.27'))}</span>`
 }
 
 function renderInspectorReopen(): void {
@@ -1893,10 +1893,10 @@ function renderCleaner(): void {
       ${cleaningOutcome ? `<div class="cl-outcome is-${cleaningOutcome.tone}" data-role="cleaning-outcome" role="status">${esc(cleaningOutcome.text)}</div>` : ''}
       <div class="cl-actions">
         <button type="button" class="cl-btn ghost" data-act="cleaning-reset" ${cleaningBusy ? 'disabled' : ''} title="恢复内置默认规则（仅预览，确认清洗前不会执行）">恢复默认</button>
-        <button type="button" class="cl-btn primary${cleaningBusy || st.running ? ' is-busy' : ''}" data-act="cleaning-confirm" ${disabled ? 'disabled' : ''} title="只有点击确认后才触发 Python Core 1.0.4 清洗并刷新两侧面板">${cleaningBusy || st.running ? `<span class="cl-spinner cl-spinner-sm" aria-hidden="true"></span>${esc(confirmLabel)}` : esc(confirmLabel)}</button>
+        <button type="button" class="cl-btn primary${cleaningBusy || st.running ? ' is-busy' : ''}" data-act="cleaning-confirm" ${disabled ? 'disabled' : ''} title="只有点击确认后才触发 Python Core 1.1.0 清洗并刷新两侧面板">${cleaningBusy || st.running ? `<span class="cl-spinner cl-spinner-sm" aria-hidden="true"></span>${esc(confirmLabel)}` : esc(confirmLabel)}</button>
         ${cleaningBusy || st.running ? `<button type="button" class="cl-btn danger" data-act="cleaning-cancel" ${st.cancelling || busyPhase === 'cancelling' ? 'disabled' : ''} title="取消正在执行的清洗，不会生成派生结果">${st.cancelling || busyPhase === 'cancelling' ? '正在取消…' : '取消清洗'}</button>` : ''}
       </div>
-      <div class="cl-note">不点「确认」不会自动清洗；原始文件与配置只读不改；结果写入独立派生目录并留痕可追溯。Python 核心 1.0.4。</div>
+      <div class="cl-note">不点「确认」不会自动清洗；原始文件与配置只读不改；结果写入独立派生目录并留痕可追溯。Python 核心 1.1.0。</div>
     </div>`)
   cleaningLastRenderKey = cleaningRenderKey(st)
 }
